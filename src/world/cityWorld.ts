@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { QualityPreset } from '../systems/types';
 import {
   createEnvironmentEquirectTexture,
@@ -87,6 +89,8 @@ export class CityWorld {
   private camera: THREE.PerspectiveCamera;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private gradePass: ShaderPass | null = null;
+  private sunGlow!: THREE.Sprite;
 
   // Real PMREM Environment Reflection Maps (makes metallic cars & glass towers reflect the sky!)
   private envGolden: THREE.Texture | null = null;
@@ -152,7 +156,7 @@ export class CityWorld {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.24;
+    this.renderer.toneMappingExposure = 0.95;
     container.appendChild(this.renderer.domElement);
 
     // Guard against Safari WebGL context loss so the canvas recovers cleanly
@@ -197,6 +201,41 @@ export class CityWorld {
       );
       this.bloomPass.enabled = false;
       this.composer.addPass(this.bloomPass);
+
+      // Cinematic grade: warm highlights / teal shadows, vignette, subtle lens fringing and film grain
+      this.gradePass = new ShaderPass({
+        uniforms: {
+          tDiffuse: { value: null },
+          uTime: { value: 0 },
+          uGrain: { value: 0.035 },
+          uVignette: { value: 0.55 },
+          uAberration: { value: 0.0016 },
+        },
+        vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+        fragmentShader: `
+          uniform sampler2D tDiffuse; uniform float uTime; uniform float uGrain; uniform float uVignette; uniform float uAberration;
+          varying vec2 vUv;
+          float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
+          void main(){
+            vec2 c = vUv - 0.5;
+            float r2 = dot(c, c);
+            vec2 off = c * r2 * uAberration * 18.0;
+            vec3 col;
+            col.r = texture2D(tDiffuse, vUv + off).r;
+            col.g = texture2D(tDiffuse, vUv).g;
+            col.b = texture2D(tDiffuse, vUv - off).b;
+            float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+            vec3 warm = vec3(1.06, 1.0, 0.9);
+            vec3 cool = vec3(0.92, 1.0, 1.1);
+            col *= mix(cool, warm, smoothstep(0.05, 0.9, l));
+            col = mix(vec3(l), col, 0.98);
+            col *= 1.0 - uVignette * smoothstep(0.18, 0.78, r2 * 2.2);
+            col += (hash(vUv * 1700.0 + uTime) - 0.5) * uGrain;
+            gl_FragColor = vec4(max(col, 0.0), 1.0);
+          }`,
+      });
+      this.composer.addPass(this.gradePass);
+      this.composer.addPass(new OutputPass());
     } catch {
       this.composer = null;
       this.bloomPass = null;
@@ -239,6 +278,23 @@ export class CityWorld {
       new THREE.MeshBasicMaterial({ color: '#ffd996' })
     );
     this.scene.add(this.sunMesh);
+    {
+      const gc = document.createElement('canvas');
+      gc.width = gc.height = 256;
+      const g = gc.getContext('2d')!;
+      const gr = g.createRadialGradient(128, 128, 4, 128, 128, 128);
+      gr.addColorStop(0, 'rgba(255,236,190,1)');
+      gr.addColorStop(0.18, 'rgba(255,190,110,0.55)');
+      gr.addColorStop(0.5, 'rgba(255,140,90,0.16)');
+      gr.addColorStop(1, 'rgba(255,120,80,0)');
+      g.fillStyle = gr;
+      g.fillRect(0, 0, 256, 256);
+      this.sunGlow = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(gc), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true })
+      );
+      this.sunGlow.scale.set(260, 260, 1);
+      this.scene.add(this.sunGlow);
+    }
 
     this.sunLight = new THREE.DirectionalLight('#ffb570', 3.0);
     this.sunLight.castShadow = true;
@@ -313,9 +369,9 @@ export class CityWorld {
     const roadMat = new THREE.MeshStandardMaterial({
       map: roadMap,
       roughnessMap: roadRough,
-      roughness: 0.24,
-      metalness: 0.35,
-      envMapIntensity: 1.5,
+      roughness: 0.16,
+      metalness: 0.5,
+      envMapIntensity: 2.4,
     });
     const mainRoad = new THREE.Mesh(new THREE.PlaneGeometry(440, 26), roadMat);
     mainRoad.rotation.x = -Math.PI / 2;
@@ -328,7 +384,7 @@ export class CityWorld {
     crossRoadMap.repeat.set(12, 1);
     const crossRoad = new THREE.Mesh(
       new THREE.PlaneGeometry(320, 22),
-      new THREE.MeshStandardMaterial({ map: crossRoadMap, roughness: 0.26, metalness: 0.32, envMapIntensity: 1.35 })
+      new THREE.MeshStandardMaterial({ map: crossRoadMap, roughness: 0.17, metalness: 0.48, envMapIntensity: 2.2 })
     );
     crossRoad.rotation.x = -Math.PI / 2;
     crossRoad.rotation.z = Math.PI / 2;
@@ -1218,6 +1274,12 @@ export class CityWorld {
       { col: '#f8fafc', sports: false, suv: false, z: 6.2, y: 0.02, dir: 1, posX: 25, speed: 15 },
       { col: '#2563eb', sports: false, suv: true, z: -6.2, y: 0.02, dir: -1, posX: 110, speed: 15.5 },
       { col: '#f97316', sports: true, suv: false, z: -6.2, y: 0.02, dir: -1, posX: -45, speed: 16.5 },
+      { col: '#facc15', sports: false, suv: false, z: 2.8, y: 0.02, dir: 1, posX: -60, speed: 12 },
+      { col: '#7c3aed', sports: true, suv: false, z: 2.8, y: 0.02, dir: 1, posX: 70, speed: 12 },
+      { col: '#e2e8f0', sports: false, suv: true, z: 2.8, y: 0.02, dir: 1, posX: -150, speed: 12 },
+      { col: '#0f172a', sports: false, suv: false, z: -2.8, y: 0.02, dir: -1, posX: 20, speed: 13 },
+      { col: '#ef4444', sports: false, suv: false, z: -2.8, y: 0.02, dir: -1, posX: 130, speed: 13 },
+      { col: '#14b8a6', sports: false, suv: true, z: -2.8, y: 0.02, dir: -1, posX: -90, speed: 13 },
       { col: '#cbd5e1', sports: false, suv: false, z: -92.5, y: 14.72, dir: 1, posX: -130, speed: 22 },
       { col: '#10b981', sports: true, suv: false, z: -99.5, y: 14.72, dir: -1, posX: 40, speed: 23 },
     ]) {
@@ -1242,7 +1304,7 @@ export class CityWorld {
       [new THREE.Vector3(-30, 0.32, 19.5), new THREE.Vector3(-30, 0.32, -17.5), new THREE.Vector3(-22, 0.32, -17.5), new THREE.Vector3(-22, 0.32, 19.5)],
     ];
 
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 44; i++) {
       const rIdx = i % routes.length;
       const route = routes[rIdx];
       const startIdx = i % route.length;
@@ -1411,6 +1473,8 @@ export class CityWorld {
     this.sunLight.position.set(sunX, Math.max(14, sunY * 220), -180);
     this.sunMesh.position.set(sunX * 1.5, sunY * 260, -350);
     this.sunMesh.visible = sunY > -0.06;
+    this.sunGlow.position.copy(this.sunMesh.position);
+    this.sunGlow.visible = sunY > 0.0 && sunY < 0.55;
 
     const isNight = t >= 19.2 || t < 5.6;
     const isGolden = (t >= 16.5 && t < 19.2) || (t >= 5.6 && t < 7.5);
@@ -1434,9 +1498,9 @@ export class CityWorld {
       (this.scene.fog as THREE.FogExp2).color.set('#162442');
       (this.scene.fog as THREE.FogExp2).density = 0.0018;
     } else if (isGolden) {
-      this.skyMat.uniforms.uTopColor.value.set('#282560');
-      this.skyMat.uniforms.uMidColor.value.set('#cc5c84');
-      this.skyMat.uniforms.uHorizonColor.value.set('#ff9d56');
+      this.skyMat.uniforms.uTopColor.value.set('#3a4a8c');
+      this.skyMat.uniforms.uMidColor.value.set('#d98fa6');
+      this.skyMat.uniforms.uHorizonColor.value.set('#ffc690');
       this.sunLight.color.set('#ffb46a');
       this.sunLight.intensity = 3.0;
       this.hemiLight.color.set('#9ab8f2');
