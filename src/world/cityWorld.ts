@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { QualityPreset } from '../systems/types';
@@ -90,6 +91,7 @@ export class CityWorld {
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private gradePass: ShaderPass | null = null;
+  private aoPass: GTAOPass | null = null;
   private sunGlow!: THREE.Sprite;
 
   // Real PMREM Environment Reflection Maps (makes metallic cars & glass towers reflect the sky!)
@@ -193,6 +195,18 @@ export class CityWorld {
     try {
       this.composer = new EffectComposer(this.renderer);
       this.composer.addPass(new RenderPass(this.scene, this.camera));
+      try {
+        // Ambient occlusion: soft contact shadows under trees, benches, cars, building bases (High only)
+        this.aoPass = new GTAOPass(this.scene, this.camera, window.innerWidth, window.innerHeight);
+        this.aoPass.output = GTAOPass.OUTPUT.Default;
+        this.aoPass.updateGtaoMaterial({ radius: 2.2, distanceExponent: 1.6, thickness: 2, scale: 1.2, samples: 12 });
+        this.aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+        this.aoPass.blendIntensity = 0.9;
+        this.aoPass.enabled = false;
+        this.composer.addPass(this.aoPass);
+      } catch {
+        this.aoPass = null;
+      }
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(window.innerWidth, window.innerHeight),
         0.42,
@@ -207,9 +221,9 @@ export class CityWorld {
         uniforms: {
           tDiffuse: { value: null },
           uTime: { value: 0 },
-          uGrain: { value: 0.035 },
+          uGrain: { value: 0.02 },
           uVignette: { value: 0.55 },
-          uAberration: { value: 0.0016 },
+          uAberration: { value: 0.0003 },
         },
         vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
         fragmentShader: `
@@ -249,6 +263,10 @@ export class CityWorld {
         uTopColor: { value: new THREE.Color('#282560') },
         uMidColor: { value: new THREE.Color('#cc5c84') },
         uHorizonColor: { value: new THREE.Color('#ff9d56') },
+        uSunDir: { value: new THREE.Vector3(-0.5, 0.2, -0.8) },
+        uCloudLit: { value: new THREE.Color('#ffd2a8') },
+        uCloudShade: { value: new THREE.Color('#7a4a78') },
+        uCloudAmount: { value: 0.85 },
       },
       vertexShader: `
         varying vec3 vWorldPos;
@@ -262,11 +280,39 @@ export class CityWorld {
         uniform vec3 uTopColor;
         uniform vec3 uMidColor;
         uniform vec3 uHorizonColor;
+        uniform vec3 uSunDir;
+        uniform vec3 uCloudLit;
+        uniform vec3 uCloudShade;
+        uniform float uCloudAmount;
         varying vec3 vWorldPos;
+        float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
+        float vnoise(vec2 p){
+          vec2 i = floor(p), f = fract(p);
+          f = f*f*(3.0-2.0*f);
+          return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y);
+        }
+        float fbm(vec2 p){
+          float a = 0.5, s = 0.0;
+          for(int i=0;i<5;i++){ s += a*vnoise(p); p = p*2.03 + 7.1; a *= 0.5; }
+          return s;
+        }
         void main() {
-          float h = clamp(normalize(vWorldPos).y, 0.0, 1.0);
+          vec3 dir = normalize(vWorldPos);
+          float h = clamp(dir.y, 0.0, 1.0);
           vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.28, h));
           col = mix(col, uTopColor, smoothstep(0.28, 0.85, h));
+          // Stretched, perspective-projected cloud deck
+          if (dir.y > 0.02) {
+            vec2 uv = dir.xz / (dir.y + 0.18) * 1.6;
+            float d = fbm(uv * 0.9);
+            float cover = smoothstep(0.46, 0.78, d + (1.0 - uCloudAmount) * -0.25);
+            float edge = fbm(uv * 0.9 + uSunDir.xz * 0.18);
+            float lit = clamp((d - edge) * 3.0 + 0.55, 0.0, 1.0);
+            float sunFacing = pow(max(dot(dir, uSunDir), 0.0), 3.0);
+            vec3 cc = mix(uCloudShade, uCloudLit, clamp(lit * 0.7 + sunFacing * 0.8, 0.0, 1.0));
+            cover *= smoothstep(0.02, 0.2, dir.y);
+            col = mix(col, cc, cover * uCloudAmount);
+          }
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -1452,6 +1498,12 @@ export class CityWorld {
       this.bloomPass.enabled = q === 'High';
       this.bloomPass.strength = 0.42;
     }
+    if (this.aoPass) this.aoPass.enabled = q === 'High';
+    this.sunLight.shadow.mapSize.set(q === 'High' ? 2048 : 1024, q === 'High' ? 2048 : 1024);
+    if (this.sunLight.shadow.map) {
+      this.sunLight.shadow.map.dispose();
+      (this.sunLight.shadow as THREE.LightShadow).map = null;
+    }
     this.renderer.setPixelRatio(q === 'High' ? Math.min(window.devicePixelRatio, 1.5) : 1);
     for (const l of this.nightLights) l.visible = q !== 'Low';
   }
@@ -1474,6 +1526,14 @@ export class CityWorld {
     this.sunMesh.position.set(sunX * 1.5, sunY * 260, -350);
     this.sunMesh.visible = sunY > -0.06;
     this.sunGlow.position.copy(this.sunMesh.position);
+    this.skyMat.uniforms.uSunDir.value.copy(this.sunMesh.position).normalize();
+    {
+      const nightC = t >= 19.2 || t < 5.6;
+      const goldC = (t >= 16.5 && t < 19.2) || (t >= 5.6 && t < 7.5);
+      this.skyMat.uniforms.uCloudLit.value.set(nightC ? '#35508a' : goldC ? '#ffcf9e' : '#ffffff');
+      this.skyMat.uniforms.uCloudShade.value.set(nightC ? '#0e1a38' : goldC ? '#8a4f80' : '#a9bdd8');
+      this.skyMat.uniforms.uCloudAmount.value = nightC ? 0.45 : 0.85;
+    }
     this.sunGlow.visible = sunY > 0.0 && sunY < 0.55;
 
     const isNight = t >= 19.2 || t < 5.6;
