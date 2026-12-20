@@ -56,7 +56,7 @@ function createDefaultLife(): LifeState {
 }
 
 export interface LifeEvent {
-  type: 'police_stop' | 'crash' | 'impound' | 'blackout';
+  type: 'police_stop' | 'crash' | 'impound' | 'blackout' | 'released' | 'chase_escaped';
 }
 
 const clamp = (v: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
@@ -334,6 +334,22 @@ export class GameStore {
       this.pushNews('Health', 'Business owner hospitalised', 'AVERON citizens urged to eat, rest and look after their health.');
     }
 
+    // Prison sentence & police chase timers
+    if ((l.jailSec ?? 0) > 0) {
+      l.jailSec = Math.max(0, (l.jailSec ?? 0) - 1);
+      if (l.jailSec === 0) {
+        this.toast('Released', 'Your sentence is served. Stay out of trouble.', 'success');
+        events.push({ type: 'released' });
+      }
+    }
+    if ((l.wantedSec ?? 0) > 0) {
+      l.wantedSec = Math.max(0, (l.wantedSec ?? 0) - 1);
+      if (l.wantedSec === 0) {
+        this.escapeChase();
+        events.push({ type: 'chase_escaped' });
+      }
+    }
+
     // Blackout
     if (l.tipsy >= 100) {
       l.tipsy = 45;
@@ -350,23 +366,11 @@ export class GameStore {
 
     // Drink driving: police stops, crashes, impound
     if (ctx.driving && l.tipsy >= 25) {
-      if (l.policeCooldownSec <= 0 && ctx.speedKmh > 15 && Math.random() < 0.012 + l.tipsy * 0.0004) {
-        const fine = Math.round(300 + l.tipsy * 5);
-        const paid = this.chargeUpTo(fine);
-        l.totalFines += paid;
-        l.licensePoints += 1;
-        l.policeCooldownSec = 45;
-        this.toast('Police Stop!', `Pulled over for drink driving. Fine: -$${paid.toFixed(0)}. License points ${l.licensePoints}/3.`, 'error');
+      if (l.policeCooldownSec <= 0 && ctx.speedKmh > 15 && (l.wantedSec ?? 0) <= 0 && (l.jailSec ?? 0) <= 0 && Math.random() < 0.012 + l.tipsy * 0.0004) {
+        l.policeCooldownSec = 60;
+        this.toast('Police Stop!', 'Blue lights behind you. Pull over and talk to the officer.', 'error');
         events.push({ type: 'police_stop' });
         playSfx('siren');
-        if (l.licensePoints >= 3) {
-          l.licensePoints = 0;
-          l.impoundSec = 240;
-          const tow = this.chargeUpTo(600);
-          l.totalFines += tow;
-          this.toast('Car Impounded', `Too many points. Your GT is impounded for 4 minutes. Tow fee -$${tow.toFixed(0)}.`, 'error');
-          events.push({ type: 'impound' });
-        }
       } else if (l.tipsy >= 60 && ctx.speedKmh > 60 && Math.random() < 0.015) {
         const cost = this.chargeUpTo(350);
         l.health = clamp(l.health - 8);
@@ -436,6 +440,117 @@ export class GameStore {
     const msg = `${item.name} (-$${item.price}).${note}`;
     this.toast(venue.name, msg, note ? 'warning' : 'success');
     return { success: true, message: msg };
+  }
+
+  // ---------- Police, prison, and social actions ----------
+  /** Player complies at a traffic stop. Returns true if they get arrested. */
+  public policeComply(): { arrested: boolean } {
+    const l = this.life;
+    const fine = Math.round(300 + l.tipsy * 5);
+    const paid = this.chargeUpTo(fine);
+    l.totalFines += paid;
+    l.licensePoints += 1;
+    this.toast('Fined', `Drink driving fine: -$${paid.toFixed(0)}. License points ${l.licensePoints}/3.`, 'error');
+    if (l.licensePoints >= 3) {
+      l.licensePoints = 0;
+      l.impoundSec = 240;
+      const tow = this.chargeUpTo(600);
+      l.totalFines += tow;
+      this.toast('Car Impounded', `Too many points. Your GT is impounded for 4 minutes. Tow fee -$${tow.toFixed(0)}.`, 'error');
+    }
+    const arrested = l.tipsy >= 75;
+    this.save();
+    this.emit();
+    return { arrested };
+  }
+
+  public startWanted(): void {
+    this.life.wantedSec = 30;
+    this.toast('WANTED', 'You fled a police stop! Lose them for 30 seconds, or you will be arrested.', 'error');
+  }
+
+  public escapeChase(): void {
+    const l = this.life;
+    l.wantedSec = 0;
+    l.licensePoints += 2;
+    const paid = this.chargeUpTo(500);
+    l.totalFines += paid;
+    this.toast('Escaped', `You lost the police but they got your plate. Reckless driving fine -$${paid.toFixed(0)}, +2 license points.`, 'warning');
+    if (l.licensePoints >= 3) {
+      l.licensePoints = 0;
+      l.impoundSec = 240;
+      this.toast('Car Impounded', 'Too many points. Your GT is impounded for 4 minutes.', 'error');
+    }
+    this.save();
+    this.emit();
+  }
+
+  public arrest(reason: string): void {
+    const l = this.life;
+    l.wantedSec = 0;
+    l.jailSec = 40 + (l.tipsy >= 70 ? 20 : 0) + (reason === 'chase' ? 20 : 0);
+    l.arrests = (l.arrests ?? 0) + 1;
+    l.tipsy = Math.min(l.tipsy, 25);
+    const paid = this.chargeUpTo(400);
+    l.totalFines += paid;
+    this.toast('ARRESTED', `You were arrested (${reason}). Sentence ${l.jailSec}s, fine -$${paid.toFixed(0)}. Your empire keeps running, but you are not there to run it.`, 'error');
+    this.pushNews('Crime', 'Tycoon arrested', 'AVERON police arrested a local business owner this evening.');
+    this.save();
+    this.emit();
+  }
+
+  public getBailCost(): number {
+    return 150 + (this.life.jailSec ?? 0) * 4;
+  }
+
+  public payBail(): boolean {
+    const cost = this.getBailCost();
+    if (!this.spendCashOrBank(cost)) {
+      this.toast('Bail', `You need $${cost} for bail.`, 'warning');
+      return false;
+    }
+    this.life.jailSec = 0;
+    this.toast('Bail paid', `Bail posted (-$${cost}). You are free to go.`, 'success');
+    this.save();
+    this.emit();
+    return true;
+  }
+
+  public payClearPoint(): boolean {
+    if (this.life.licensePoints <= 0) {
+      this.toast('Police Station', 'Your license is clean.', 'info');
+      return false;
+    }
+    if (!this.spendCashOrBank(350)) {
+      this.toast('Police Station', 'You need $350.', 'warning');
+      return false;
+    }
+    this.life.licensePoints -= 1;
+    this.toast('Police Station', 'Course paid. One license point removed (-$350).', 'success');
+    this.save();
+    this.emit();
+    return true;
+  }
+
+  /** Free or paid social actions inside venues (chat, rounds, games, food from the guard...). */
+  public socialAction(opts: { cost?: number; mood?: number; tipsy?: number; hunger?: number; energy?: number; label: string }): boolean {
+    const l = this.life;
+    if ((opts.tipsy ?? 0) > 0 && l.tipsy >= 85) {
+      this.toast(opts.label, 'You are too drunk for another drink.', 'warning');
+      return false;
+    }
+    if (opts.cost && !this.spendCashOrBank(opts.cost)) {
+      this.toast(opts.label, `You need $${opts.cost}.`, 'warning');
+      return false;
+    }
+    if (opts.mood) l.mood = clamp(l.mood + opts.mood);
+    if (opts.tipsy) l.tipsy = clamp(l.tipsy + opts.tipsy, 0, 105);
+    if (opts.hunger) l.hunger = clamp(l.hunger + opts.hunger);
+    if (opts.energy) l.energy = clamp(l.energy + opts.energy);
+    if (opts.cost) l.totalSpentVenues = roundCent(l.totalSpentVenues + opts.cost);
+    this.save();
+    this.emit();
+    return true;
   }
 
   /** Taxi fee when the player gets a ride home instead of driving. */

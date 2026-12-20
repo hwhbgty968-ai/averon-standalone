@@ -11,12 +11,13 @@ import {
   STOCKS,
 } from '../systems/catalogs';
 import { formatCurrency, formatRate, getEffectiveSalary, getUpgradeCost } from '../systems/economy';
-import { isMuted, playSfx, setMuted, setRainSound } from '../systems/audio';
+import { isMuted, playSfx, setMuted, setRainSound, startMusic, stopMusic } from '../systems/audio';
+import { getTalkGift, getTalkTree, GOSSIP, type DialogueTree } from '../systems/dialogue';
 import type { GameStore, StoreUpdateReason } from '../systems/gameStore';
 import type { QualityPreset, ToastMessage } from '../systems/types';
 import type { CityWorld } from '../world/cityWorld';
 
-type PanelTab = 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | null;
+type PanelTab = 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | 'Dialogue' | null;
 
 export class AppUI {
   private root: HTMLElement;
@@ -25,6 +26,13 @@ export class AppUI {
 
   private activePanel: PanelTab = null;
   private activeVenueId = 'gilded_lion';
+  private dlg: { tree: DialogueTree; node: string; key: string; locked: boolean } | null = null;
+  private fadeEl!: HTMLDivElement;
+  private fadeTitleEl!: HTMLDivElement;
+  private subtitleEl!: HTMLDivElement;
+  private subtitleUntil = 0;
+  private jukeOn = false;
+  private spotCooldown = 0;
   private wxBtn!: HTMLButtonElement;
   private wxLabel(): string {
     const w = this.world.getWeather();
@@ -219,6 +227,22 @@ export class AppUI {
     this.vitalsEl.className = 'vitals-hud';
     this.hudWrapper.appendChild(this.vitalsEl);
 
+    this.fadeEl = document.createElement('div');
+    this.fadeEl.className = 'fade-overlay';
+    this.fadeTitleEl = document.createElement('div');
+    this.fadeTitleEl.className = 'fade-title';
+    this.fadeEl.appendChild(this.fadeTitleEl);
+    this.root.appendChild(this.fadeEl);
+    this.world.onFade = (a, t) => {
+      this.fadeEl.style.opacity = String(a);
+      this.fadeEl.style.pointerEvents = a > 0.02 ? 'auto' : 'none';
+      this.fadeTitleEl.textContent = t;
+      this.fadeTitleEl.style.opacity = a > 0.6 ? '1' : '0';
+    };
+    this.subtitleEl = document.createElement('div');
+    this.subtitleEl.className = 'subtitle';
+    this.hudWrapper.appendChild(this.subtitleEl);
+
     // Toast Stack
     this.toastStack = document.createElement('div');
     this.toastStack.className = 'toast-stack';
@@ -226,6 +250,7 @@ export class AppUI {
   }
 
   private triggerWorldInteract(): void {
+    if (this.world.isBusy() || this.activePanel) return;
     const prompt = this.world.getNearestPrompt();
     if (!prompt) return;
     if (prompt.id === 'car') {
@@ -242,12 +267,27 @@ export class AppUI {
     } else if (prompt.id === 'relationships') {
       this.togglePanel('Relationships');
     } else if (prompt.id === 'venue' && prompt.venueId) {
-      this.activeVenueId = prompt.venueId;
-      this.togglePanel('Venue');
+      playSfx('click');
+      this.world.beginEnter(prompt.venueId);
+    } else if (prompt.id === 'talk' && prompt.target) {
+      const info = this.world.getNpcDialogueKey(prompt.target);
+      if (info) this.openDialogue(info.key);
+    } else if (prompt.id === 'spot' && prompt.target) {
+      this.handleSpot(prompt.target);
     }
   }
 
   public updateWorldHud(): void {
+    const ch = this.world.pollChatter();
+    if (ch) {
+      this.subtitleEl.innerHTML = `<b>${ch.who}:</b> ${ch.text}`;
+      this.subtitleEl.style.opacity = '1';
+      this.subtitleUntil = performance.now() + 4200;
+    } else if (this.subtitleUntil && performance.now() > this.subtitleUntil) {
+      this.subtitleEl.style.opacity = '0';
+      this.subtitleUntil = 0;
+    }
+    if (this.spotCooldown > 0) this.spotCooldown -= 0.016;
     // 1. Contextual Press-E prompt
     const prompt = this.activePanel || this.photoMode ? null : this.world.getNearestPrompt();
     if (prompt) {
@@ -341,7 +381,7 @@ export class AppUI {
         this.cycleShot();
       } else if (e.code === 'Escape') {
         if (this.photoMode) this.togglePhotoMode();
-        else if (this.activePanel) this.togglePanel(null);
+        else if (this.activePanel && !this.dlg?.locked) this.togglePanel(null);
       }
     });
   }
@@ -373,6 +413,8 @@ export class AppUI {
 
   private togglePanel(tab: PanelTab): void {
     this.activePanel = this.activePanel === tab ? null : tab;
+    if (this.activePanel !== 'Dialogue') this.dlg = null;
+    this.world.setFrozen(this.activePanel === 'Dialogue' || this.activePanel === 'Venue');
     if (this.activePanel !== 'Stocks') this.selectedTicker = null;
     this.updateDockHighlight();
     this.renderPanel();
@@ -451,6 +493,7 @@ export class AppUI {
       Relationships: 'AVERON Citizens & Relationships',
       Save: 'Save Profile & Backup',
       Venue: VENUES.find((v) => v.id === this.activeVenueId)?.name ?? 'Venue',
+      Dialogue: this.dlg ? (this.dlg.tree[this.dlg.node]?.speaker ?? 'Conversation') : 'Conversation',
     };
 
     const header = document.createElement('div');
@@ -460,6 +503,7 @@ export class AppUI {
     closeBtn.className = 'btn dark';
     closeBtn.textContent = 'Close (Esc)';
     closeBtn.onclick = () => this.togglePanel(null);
+    if (this.dlg?.locked) closeBtn.style.display = 'none';
     header.appendChild(closeBtn);
 
     const body = document.createElement('div');
@@ -473,6 +517,7 @@ export class AppUI {
     else if (this.activePanel === 'Relationships') this.renderRelationships(body);
     else if (this.activePanel === 'Save') this.renderSave(body);
     else if (this.activePanel === 'Venue') this.renderVenue(body);
+    else if (this.activePanel === 'Dialogue') this.renderDialogue(body);
 
     modal.append(header, body);
     this.modalHost.appendChild(modal);
@@ -919,6 +964,191 @@ export class AppUI {
       }
       row.appendChild(btns);
       body.appendChild(row);
+    }
+  }
+
+  private dialogueCtx() {
+    const l = this.store.life;
+    return {
+      tipsy: l.tipsy,
+      hunger: l.hunger,
+      cash: this.store.state.cash,
+      jailSec: l.jailSec ?? 0,
+      bail: this.store.getBailCost(),
+      points: l.licensePoints,
+      hour: this.store.clockTime,
+    };
+  }
+
+  /** Open a conversation. key = NPC dialogue key, or 'officer' for a traffic stop (cannot be dismissed). */
+  public openDialogue(key: string): void {
+    const tree = getTalkTree(key, this.dialogueCtx());
+    if (!tree) return;
+    this.dlg = { tree, node: 'start', key, locked: key === 'officer' };
+    this.activePanel = 'Dialogue';
+    this.world.setFrozen(true);
+    this.updateDockHighlight();
+    playSfx('click');
+    this.renderPanel();
+  }
+
+  private closeDialogue(): void {
+    this.dlg = null;
+    this.activePanel = null;
+    this.world.setFrozen(false);
+    this.updateDockHighlight();
+    this.renderPanel();
+  }
+
+  private renderDialogue(body: HTMLElement): void {
+    if (!this.dlg) return;
+    const node = this.dlg.tree[this.dlg.node];
+    if (!node) return;
+    const card = document.createElement('div');
+    card.className = 'card dialogue-card';
+    card.innerHTML = `<div class="dlg-speaker">${node.speaker}</div><div class="dlg-text">${node.text}</div>`;
+    body.appendChild(card);
+    for (const c of node.choices) {
+      const b = document.createElement('button');
+      b.className = 'btn dlg-choice' + (c.action === 'flee' ? ' danger' : '');
+      b.textContent = c.label;
+      b.onclick = () => this.handleChoice(c);
+      body.appendChild(b);
+    }
+  }
+
+  private handleChoice(c: { label: string; next?: string; action?: string; random?: string[] }): void {
+    if (!this.dlg) return;
+    const key = this.dlg.key;
+    playSfx('click');
+    let next = c.next;
+    switch (c.action) {
+      case 'close':
+        this.closeDialogue();
+        return;
+      case 'menu': {
+        const id = this.world.getInteriorInfo()?.id;
+        this.dlg = null;
+        if (id) this.activeVenueId = id;
+        this.activePanel = 'Venue';
+        this.world.setFrozen(true);
+        this.updateDockHighlight();
+        this.renderPanel();
+        return;
+      }
+      case 'water':
+        this.store.socialAction({ tipsy: -8, mood: 1, label: 'Water' });
+        this.store.toast('Water', 'You drink a glass of water. Sober-ish.', 'success');
+        playSfx('clink');
+        next = 'start';
+        break;
+      case 'taxi':
+        if (this.store.payTaxi()) {
+          this.closeDialogue();
+          this.world.teleportPlayerHome();
+          return;
+        }
+        next = 'start';
+        break;
+      case 'gift': {
+        const g = getTalkGift(key);
+        if (g && !this.store.socialAction({ cost: g.cost, mood: g.mood, tipsy: g.tipsy, label: g.label })) next = 'start';
+        else playSfx('buy');
+        break;
+      }
+      case 'pool': {
+        const win = Math.random() < 0.5;
+        this.store.socialAction({ mood: win ? 8 : 4, label: 'Pool' });
+        this.store.toast('Pool', win ? 'You sink the 8-ball. The table cheers!' : 'You scratch on the 8-ball. Better luck next time.', win ? 'success' : 'info');
+        playSfx(win ? 'cheer' : 'error');
+        this.closeDialogue();
+        return;
+      }
+      case 'comply': {
+        const res = this.store.policeComply();
+        this.closeDialogue();
+        if (res.arrested) {
+          this.store.arrest('drink driving');
+          this.world.sendToJail();
+        }
+        return;
+      }
+      case 'flee':
+        this.store.startWanted();
+        this.closeDialogue();
+        this.world.startChase();
+        return;
+      case 'bail':
+        if (this.store.payBail()) {
+          this.closeDialogue();
+          this.world.releaseFromJail();
+          return;
+        }
+        next = 'start';
+        break;
+      case 'clearpoint':
+        this.store.payClearPoint();
+        this.dlg.tree = getTalkTree(key, this.dialogueCtx()) ?? this.dlg.tree;
+        next = 'start';
+        break;
+      case 'meal':
+        this.store.socialAction({ hunger: 30, mood: -2, label: 'Prison stew' });
+        break;
+    }
+    if (c.random) next = c.random[Math.floor(Math.random() * c.random.length)];
+    if (next && this.dlg.tree[next]) {
+      this.dlg.node = next;
+      this.renderPanel();
+    } else {
+      this.closeDialogue();
+    }
+  }
+
+  private handleSpot(id: string): void {
+    if (this.spotCooldown > 0 && id !== 'exit') return;
+    switch (id) {
+      case 'exit':
+        playSfx('click');
+        this.world.beginExit();
+        break;
+      case 'bar':
+      case 'order': {
+        const vid = this.world.getInteriorInfo()?.id;
+        if (vid) {
+          this.activeVenueId = vid;
+          this.activePanel = 'Venue';
+          this.world.setFrozen(true);
+          this.updateDockHighlight();
+          this.renderPanel();
+        }
+        break;
+      }
+      case 'jukebox':
+        this.jukeOn = !this.jukeOn;
+        if (this.jukeOn) startMusic('pub');
+        else stopMusic();
+        this.store.toast('Jukebox', this.jukeOn ? 'You put on a tune. The room perks up.' : 'You switch the jukebox off.', 'info');
+        this.store.socialAction({ mood: this.jukeOn ? 3 : 0, label: 'Jukebox' });
+        this.spotCooldown = 1.5;
+        break;
+      case 'pool':
+      case 'darts': {
+        const win = Math.random() < 0.5;
+        this.store.socialAction({ mood: win ? 8 : 4, label: id });
+        this.store.toast(id === 'pool' ? 'Pool' : 'Darts', win ? (id === 'pool' ? 'Great break! You pot three balls.' : 'Bullseye! The pub cheers.') : 'Not your shot. Have another go.', win ? 'success' : 'info');
+        playSfx(win ? 'cheer' : 'error');
+        this.spotCooldown = 3;
+        break;
+      }
+      case 'sit':
+      case 'bunk':
+        this.store.socialAction({ energy: id === 'bunk' ? 12 : 8, mood: id === 'sit' ? 3 : 0, label: 'Rest' });
+        this.store.toast('Rest', id === 'bunk' ? 'You lie on the hard bunk and rest.' : 'You sit in the booth and rest your feet.', 'info');
+        this.spotCooldown = 5;
+        break;
+      case 'desk':
+        this.openDialogue('sergeant');
+        break;
     }
   }
 

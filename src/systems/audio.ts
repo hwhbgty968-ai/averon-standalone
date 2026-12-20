@@ -1,16 +1,33 @@
-// Tiny synthesized sound effects (no audio files). Safe in non-browser environments (tests).
-export type Sfx = 'buy' | 'clink' | 'siren' | 'crash' | 'blackout' | 'thunder' | 'error' | 'coin';
+// Synthesized sound (no audio files). Safe in non-browser environments (tests).
+export type Sfx =
+  | 'buy' | 'clink' | 'siren' | 'crash' | 'blackout' | 'thunder' | 'error' | 'coin'
+  | 'click' | 'door' | 'clang' | 'taser' | 'bell' | 'step' | 'cheer' | 'horn';
 
 let ctx: AudioContext | null = null;
+let master: GainNode | null = null;
 let muted = false;
 let rainGain: GainNode | null = null;
+let ambGain: GainNode | null = null;
+let engOsc: OscillatorNode | null = null;
+let engGain: GainNode | null = null;
+let sirenOsc: OscillatorNode | null = null;
+let sirenGain: GainNode | null = null;
+let sirenTimer: number | null = null;
+let musicTimer: number | null = null;
+let musicOn = false;
+let unlocked = false;
 
 function getCtx(): AudioContext | null {
   if (muted || typeof window === 'undefined') return null;
   const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!AC) return null;
   try {
-    if (!ctx) ctx = new AC();
+    if (!ctx) {
+      ctx = new AC();
+      master = ctx.createGain();
+      master.gain.value = 0.9;
+      master.connect(ctx.destination);
+    }
     if (ctx.state === 'suspended') void ctx.resume();
     return ctx;
   } catch {
@@ -18,12 +35,37 @@ function getCtx(): AudioContext | null {
   }
 }
 
+const out = (): AudioNode => master as GainNode;
+
+/** Call from any user gesture. Starts the audio engine and the city ambience. */
+export function unlockAudio(): void {
+  const c = getCtx();
+  if (!c) return;
+  if (!unlocked) {
+    unlocked = true;
+    startAmbient();
+    playSfx('coin');
+  }
+}
+
+export function isAudioRunning(): boolean {
+  return !!ctx && ctx.state === 'running' && !muted;
+}
+
 export function isMuted(): boolean {
   return muted;
 }
+
 export function setMuted(m: boolean): void {
   muted = m;
-  if (rainGain && ctx) rainGain.gain.value = 0;
+  if (m) {
+    stopSiren();
+    stopMusic();
+    if (ctx) void ctx.suspend();
+  } else {
+    getCtx();
+    if (unlocked) startAmbient();
+  }
 }
 
 function tone(c: AudioContext, freq: number, start: number, dur: number, type: OscillatorType, vol: number, slideTo?: number): void {
@@ -33,26 +75,37 @@ function tone(c: AudioContext, freq: number, start: number, dur: number, type: O
   o.frequency.setValueAtTime(freq, c.currentTime + start);
   if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, c.currentTime + start + dur);
   g.gain.setValueAtTime(0.0001, c.currentTime + start);
-  g.gain.exponentialRampToValueAtTime(vol, c.currentTime + start + 0.015);
+  g.gain.exponentialRampToValueAtTime(vol, c.currentTime + start + 0.012);
   g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + start + dur);
-  o.connect(g).connect(c.destination);
+  o.connect(g).connect(out());
   o.start(c.currentTime + start);
   o.stop(c.currentTime + start + dur + 0.05);
 }
 
-function noise(c: AudioContext, start: number, dur: number, vol: number, lp: number): void {
+function noiseBuf(c: AudioContext, dur: number, decay: boolean): AudioBuffer {
   const len = Math.floor(c.sampleRate * dur);
   const buf = c.createBuffer(1, len, c.sampleRate);
   const d = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (decay ? 1 - i / len : 1);
+  return buf;
+}
+
+function noise(c: AudioContext, start: number, dur: number, vol: number, lp: number, hp = 0): void {
   const src = c.createBufferSource();
-  src.buffer = buf;
+  src.buffer = noiseBuf(c, dur, true);
   const f = c.createBiquadFilter();
   f.type = 'lowpass';
   f.frequency.value = lp;
   const g = c.createGain();
   g.gain.value = vol;
-  src.connect(f).connect(g).connect(c.destination);
+  let node: AudioNode = src.connect(f);
+  if (hp > 0) {
+    const h = c.createBiquadFilter();
+    h.type = 'highpass';
+    h.frequency.value = hp;
+    node = node.connect(h);
+  }
+  node.connect(g).connect(out());
   src.start(c.currentTime + start);
 }
 
@@ -61,38 +114,185 @@ export function playSfx(name: Sfx): void {
   if (!c) return;
   switch (name) {
     case 'buy':
-      tone(c, 880, 0, 0.12, 'sine', 0.12);
-      tone(c, 1320, 0.09, 0.2, 'sine', 0.1);
+      tone(c, 880, 0, 0.14, 'sine', 0.3);
+      tone(c, 1320, 0.1, 0.24, 'sine', 0.26);
       break;
     case 'coin':
-      tone(c, 988, 0, 0.08, 'square', 0.05);
-      tone(c, 1319, 0.07, 0.18, 'square', 0.05);
+      tone(c, 988, 0, 0.09, 'square', 0.12);
+      tone(c, 1319, 0.08, 0.2, 'square', 0.12);
       break;
     case 'clink':
-      tone(c, 2400, 0, 0.18, 'triangle', 0.08);
-      tone(c, 3100, 0.02, 0.14, 'sine', 0.05);
+      tone(c, 2400, 0, 0.2, 'triangle', 0.2);
+      tone(c, 3100, 0.03, 0.16, 'sine', 0.14);
+      noise(c, 0, 0.08, 0.15, 6000, 2500);
+      break;
+    case 'click':
+      tone(c, 640, 0, 0.05, 'square', 0.08);
+      break;
+    case 'door':
+      noise(c, 0, 0.18, 0.3, 700);
+      tone(c, 180, 0.02, 0.22, 'sine', 0.25, 80);
+      tone(c, 1500, 0.2, 0.25, 'sine', 0.12);
+      tone(c, 1900, 0.28, 0.3, 'sine', 0.1);
+      break;
+    case 'bell':
+      tone(c, 1568, 0, 0.7, 'sine', 0.2);
+      tone(c, 2093, 0.01, 0.6, 'sine', 0.12);
+      break;
+    case 'step':
+      noise(c, 0, 0.07, 0.1, 420);
+      break;
+    case 'clang':
+      tone(c, 220, 0, 0.9, 'square', 0.1, 190);
+      tone(c, 1320, 0, 0.7, 'triangle', 0.16);
+      noise(c, 0, 0.25, 0.3, 5000, 800);
+      break;
+    case 'taser':
+      for (let i = 0; i < 14; i++) tone(c, 90 + (i % 3) * 25, i * 0.04, 0.05, 'sawtooth', 0.14);
+      noise(c, 0, 0.6, 0.18, 9000, 2000);
+      break;
+    case 'cheer':
+      noise(c, 0, 1.1, 0.25, 2600, 600);
+      break;
+    case 'horn':
+      tone(c, 330, 0, 0.35, 'sawtooth', 0.1);
+      tone(c, 415, 0, 0.35, 'sawtooth', 0.1);
       break;
     case 'siren':
       for (let i = 0; i < 4; i++) {
-        tone(c, 700, i * 0.5, 0.25, 'sawtooth', 0.05, 1000);
-        tone(c, 1000, i * 0.5 + 0.25, 0.25, 'sawtooth', 0.05, 700);
+        tone(c, 700, i * 0.5, 0.25, 'sawtooth', 0.16, 1000);
+        tone(c, 1000, i * 0.5 + 0.25, 0.25, 'sawtooth', 0.16, 700);
       }
       break;
     case 'crash':
-      noise(c, 0, 0.5, 0.35, 900);
-      tone(c, 120, 0, 0.3, 'square', 0.12, 40);
+      noise(c, 0, 0.6, 0.7, 1200);
+      tone(c, 120, 0, 0.35, 'square', 0.3, 40);
       break;
     case 'blackout':
-      tone(c, 300, 0, 1.2, 'sine', 0.12, 50);
+      tone(c, 300, 0, 1.4, 'sine', 0.3, 50);
       break;
     case 'thunder':
-      noise(c, 0, 2.4, 0.5, 260);
+      noise(c, 0, 2.6, 0.9, 300);
       break;
     case 'error':
-      tone(c, 220, 0, 0.18, 'square', 0.06);
-      tone(c, 165, 0.14, 0.25, 'square', 0.06);
+      tone(c, 220, 0, 0.2, 'square', 0.14);
+      tone(c, 165, 0.15, 0.28, 'square', 0.14);
       break;
   }
+}
+
+/** Continuous city bed: low traffic rumble. */
+function startAmbient(): void {
+  const c = getCtx();
+  if (!c || ambGain) return;
+  const src = c.createBufferSource();
+  src.buffer = noiseBuf(c, 3, false);
+  src.loop = true;
+  const f = c.createBiquadFilter();
+  f.type = 'lowpass';
+  f.frequency.value = 380;
+  ambGain = c.createGain();
+  ambGain.gain.value = 0.16;
+  src.connect(f).connect(ambGain).connect(out());
+  src.start();
+}
+
+/** Muffles the city when inside a building. */
+export function setIndoors(indoors: boolean): void {
+  if (ambGain && ctx) ambGain.gain.linearRampToValueAtTime(indoors ? 0.03 : 0.16, ctx.currentTime + 0.6);
+}
+
+/** Engine hum: level 0..1 (speed). null = off. */
+export function setEngine(level: number | null): void {
+  const c = getCtx();
+  if (!c) return;
+  if (level === null) {
+    if (engGain) engGain.gain.linearRampToValueAtTime(0, c.currentTime + 0.2);
+    return;
+  }
+  if (!engOsc) {
+    engOsc = c.createOscillator();
+    engOsc.type = 'sawtooth';
+    const f = c.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 520;
+    engGain = c.createGain();
+    engGain.gain.value = 0;
+    engOsc.connect(f).connect(engGain).connect(out());
+    engOsc.start();
+  }
+  engOsc.frequency.setTargetAtTime(48 + level * 120, c.currentTime, 0.08);
+  engGain!.gain.setTargetAtTime(0.1 + level * 0.1, c.currentTime, 0.1);
+}
+
+/** Looping police siren (chase). */
+export function startSiren(): void {
+  const c = getCtx();
+  if (!c || sirenOsc) return;
+  sirenOsc = c.createOscillator();
+  sirenOsc.type = 'sawtooth';
+  sirenGain = c.createGain();
+  sirenGain.gain.value = 0.09;
+  sirenOsc.connect(sirenGain).connect(out());
+  sirenOsc.start();
+  let hi = false;
+  const tick = () => {
+    if (!sirenOsc || !ctx) return;
+    sirenOsc.frequency.linearRampToValueAtTime(hi ? 1000 : 700, ctx.currentTime + 0.45);
+    hi = !hi;
+  };
+  tick();
+  sirenTimer = window.setInterval(tick, 450);
+}
+
+export function stopSiren(): void {
+  if (sirenTimer !== null) window.clearInterval(sirenTimer);
+  sirenTimer = null;
+  try {
+    sirenOsc?.stop();
+  } catch {
+    /* already stopped */
+  }
+  sirenOsc = null;
+  sirenGain = null;
+}
+
+const SCALE = [0, 3, 5, 7, 10, 12, 15];
+
+/** Procedural lounge music for interiors. */
+export function startMusic(kind: 'pub' | 'calm' = 'pub'): void {
+  const c = getCtx();
+  if (!c || musicOn) return;
+  musicOn = true;
+  let step = 0;
+  const root = kind === 'pub' ? 55 : 65.4;
+  const beat = kind === 'pub' ? 0.34 : 0.5;
+  const play = () => {
+    if (!musicOn || !ctx) return;
+    const now = step++;
+    const bass = root * Math.pow(2, ([0, 0, 5, 5, 7, 7, 3, 3][(now >> 1) % 8]) / 12);
+    if (now % 2 === 0) tone(ctx, bass, 0, beat * 1.6, 'triangle', 0.22);
+    if (now % 4 === 2) noise(ctx, 0, 0.06, 0.1, 7000, 3000);
+    if (Math.random() < 0.55) {
+      const n = SCALE[Math.floor(Math.random() * SCALE.length)];
+      tone(ctx, root * 4 * Math.pow(2, n / 12), 0, beat * 1.2, 'sine', 0.07);
+    }
+    musicTimer = window.setTimeout(play, beat * 1000);
+  };
+  play();
+}
+
+export function stopMusic(): void {
+  musicOn = false;
+  if (musicTimer !== null) window.clearTimeout(musicTimer);
+  musicTimer = null;
+}
+
+/** Crowd murmur (short bursts) for pubs and restaurants. */
+export function playMurmur(): void {
+  const c = getCtx();
+  if (!c) return;
+  noise(c, 0, 1.2, 0.18, 1400, 300);
 }
 
 /** Soft rain hiss, volume 0..1 (0 stops it). */
@@ -100,12 +300,8 @@ export function setRainSound(level: number): void {
   const c = getCtx();
   if (!c) return;
   if (!rainGain) {
-    const len = c.sampleRate * 2;
-    const buf = c.createBuffer(1, len, c.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     const src = c.createBufferSource();
-    src.buffer = buf;
+    src.buffer = noiseBuf(c, 2, false);
     src.loop = true;
     const f = c.createBiquadFilter();
     f.type = 'bandpass';
@@ -113,8 +309,8 @@ export function setRainSound(level: number): void {
     f.Q.value = 0.4;
     rainGain = c.createGain();
     rainGain.gain.value = 0;
-    src.connect(f).connect(rainGain).connect(c.destination);
+    src.connect(f).connect(rainGain).connect(out());
     src.start();
   }
-  rainGain.gain.linearRampToValueAtTime(Math.max(0, Math.min(1, level)) * 0.12, c.currentTime + 1.5);
+  rainGain.gain.linearRampToValueAtTime(Math.max(0, Math.min(1, level)) * 0.4, c.currentTime + 1.5);
 }

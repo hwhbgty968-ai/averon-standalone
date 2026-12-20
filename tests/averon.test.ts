@@ -138,15 +138,52 @@ describe('AVERON city life: venues & consequences', () => {
     expect(s.life.health).toBeLessThan(100);
   });
 
-  it('three drink-driving stops impound the car', () => {
+  it('drink driving triggers a police stop; complying three times impounds the car', () => {
     const s = fresh();
-    s.life.tipsy = 80;
-    for (let i = 0; i < 4000 && s.life.impoundSec <= 0; i++) {
+    let stops = 0;
+    for (let i = 0; i < 4000 && stops < 1; i++) {
       s.life.policeCooldownSec = 0;
       s.life.tipsy = 80;
-      s.tickLife({ driving: true, speedKmh: 30 });
+      if (s.tickLife({ driving: true, speedKmh: 30 }).some((e) => e.type === 'police_stop')) stops++;
     }
+    expect(stops).toBe(1);
+    s.life.licensePoints = 0;
+    for (let i = 0; i < 3; i++) s.policeComply();
     expect(s.life.impoundSec).toBeGreaterThan(0);
     expect(s.life.totalFines).toBeGreaterThan(0);
+  });
+
+  it('a drunk driver who complies is arrested and can pay bail', () => {
+    const s = fresh();
+    s.life.tipsy = 90;
+    expect(s.policeComply().arrested).toBe(true);
+    s.arrest('drink driving');
+    expect(s.life.jailSec).toBeGreaterThan(0);
+    expect(s.life.arrests).toBe(1);
+    const cash = s.state.cash;
+    expect(s.payBail()).toBe(true);
+    expect(s.life.jailSec).toBe(0);
+    expect(s.state.cash).toBeLessThan(cash);
+  });
+
+  it('escaping a chase costs a fine and points; sentences count down to release', () => {
+    const s = fresh();
+    s.startWanted();
+    expect(s.life.wantedSec).toBe(30);
+    s.escapeChase();
+    expect(s.life.licensePoints).toBe(2);
+    s.arrest('chase');
+    s.life.jailSec = 2;
+    expect(s.tickLife({ driving: false, speedKmh: 0 }).some((e) => e.type === 'released')).toBe(false);
+    expect(s.tickLife({ driving: false, speedKmh: 0 }).some((e) => e.type === 'released')).toBe(true);
+  });
+
+  it('social actions cost money and are refused when too drunk', () => {
+    const s = fresh();
+    expect(s.socialAction({ cost: 60, mood: 14, tipsy: 8, label: 'Round' })).toBe(true);
+    expect(s.state.cash).toBe(4940);
+    s.life.tipsy = 90;
+    expect(s.socialAction({ cost: 60, tipsy: 8, label: 'Round' })).toBe(false);
+    expect(s.state.cash).toBe(4940);
   });
 });

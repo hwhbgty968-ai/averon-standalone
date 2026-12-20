@@ -7,7 +7,8 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { QualityPreset } from '../systems/types';
 import { VENUES } from '../systems/catalogs';
-import { playSfx, setRainSound } from '../systems/audio';
+import { playSfx, setRainSound, setIndoors, startMusic, stopMusic, startSiren, stopSiren, playMurmur } from '../systems/audio';
+import { buildInterior, type InteriorDef } from './interiors';
 import {
   createEnvironmentEquirectTexture,
   createSignTexture,
@@ -51,9 +52,10 @@ interface DroneAgent {
 }
 
 export interface WorldPrompt {
-  id: 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue';
+  id: 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot';
   label: string;
   venueId?: string;
+  target?: string;
 }
 
 export interface MinimapState {
@@ -1170,6 +1172,7 @@ export class CityWorld {
   }
 
   // ---------- Venue strip: pub, restaurant, burger bar, mart, clinic, hotel (interactive Press-E) ----------
+  private venueInfo = new Map<string, { kind: string; name: string; accent: string; cx: number }>();
   private staff: { group: THREE.Group; arm: THREE.Mesh; phase: number }[] = [];
   private venueZones: { venueId: string; label: string; pos: THREE.Vector3; radius: number }[] = [];
   private signalLamps: { r: THREE.MeshBasicMaterial; a: THREE.MeshBasicMaterial; g: THREE.MeshBasicMaterial }[] = [];
@@ -1188,10 +1191,14 @@ export class CityWorld {
       store: 'OPEN ALL HOURS',
       clinic: 'HEALTH & WELLBEING',
       hotel: 'SUITES · ROOMS',
+      police: 'PROTECT & SERVE',
     };
-    const signNames: Record<string, string> = { gilded_lion: 'GILDED LION', bella_cucina: 'BELLA CUCINA', burger_barn: 'BURGER BARN', mart247: '24/7 MART', city_clinic: 'CITY CLINIC', grand_hotel: 'GRAND HOTEL' };
-    VENUES.forEach((v, i) => {
+    const signNames: Record<string, string> = { gilded_lion: 'GILDED LION', bella_cucina: 'BELLA CUCINA', burger_barn: 'BURGER BARN', mart247: '24/7 MART', city_clinic: 'CITY CLINIC', grand_hotel: 'GRAND HOTEL', police_station: 'POLICE' };
+    const STATION = { id: 'police_station', name: 'AVERON Police', kind: 'police', tagline: 'Serve & protect', accent: '#2563eb', items: [] as never[] };
+    const strip: { id: string; name: string; kind: string; accent: string }[] = [...VENUES, STATION];
+    strip.forEach((v, i) => {
       const cx = -25 + i * 10;
+      this.venueInfo.set(v.id, { kind: v.kind === 'police' ? 'jail' : v.kind, name: v.name, accent: v.accent, cx });
       const w = 8.8, d = 16, h = 12 + (i % 3) * 3;
       const cz = 30 + d / 2;
       const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), (() => {
@@ -1212,6 +1219,23 @@ export class CityWorld {
       const front = new THREE.Mesh(new THREE.BoxGeometry(w - 1.0, 4.6, 0.3), glass);
       front.position.set(cx, 2.5, 29.85);
       this.scene.add(front);
+      // Real door + window mullions so it reads as an entrance
+      const doorMat = new THREE.MeshStandardMaterial({ color: '#2a1810', roughness: 0.5 });
+      const door = new THREE.Mesh(new THREE.BoxGeometry(1.8, 3.4, 0.14), doorMat);
+      door.position.set(cx, 1.9, 29.7);
+      this.scene.add(door);
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.5, 0.1), new THREE.MeshStandardMaterial({ color: '#d6b25a', metalness: 0.9, roughness: 0.25 }));
+      handle.position.set(cx + 0.6, 1.9, 29.58);
+      this.scene.add(handle);
+      const winMat = new THREE.MeshStandardMaterial({ color: '#2a1810', roughness: 0.5 });
+      for (const mx of [-2.6, -1.3, 1.3, 2.6]) {
+        const mul = new THREE.Mesh(new THREE.BoxGeometry(0.1, 4.6, 0.12), winMat);
+        mul.position.set(cx + mx, 2.5, 29.72);
+        this.scene.add(mul);
+      }
+      const bar2 = new THREE.Mesh(new THREE.BoxGeometry(w - 1.0, 0.1, 0.12), winMat);
+      bar2.position.set(cx, 3.6, 29.72);
+      this.scene.add(bar2);
       const accent = new THREE.Color(v.accent);
       const awn = new THREE.Mesh(new THREE.BoxGeometry(w, 0.3, 2.4), new THREE.MeshStandardMaterial({ color: accent, roughness: 0.6 }));
       awn.position.set(cx, 5.2, 28.8);
@@ -1257,7 +1281,7 @@ export class CityWorld {
           this.scene.add(cup);
         }
       }
-      this.venueZones.push({ venueId: v.id, label: `Press E — ${v.name}`, pos: new THREE.Vector3(cx, 0, 26.2), radius: 4.8 });
+      this.venueZones.push({ venueId: v.id, label: `Press E — Enter ${v.name}`, pos: new THREE.Vector3(cx, 0, 26.2), radius: 4.8 });
     });
     const sl = new THREE.PointLight('#ffcf90', 26, 46);
     sl.position.set(0, 5.5, 25);
@@ -1403,6 +1427,7 @@ export class CityWorld {
   }
 
   public teleportPlayerHome(): void {
+    if (this.interiorId) this.leaveInterior(new THREE.Vector3(-25, 0.32, 23), 0);
     if (this.isDriving) this.toggleDriveCar();
     this.playerPos.set(-25, 0.32, 23);
     this.playerYaw = Math.PI;
@@ -1527,6 +1552,359 @@ export class CityWorld {
 
   public getWeatherGrip(): number {
     return 1 - 0.14 * this.weatherLevel;
+  }
+
+
+  // ---------- Interiors, cinematic enter/exit, NPC chatter ----------
+  private interiors = new Map<string, InteriorDef>();
+  private interiorId: string | null = null;
+  private interiorVenueId: string | null = null;
+  private cine: {
+    t: number;
+    phase: 0 | 1;
+    dur0: number;
+    dur1: number;
+    walkTo: THREE.Vector3 | null;
+    camPos: THREE.Vector3 | null;
+    camLook: THREE.Vector3 | null;
+    postDir: THREE.Vector3 | null;
+    mid: () => void;
+    title: string;
+    doorPlayed: boolean;
+  } | null = null;
+  public onFade: ((alpha: number, title: string) => void) | null = null;
+  private chatterOut: { who: string; text: string } | null = null;
+  private jailed = false;
+  private frozen = false;
+  private stepTimer = 0;
+
+  public setFrozen(f: boolean): void {
+    this.frozen = f;
+  }
+  public isBusy(): boolean {
+    return this.cine !== null;
+  }
+  public setJailed(j: boolean): void {
+    this.jailed = j;
+  }
+  public isJailed(): boolean {
+    return this.jailed;
+  }
+  public getInteriorInfo(): { id: string; kind: string; name: string } | null {
+    const d = this.interiorId ? this.interiors.get(this.interiorId) : null;
+    return d ? { id: d.id, kind: d.kind, name: d.name } : null;
+  }
+  public pollChatter(): { who: string; text: string } | null {
+    const c = this.chatterOut;
+    this.chatterOut = null;
+    return c;
+  }
+
+  private getInterior(venueId: string): InteriorDef | null {
+    let d = this.interiors.get(venueId);
+    if (d) return d;
+    const info = this.venueInfo.get(venueId);
+    if (!info) return null;
+    const sub = info.kind === 'pub' ? 'PINTS · COCKTAILS' : info.kind === 'jail' ? 'PROTECT & SERVE' : 'WELCOME';
+    const tex = createSignTexture(info.name.toUpperCase(), sub, '#0f172a', '#ffffff', info.accent);
+    d = buildInterior(venueId, info.kind, info.name, info.accent, new THREE.Vector3(2000 + this.interiors.size * 40, 0, 0), (i) => this.createPedestrian(i), tex);
+    this.scene.add(d.group);
+    for (const c of d.colliders) this.colliders.push(c);
+    this.interiors.set(venueId, d);
+    return d;
+  }
+
+  private walkBounds(): { minX: number; maxX: number; minZ: number; maxZ: number } {
+    const d = this.interiorId ? this.interiors.get(this.interiorId) : null;
+    if (d) return this.jailed && d.cell ? d.cell : d.bounds;
+    return { minX: -395, maxX: 395, minZ: -245, maxZ: 173 };
+  }
+
+  private activateInterior(venueId: string, spawn?: THREE.Vector3): void {
+    const d = this.getInterior(venueId);
+    if (!d) return;
+    for (const o of this.interiors.values()) o.group.visible = o === d;
+    this.interiorId = venueId;
+    this.playerPos.copy(spawn ?? d.spawn);
+    this.playerVelY = 0;
+    this.playerYaw = 0;
+    this.camYaw = Math.PI;
+    this.camPitch = 0.28;
+    setIndoors(true);
+    stopMusic();
+    if (d.music) startMusic(d.music);
+  }
+
+  private leaveInterior(out: THREE.Vector3, yawCam: number): void {
+    for (const o of this.interiors.values()) o.group.visible = false;
+    this.interiorId = null;
+    this.playerPos.copy(out);
+    this.playerVelY = 0;
+    this.camYaw = yawCam;
+    this.camPitch = 0.22;
+    setIndoors(false);
+    stopMusic();
+  }
+
+  private placeCameraBehind(): void {
+    this.thirdPersonCam(1);
+  }
+
+  private thirdPersonCam(lerpF: number): void {
+    const inD = this.interiorId ? this.interiors.get(this.interiorId) : null;
+    const dist = inD ? Math.min(this.camDist, 5.2) : this.camDist;
+    const target = new THREE.Vector3(this.playerPos.x, this.playerPos.y + 2.2, this.playerPos.z);
+    let cx = target.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * dist;
+    let cy = target.y + Math.sin(this.camPitch) * dist;
+    let cz = target.z + Math.cos(this.camYaw) * Math.cos(this.camPitch) * dist;
+    if (inD) {
+      cx = Math.max(inD.bounds.minX - 0.3, Math.min(inD.bounds.maxX + 0.3, cx));
+      cz = Math.max(inD.bounds.minZ - 0.1, Math.min(inD.bounds.maxZ + 0.3, cz));
+      cy = Math.min(4.4, cy);
+    }
+    this.camera.position.lerp(new THREE.Vector3(cx, Math.max(1.2, cy), cz), lerpF);
+    this.camera.lookAt(target);
+  }
+
+  private startCine(opts: {
+    walkTo?: THREE.Vector3;
+    camPos?: THREE.Vector3;
+    camLook?: THREE.Vector3;
+    postDir?: THREE.Vector3;
+    dur0?: number;
+    dur1?: number;
+    title: string;
+    mid: () => void;
+  }): void {
+    if (this.cine) return;
+    this.activeShotIdx = -1;
+    this.cine = {
+      t: 0,
+      phase: 0,
+      dur0: opts.dur0 ?? (opts.walkTo ? 1.9 : 0.9),
+      dur1: opts.dur1 ?? (opts.postDir ? 1.5 : 1.0),
+      walkTo: opts.walkTo ?? null,
+      camPos: opts.camPos ?? null,
+      camLook: opts.camLook ?? null,
+      postDir: opts.postDir ?? null,
+      mid: opts.mid,
+      title: opts.title,
+      doorPlayed: false,
+    };
+  }
+
+  /** Smooth walk-in clip: walk to the door, fade, appear inside and walk in. */
+  public beginEnter(venueId: string): void {
+    const info = this.venueInfo.get(venueId);
+    if (!info || this.cine || this.isDriving) return;
+    const cx = info.cx;
+    this.startCine({
+      walkTo: new THREE.Vector3(cx, 0.32, 29.2),
+      camPos: new THREE.Vector3(cx - 3.5, 2.7, 21.0),
+      camLook: new THREE.Vector3(cx, 3.0, 30),
+      postDir: new THREE.Vector3(0, 0, 1),
+      title: info.name,
+      mid: () => {
+        this.activateInterior(venueId);
+        this.interiorVenueId = venueId;
+        this.placeCameraBehind();
+      },
+    });
+  }
+
+  public beginExit(): void {
+    const d = this.interiorId ? this.interiors.get(this.interiorId) : null;
+    const venueId = this.interiorId;
+    const info = venueId ? this.venueInfo.get(venueId) : null;
+    if (!d || !info || this.cine) return;
+    this.startCine({
+      walkTo: new THREE.Vector3(d.exitPos.x, 0.02, d.exitPos.z - 0.3),
+      camPos: null as unknown as THREE.Vector3,
+      postDir: new THREE.Vector3(0, 0, -1),
+      title: '',
+      mid: () => {
+        this.leaveInterior(new THREE.Vector3(info.cx, 0.32, 27.4), Math.PI);
+        this.placeCameraBehind();
+      },
+    });
+  }
+
+  /** Fade out, appear in the police cell. */
+  public sendToJail(): void {
+    if (this.cine) return;
+    this.endChase();
+    if (this.isDriving) {
+      this.isDriving = false;
+      this.heroCarSpeed = 0;
+      this.playerGroup.visible = true;
+    }
+    this.startCine({
+      title: 'ARRESTED',
+      dur0: 1.1,
+      dur1: 1.4,
+      mid: () => {
+        const d = this.getInterior('police_station');
+        if (!d) return;
+        this.jailed = true;
+        this.activateInterior('police_station', new THREE.Vector3(d.origin.x - 7.2, 0.02, d.origin.z + 5.0));
+        this.interiorVenueId = 'police_station';
+        this.camYaw = Math.PI;
+        this.placeCameraBehind();
+      },
+    });
+  }
+
+  public releaseFromJail(): void {
+    this.jailed = false;
+    if (!this.interiorId) return;
+    const info = this.venueInfo.get('police_station');
+    this.startCine({
+      title: 'RELEASED',
+      dur0: 1.0,
+      dur1: 1.4,
+      mid: () => {
+        this.leaveInterior(new THREE.Vector3(info?.cx ?? 35, 0.32, 27.4), Math.PI);
+        this.placeCameraBehind();
+      },
+    });
+  }
+
+  private updateCine(dt: number): void {
+    const c = this.cine;
+    if (!c) return;
+    c.t += dt;
+    const player = this.playerPos;
+    if (c.phase === 0) {
+      if (c.walkTo) {
+        const dx = c.walkTo.x - player.x;
+        const dz = c.walkTo.z - player.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist > 0.15) {
+          const step = Math.min(dist, 6.2 * dt);
+          player.x += (dx / dist) * step;
+          player.z += (dz / dist) * step;
+          this.playerYaw = Math.atan2(dx, dz);
+          this.animateWalk(8);
+        }
+        if (!c.doorPlayed && c.t > c.dur0 - 0.7) {
+          c.doorPlayed = true;
+          playSfx('door');
+        }
+      }
+      this.playerGroup.position.copy(player);
+      this.playerGroup.rotation.y = this.playerYaw;
+      this.playerGroup.visible = true;
+      if (c.camPos && c.camLook) {
+        this.camera.position.lerp(c.camPos, 1 - Math.exp(-dt * 2.6));
+        this.camera.lookAt(c.camLook);
+      } else {
+        this.thirdPersonCam(0.1);
+      }
+      const fadeStart = c.dur0 - 0.8;
+      this.onFade?.(Math.max(0, Math.min(1, (c.t - fadeStart) / 0.8)), c.title);
+      if (c.t >= c.dur0) {
+        c.mid();
+        c.phase = 1;
+        c.t = 0;
+      }
+    } else {
+      if (c.postDir) {
+        const step = 2.7 * dt;
+        player.x += c.postDir.x * step;
+        player.z += c.postDir.z * step;
+        this.playerYaw = Math.atan2(c.postDir.x, c.postDir.z);
+        this.animateWalk(7);
+      }
+      this.playerGroup.position.copy(player);
+      this.playerGroup.rotation.y = this.playerYaw;
+      this.thirdPersonCam(0.2);
+      const a = 1 - c.t / Math.min(c.dur1, 1.1);
+      this.onFade?.(Math.max(0, a), c.title);
+      if (c.t >= c.dur1) {
+        this.cine = null;
+        this.onFade?.(0, '');
+      }
+    }
+  }
+
+  private animateWalk(freq: number): void {
+    const swing = Math.sin(this.simTime * freq) * 0.55;
+    this.playerLA.rotation.x = swing;
+    this.playerRA.rotation.x = -swing;
+    this.playerLL.rotation.x = -swing;
+    this.playerRL.rotation.x = swing;
+    this.stepTimer -= 0.016;
+    if (this.stepTimer <= 0) {
+      playSfx('step');
+      this.stepTimer = 0.36;
+    }
+  }
+
+  private updateInterior(dt: number): void {
+    const d = this.interiorId ? this.interiors.get(this.interiorId) : null;
+    if (!d) return;
+    for (const n of d.npcs) {
+      const p = n.person;
+      const t = this.simTime + n.phase;
+      if (n.anim === 'bartender') {
+        p.rightArm.rotation.x = -0.9 + Math.sin(t * 3.2) * 0.5;
+        p.leftArm.rotation.x = -0.3 + Math.sin(t * 1.6) * 0.15;
+      } else if (n.anim === 'sway') {
+        p.group.rotation.z = Math.sin(t * 1.3) * 0.04;
+        p.rightArm.rotation.x = Math.sin(t * 1.1) * 0.25;
+      } else if (n.anim === 'play') {
+        p.rightArm.rotation.x = -0.7 + Math.sin(t * 2.0) * 0.3;
+        p.leftArm.rotation.x = -0.5;
+      } else {
+        p.leftArm.rotation.x = Math.sin(t * 0.8) * 0.06;
+        p.rightArm.rotation.x = -Math.sin(t * 0.8) * 0.06;
+      }
+      const dx = this.playerPos.x - (d.origin.x + 0) - (p.group.position.x);
+      const dz = this.playerPos.z - p.group.position.z;
+      const dist = Math.hypot(this.playerPos.x - d.origin.x - p.group.position.x, dz);
+      void dx;
+      if (n.anim !== 'play' && dist < 5) {
+        const want = Math.atan2(this.playerPos.x - d.origin.x - p.group.position.x, dz);
+        let diff = want - p.group.rotation.y;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        p.group.rotation.y += diff * Math.min(1, dt * 3);
+      }
+      n.chatterAt -= dt;
+      if (n.chatterAt <= 0) {
+        n.chatterAt = 7 + Math.random() * 9;
+        if (dist < 7 && n.chatter.length && !this.chatterOut) {
+          this.chatterOut = { who: n.name, text: n.chatter[Math.floor(Math.random() * n.chatter.length)] };
+          if (d.kind === 'pub' || d.kind === 'restaurant') playMurmur();
+        }
+      }
+    }
+  }
+
+  private interiorPrompt(): WorldPrompt | null {
+    const d = this.interiorId ? this.interiors.get(this.interiorId) : null;
+    if (!d) return null;
+    let best: WorldPrompt | null = null;
+    let bestScore = 1e9;
+    for (const n of d.npcs) {
+      const dist = Math.hypot(this.playerPos.x - (d.origin.x + n.person.group.position.x), this.playerPos.z - n.person.group.position.z);
+      if (dist < 2.6 && dist < bestScore) {
+        bestScore = dist;
+        best = { id: 'talk', label: `Press E — Talk to ${n.name} (${n.role})`, target: n.id };
+      }
+    }
+    if (best && bestScore < 2.0) return best;
+    for (const sp of d.spots) {
+      const dist = Math.hypot(this.playerPos.x - sp.pos.x, this.playerPos.z - sp.pos.z);
+      if (dist < sp.radius && dist - sp.radius < bestScore - 3) return { id: 'spot', label: sp.label, target: sp.id };
+    }
+    return best;
+  }
+
+  public getNpcDialogueKey(npcId: string): { key: string; name: string } | null {
+    const d = this.interiorId ? this.interiors.get(this.interiorId) : null;
+    const n = d?.npcs.find((x) => x.id === npcId);
+    return n ? { key: n.dialogue, name: n.name } : null;
   }
 
   // Dense mid-rise city blocks around the plaza so the hero area sits inside a real city, not empty land.
@@ -2263,7 +2641,7 @@ export class CityWorld {
   private policeLights: THREE.MeshBasicMaterial[] = [];
   private policeTimer = 0;
 
-  private buildPoliceCar(): void {
+  private makePoliceModel(): { group: THREE.Group; lights: THREE.MeshBasicMaterial[] } {
     const g = this.createSculptedCar('#eef2f7', false, false);
     const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.26, 4.6), new THREE.MeshStandardMaterial({ color: '#10244a', roughness: 0.4 }));
     stripe.position.set(0, 0.62, 0);
@@ -2275,10 +2653,82 @@ export class CityWorld {
     const l2 = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, 0.3), blue);
     l2.position.set(0.35, 1.62, 0);
     g.add(l1, l2);
-    this.policeLights = [red, blue];
     g.visible = false;
     this.scene.add(g);
-    this.policeCar = g;
+    return { group: g, lights: [red, blue] };
+  }
+
+  private buildPoliceCar(): void {
+    const m = this.makePoliceModel();
+    this.policeCar = m.group;
+    this.policeLights = m.lights;
+  }
+
+  // ---------- Police chase (non-graphic: pursuit, arrest, jail) ----------
+  private chasers: { group: THREE.Group; lights: THREE.MeshBasicMaterial[]; yaw: number }[] = [];
+  private chaseActive = false;
+  private chaseCaught = 0;
+  public onBusted: (() => void) | null = null;
+
+  public isChasing(): boolean {
+    return this.chaseActive;
+  }
+
+  public startChase(): void {
+    if (this.chaseActive) return;
+    if (this.chasers.length === 0) for (let i = 0; i < 2; i++) this.chasers.push({ ...this.makePoliceModel(), yaw: 0 });
+    const fx = Math.sin(this.heroCarYaw);
+    const fz = Math.cos(this.heroCarYaw);
+    this.chasers.forEach((c, i) => {
+      c.group.position.set(this.heroCarPos.x - fx * (14 + i * 8) + (i ? 3 : -3) * fz, 0.02, this.heroCarPos.z - fz * (14 + i * 8) - (i ? 3 : -3) * fx);
+      c.yaw = this.heroCarYaw;
+      c.group.rotation.y = c.yaw;
+      c.group.visible = true;
+    });
+    if (this.policeCar) this.policeCar.visible = false;
+    this.chaseActive = true;
+    this.chaseCaught = 0;
+    startSiren();
+  }
+
+  public endChase(): void {
+    this.chaseActive = false;
+    for (const c of this.chasers) c.group.visible = false;
+    stopSiren();
+  }
+
+  private updateChase(dt: number): void {
+    if (!this.chaseActive) return;
+    const on = Math.floor(this.simTime * 6) % 2 === 0;
+    let nearest = 1e9;
+    for (const c of this.chasers) {
+      const tx = this.isDriving ? this.heroCarPos.x : this.playerPos.x;
+      const tz = this.isDriving ? this.heroCarPos.z : this.playerPos.z;
+      const dx = tx - c.group.position.x;
+      const dz = tz - c.group.position.z;
+      const dist = Math.hypot(dx, dz);
+      nearest = Math.min(nearest, dist);
+      const want = Math.atan2(dx, dz);
+      let diff = want - c.yaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      c.yaw += Math.max(-2.4 * dt, Math.min(2.4 * dt, diff));
+      const speed = dist > 70 ? 36 : 27;
+      c.group.position.x += Math.sin(c.yaw) * speed * dt;
+      c.group.position.z += Math.cos(c.yaw) * speed * dt;
+      c.group.rotation.y = c.yaw;
+      c.lights[0].color.set(on ? '#ff1e1e' : '#3a0505');
+      c.lights[1].color.set(on ? '#0b1a55' : '#2a5bff');
+    }
+    // Boxed in (or on foot) = busted
+    const slow = !this.isDriving || Math.abs(this.heroCarSpeed) < 10;
+    if (nearest < 6.5 && slow) this.chaseCaught += dt;
+    else this.chaseCaught = Math.max(0, this.chaseCaught - dt);
+    if (this.chaseCaught > 1.6 || (nearest < 5 && this.isDriving === false)) {
+      this.chaseCaught = 0;
+      playSfx('taser');
+      this.onBusted?.();
+    }
   }
 
   /** A police car pulls up behind the player's car with flashing lights. */
@@ -2559,6 +3009,8 @@ export class CityWorld {
   }
 
   public getNearestPrompt(): WorldPrompt | null {
+    if (this.cine) return null;
+    if (this.interiorId) return this.interiorPrompt();
     if (this.isDriving) {
       return { id: 'car', label: 'Press E — Exit AVERON GT Supercar' };
     }
@@ -2726,6 +3178,16 @@ export class CityWorld {
     this.simTime += clampedDt;
     this.updateLightingForClockTime(clockTime);
     this.updateWeather(clampedDt);
+    this.updateChase(clampedDt);
+    if (this.interiorId) {
+      this.updateInterior(clampedDt);
+      const d = this.interiors.get(this.interiorId);
+      this.sunLight.intensity = 0;
+      this.hemiLight.intensity = d?.hemi ?? 0.4;
+      this.scene.environment = null;
+      (this.scene.fog as THREE.FogExp2).density = 0;
+      this.rainLines.visible = false;
+    }
     for (const st of this.staff) {
       st.arm.rotation.x = -0.9 + Math.sin(this.simTime * 2.4 + st.phase) * 0.35;
       st.group.position.y = 0.32 + Math.abs(Math.sin(this.simTime * 1.2 + st.phase)) * 0.02;
@@ -2739,9 +3201,11 @@ export class CityWorld {
     }
 
     if (this.activeShotIdx < 0) {
-      if (this.isDriving) {
+      if (this.cine) {
+        this.updateCine(clampedDt);
+      } else if (this.isDriving) {
         // Arcade-smooth supercar driving physics!
-        const lockedDrive = this.impLocked ? 0 : 1;
+        const lockedDrive = this.impLocked || this.frozen ? 0 : 1;
         const throttle = lockedDrive * (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
         const steer = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) - (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) + (this.impTipsy > 20 && Math.abs(this.heroCarSpeed) > 3 ? Math.sin(this.simTime * 1.9) * this.impTipsy * 0.012 : 0);
         const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 1.45 : 1.0;
@@ -2802,7 +3266,7 @@ export class CityWorld {
         if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveR += 1;
         if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveR -= 1;
         if ((moveF !== 0 || moveR !== 0) && this.impTipsy > 20) moveR += Math.sin(this.simTime * 2.3) * this.impTipsy * 0.012;
-        if (this.impLocked) {
+        if (this.impLocked || this.frozen) {
           moveF = 0;
           moveR = 0;
         }
@@ -2824,9 +3288,10 @@ export class CityWorld {
 
           // If the player is already overlapping a collider (stuck), let them walk out freely
           const stuck = this.collidesAt(this.playerPos.x, this.playerPos.y, this.playerPos.z);
-          const nextX = Math.max(-395, Math.min(395, this.playerPos.x + dx));
+          const wb = this.walkBounds();
+          const nextX = Math.max(wb.minX, Math.min(wb.maxX, this.playerPos.x + dx));
           if (stuck || !this.collidesAt(nextX, this.playerPos.y, this.playerPos.z)) this.playerPos.x = nextX;
-          const nextZ = Math.max(-245, Math.min(173, this.playerPos.z + dz));
+          const nextZ = Math.max(wb.minZ, Math.min(wb.maxZ, this.playerPos.z + dz));
           if (stuck || !this.collidesAt(this.playerPos.x, this.playerPos.y, nextZ)) this.playerPos.z = nextZ;
           this.playerYaw = Math.atan2(dx, dz);
 
@@ -2837,6 +3302,11 @@ export class CityWorld {
           this.playerRA.rotation.x = -swing;
           this.playerLL.rotation.x = -swing;
           this.playerRL.rotation.x = swing;
+          this.stepTimer -= clampedDt;
+          if (this.stepTimer <= 0) {
+            playSfx('step');
+            this.stepTimer = sprinting ? 0.24 : 0.37;
+          }
         } else {
           this.playerLA.rotation.x *= 0.82;
           this.playerRA.rotation.x *= 0.82;
@@ -2854,12 +3324,7 @@ export class CityWorld {
         this.playerGroup.rotation.y = this.playerYaw;
         this.playerGroup.visible = true;
 
-        const target = new THREE.Vector3(this.playerPos.x, this.playerPos.y + 2.2, this.playerPos.z);
-        const cx = target.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * this.camDist;
-        const cy = target.y + Math.sin(this.camPitch) * this.camDist;
-        const cz = target.z + Math.cos(this.camYaw) * Math.cos(this.camPitch) * this.camDist;
-        this.camera.position.lerp(new THREE.Vector3(cx, Math.max(1.2, cy), cz), 0.18);
-        this.camera.lookAt(target);
+        this.thirdPersonCam(0.18);
       }
     } else {
       const shot = REFERENCE_SHOTS[this.activeShotIdx];

@@ -2,6 +2,9 @@ import './ui/styles.css';
 import { GameStore } from './systems/gameStore';
 import { CityWorld } from './world/cityWorld';
 import { AppUI } from './ui/appUI';
+import { setEngine, unlockAudio } from './systems/audio';
+
+for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, () => unlockAudio(), { passive: true });
 
 const canvasRoot = document.getElementById('canvas-root')!;
 const uiRoot = document.getElementById('ui-root')!;
@@ -22,6 +25,14 @@ try {
 
 // Smoothly moving 24-hour day-night cycle (~20 real sec per in-game hour = 8-min full day)
 const CLOCK_SPEED_HRS_PER_SEC = 0.05;
+
+world.onBusted = () => {
+  if (store.life.jailSec && store.life.jailSec > 0) return;
+  store.arrest('chase');
+  world.sendToJail();
+};
+store.life.wantedSec = 0;
+if ((store.life.jailSec ?? 0) > 0) world.sendToJail();
 
 let lastTime = performance.now();
 let econAccum = 0;
@@ -47,8 +58,15 @@ function animate(now: number): void {
     store.tickEconomySecond();
     const ms = world.getMinimapState();
     const evs = store.tickLife({ driving: ms.driving, speedKmh: ms.speedKmh });
+    world.setJailed((store.life.jailSec ?? 0) > 0);
     for (const e of evs) {
-      if (e.type === 'police_stop') { world.haltCar(); world.spawnPoliceStop(); }
+      if (e.type === 'police_stop') {
+        world.haltCar();
+        world.spawnPoliceStop();
+        ui.openDialogue('officer');
+      }
+      if (e.type === 'chase_escaped') world.endChase();
+      if (e.type === 'released') world.releaseFromJail();
       if (e.type === 'crash') world.haltCar();
       if (e.type === 'impound' || e.type === 'blackout') world.haltCar(e.type === 'impound');
     }
@@ -64,6 +82,10 @@ function animate(now: number): void {
   if (blackoutLockSec > 0) blackoutLockSec -= dt;
   world.setImpairment(store.life.tipsy, blackoutLockSec > 0, store.life.impoundSec > 0);
   world.update(dt, store.clockTime);
+  {
+    const m = world.getMinimapState();
+    setEngine(m.driving ? Math.min(1, m.speedKmh / 130) : null);
+  }
   ui.updateWorldHud();
 }
 

@@ -174,6 +174,9 @@ export interface LifeState {
   drinksTotal: number;
   mealsTotal: number;
   blackouts: number;
+  jailSec?: number; // time left on a prison sentence
+  wantedSec?: number; // police chase timer
+  arrests?: number;
 }
 
 export interface VenueItem {
