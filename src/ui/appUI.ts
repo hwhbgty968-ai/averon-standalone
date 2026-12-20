@@ -247,6 +247,10 @@ export class AppUI {
     ctx.fillRect(toX(-450), toY(-13), 900 * scale, 26 * scale);
     ctx.fillRect(toX(-450), toY(72), 900 * scale, 16 * scale);
     for (const ax of [-55, -251, 229]) ctx.fillRect(toX(ax), toY(-300), 22 * scale, 600 * scale);
+    ctx.fillStyle = '#1f6a9c';
+    ctx.fillRect(toX(-450), toY(176), 900 * scale, 130 * scale);
+    ctx.fillStyle = '#2f6b3a';
+    ctx.fillRect(toX(-226), toY(90), 164 * scale, 70 * scale);
     ctx.fillStyle = '#1a2538';
     for (const b of this.world.getBlockRects()) {
       const bx = toX(b.x - b.w / 2);

@@ -82,6 +82,8 @@ export const REFERENCE_SHOTS: CameraShot[] = [
   { id: 'PLAZA', label: 'PLAZA (Bench & Fountain)', pos: new THREE.Vector3(-14, 3.0, 2), lookAt: new THREE.Vector3(-8, 6.5, -30), clockOverride: 17.65 },
   { id: 'OVERLOOK', label: 'OVERLOOK (360° City)', pos: new THREE.Vector3(-18, 50, 66), lookAt: new THREE.Vector3(-6, 8, -30), clockOverride: 17.65 },
   { id: 'AERIAL', label: 'AERIAL (Whole City)', pos: new THREE.Vector3(-170, 360, 420), lookAt: new THREE.Vector3(10, 0, -30), clockOverride: 17.65 },
+  { id: 'PARK', label: 'PARK (City Park & Pond)', pos: new THREE.Vector3(-144, 15, 91), lookAt: new THREE.Vector3(-144, 4, 150), clockOverride: 17.65 },
+  { id: 'WATERFRONT', label: 'WATERFRONT (River & Boats)', pos: new THREE.Vector3(0, 7, 168), lookAt: new THREE.Vector3(130, 3, 235), clockOverride: 17.65 },
   { id: 'NIGHT', label: 'NIGHT (Neon Skyline)', pos: new THREE.Vector3(0, 5.2, 12), lookAt: new THREE.Vector3(-8, 9, -40), clockOverride: 21.3 },
 ];
 
@@ -359,6 +361,7 @@ export class CityWorld {
     this.buildFountainAndCafeTerrace();
     this.buildStreetFurnitureAndTrees();
     this.buildCityBlocks();
+    this.buildParkAndWaterfront();
     this.buildAmbientTrafficAndCrowd();
 
     // Animated Player Avatar
@@ -715,6 +718,172 @@ export class CityWorld {
   }
 
 
+  private waterTex: THREE.CanvasTexture | null = null;
+  private boats: { group: THREE.Group; speed: number; phase: number; baseY: number }[] = [];
+
+  // District with character: a big city park (lawn, paths, pond, instanced forest) and a river waterfront (boardwalk, piers, boats).
+  private buildParkAndWaterfront(): void {
+    let seed = 777;
+    const rnd = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+
+    // ---------- PARK (x -226..-62, z 90..160) ----------
+    const px0 = -226, px1 = -62, pz0 = 90, pz1 = 160;
+    const pcx = (px0 + px1) / 2, pcz = (pz0 + pz1) / 2;
+    const lawn = new THREE.Mesh(
+      new THREE.PlaneGeometry(px1 - px0, pz1 - pz0),
+      new THREE.MeshStandardMaterial({ color: '#4c8a3e', roughness: 0.95 })
+    );
+    lawn.rotation.x = -Math.PI / 2;
+    lawn.position.set(pcx, 0.03, pcz);
+    lawn.receiveShadow = true;
+    this.scene.add(lawn);
+
+    const pathMat = new THREE.MeshStandardMaterial({ color: '#d9cdb8', roughness: 0.8 });
+    const addPath = (cx: number, cz: number, w: number, d: number) => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.1, d), pathMat);
+      m.position.set(cx, 0.08, cz);
+      m.receiveShadow = true;
+      this.scene.add(m);
+    };
+    addPath(pcx, pcz, px1 - px0, 5);
+    addPath(pcx, pcz, 5, pz1 - pz0);
+    addPath(pcx - 42, pcz, 4, pz1 - pz0);
+    addPath(pcx + 42, pcz, 4, pz1 - pz0);
+
+    const rim = new THREE.Mesh(new THREE.CylinderGeometry(17, 17.6, 0.7, 36), new THREE.MeshStandardMaterial({ color: '#b8bfc9', roughness: 0.5 }));
+    rim.position.set(pcx, 0.35, pcz);
+    this.scene.add(rim);
+    const pond = new THREE.Mesh(
+      new THREE.CylinderGeometry(15.6, 15.6, 0.3, 36),
+      new THREE.MeshStandardMaterial({ color: '#2a7fb5', roughness: 0.05, metalness: 0.55, envMapIntensity: 2.2, emissive: '#0b3a5c', emissiveIntensity: 0.4 })
+    );
+    pond.position.set(pcx, 0.62, pcz);
+    this.scene.add(pond);
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(34, 0.5, 4), new THREE.MeshStandardMaterial({ color: '#8b6a45', roughness: 0.7 }));
+    bridge.position.set(pcx, 0.95, pcz);
+    this.scene.add(bridge);
+
+    const TREES = 130;
+    const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.6, 3.2, 6), new THREE.MeshStandardMaterial({ color: '#5a3b24', roughness: 0.9 }), TREES);
+    const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(3.1, 0), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, flatShading: true }), TREES);
+    crowns.castShadow = true;
+    const palette = ['#2f6b34', '#3c8040', '#4d9448', '#6aa34a', '#c97b3a', '#d9a13c'];
+    let placed = 0;
+    let guard = 0;
+    while (placed < TREES && guard++ < 3000) {
+      const x = px0 + 6 + rnd() * (px1 - px0 - 12);
+      const z = pz0 + 6 + rnd() * (pz1 - pz0 - 12);
+      if (Math.hypot(x - pcx, z - pcz) < 21) continue;
+      if (Math.abs(z - pcz) < 5 || Math.abs(x - pcx) < 5 || Math.abs(x - (pcx - 42)) < 4.5 || Math.abs(x - (pcx + 42)) < 4.5) continue;
+      const sc = 0.8 + rnd() * 0.9;
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rnd() * 6);
+      m4.compose(new THREE.Vector3(x, 1.6 * sc, z), q, new THREE.Vector3(sc, sc, sc));
+      trunks.setMatrixAt(placed, m4);
+      m4.compose(new THREE.Vector3(x, 4.6 * sc, z), q, new THREE.Vector3(sc * (0.9 + rnd() * 0.4), sc * (0.9 + rnd() * 0.5), sc));
+      crowns.setMatrixAt(placed, m4);
+      crowns.setColorAt(placed, new THREE.Color(palette[Math.floor(rnd() * palette.length)]));
+      placed++;
+    }
+    trunks.count = placed;
+    crowns.count = placed;
+    this.scene.add(trunks);
+    this.scene.add(crowns);
+
+    const woodMat = new THREE.MeshStandardMaterial({ color: '#9c643a', roughness: 0.7 });
+    const lampMat = new THREE.MeshBasicMaterial({ color: '#ffd9a0' });
+    const poleMat = new THREE.MeshStandardMaterial({ color: '#1e2430', metalness: 0.6, roughness: 0.4 });
+    for (let i = 0; i < 14; i++) {
+      const lx = px0 + 12 + i * ((px1 - px0 - 24) / 13);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 4.6, 6), poleMat);
+      pole.position.set(lx, 2.3, pcz + 3.6);
+      this.scene.add(pole);
+      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 8), lampMat);
+      bulb.position.set(lx, 4.7, pcz + 3.6);
+      this.scene.add(bulb);
+      if (i % 2 === 0) {
+        const bench = new THREE.Mesh(new THREE.BoxGeometry(3, 0.5, 1), woodMat);
+        bench.position.set(lx + 4, 0.55, pcz - 3.4);
+        this.scene.add(bench);
+      }
+    }
+
+    // ---------- WATERFRONT (boardwalk z 160..176, river z 176..316) ----------
+    const wood = new THREE.MeshStandardMaterial({ color: '#8a6a48', roughness: 0.75 });
+    const board = new THREE.Mesh(new THREE.BoxGeometry(800, 0.5, 16), wood);
+    board.position.set(0, 0.25, 168);
+    board.receiveShadow = true;
+    this.scene.add(board);
+    const railMat = new THREE.MeshStandardMaterial({ color: '#cfd6e0', metalness: 0.6, roughness: 0.35 });
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(800, 0.14, 0.14), railMat);
+    rail.position.set(0, 1.5, 175.6);
+    this.scene.add(rail);
+    const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.1, 1.5, 6), railMat, 100);
+    for (let i = 0; i < 100; i++) {
+      m4.compose(new THREE.Vector3(-396 + i * 8, 1.0, 175.6), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1));
+      posts.setMatrixAt(i, m4);
+    }
+    this.scene.add(posts);
+    for (const pxx of [-300, -140, 40, 150, 290]) {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(8, 0.5, 32), wood);
+      pier.position.set(pxx, 0.25, 190);
+      this.scene.add(pier);
+    }
+
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 256;
+    const g = cv.getContext('2d')!;
+    g.fillStyle = '#808080';
+    g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 700; i++) {
+      const y = rnd() * 256;
+      const x = rnd() * 256;
+      const l = 6 + rnd() * 24;
+      const v = rnd() > 0.5 ? 255 : 30;
+      g.strokeStyle = `rgba(${v},${v},${v},0.14)`;
+      g.lineWidth = 1 + rnd() * 1.5;
+      g.beginPath();
+      g.moveTo(x, y);
+      g.lineTo(x + l, y + (rnd() - 0.5) * 3);
+      g.stroke();
+    }
+    this.waterTex = new THREE.CanvasTexture(cv);
+    this.waterTex.wrapS = this.waterTex.wrapT = THREE.RepeatWrapping;
+    this.waterTex.repeat.set(50, 8);
+    const river = new THREE.Mesh(
+      new THREE.PlaneGeometry(2000, 140),
+      new THREE.MeshStandardMaterial({ color: '#1f6a9c', roughness: 0.06, metalness: 0.62, envMapIntensity: 2.6, bumpMap: this.waterTex, bumpScale: 1.4 })
+    );
+    river.rotation.x = -Math.PI / 2;
+    river.position.set(0, 0.04, 246);
+    this.scene.add(river);
+
+    const hullMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.4 });
+    const accents = ['#ef4444', '#2563eb', '#f59e0b', '#10b981', '#a855f7', '#0ea5e9'];
+    for (let i = 0; i < 9; i++) {
+      const grp = new THREE.Group();
+      const big = i % 3 === 0;
+      const hull = new THREE.Mesh(new THREE.BoxGeometry(big ? 14 : 7, big ? 2.4 : 1.4, big ? 4.4 : 2.6), hullMat);
+      hull.position.y = 0.7;
+      grp.add(hull);
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(big ? 6 : 3, big ? 2.2 : 1.4, big ? 3.4 : 2), new THREE.MeshStandardMaterial({ color: accents[i % accents.length], roughness: 0.4 }));
+      cab.position.set(big ? -1 : -0.4, big ? 2.6 : 1.9, 0);
+      grp.add(cab);
+      const light = new THREE.Mesh(new THREE.SphereGeometry(0.28, 6, 6), lampMat);
+      light.position.set(big ? 7 : 3.5, 1.6, 0);
+      grp.add(light);
+      grp.position.set(-360 + i * 85 + rnd() * 30, 0.2, 215 + rnd() * 70);
+      const east = rnd() > 0.5;
+      grp.rotation.y = east ? 0 : Math.PI;
+      this.scene.add(grp);
+      this.boats.push({ group: grp, speed: (east ? 1 : -1) * (3 + rnd() * 3), phase: rnd() * 6, baseY: 0.2 });
+    }
+  }
+
   // Dense mid-rise city blocks around the plaza so the hero area sits inside a real city, not empty land.
   private buildCityBlocks(): void {
     // Dark concrete city floor (replaces the empty green field around the core)
@@ -772,7 +941,7 @@ export class CityWorld {
     for (const [x0, x1] of bandsX) zones.push({ x0, x1, z0: -76, z1: -26, frontZ: 'south', hMin: 24, hRng: 46, detail: x0 > -190 && x1 < 190 });
     for (const [x0, x1] of bandsSouth) zones.push({ x0, x1, z0: 30, z1: 72, frontZ: 'north', hMin: 24, hRng: 46, detail: x0 > -190 && x1 < 190 });
     for (const [x0, x1] of bandsFar) zones.push({ x0, x1, z0: -252, z1: -184, frontZ: 'south', hMin: 55, hRng: 85, detail: false });
-    for (const [x0, x1] of bandsFar) zones.push({ x0, x1, z0: 92, z1: 158, frontZ: 'north', hMin: 30, hRng: 60, detail: false });
+    for (const [x0, x1] of bandsFar) if (x0 !== -226) zones.push({ x0, x1, z0: 92, z1: 158, frontZ: 'north', hMin: 30, hRng: 60, detail: false });
 
     let blockIdx = 0;
     for (const zn of zones) {
@@ -1824,7 +1993,7 @@ export class CityWorld {
         const dx = Math.sin(this.heroCarYaw) * this.heroCarSpeed * clampedDt;
         const dz = Math.cos(this.heroCarYaw) * this.heroCarSpeed * clampedDt;
         const nx = Math.max(-390, Math.min(390, this.heroCarPos.x + dx));
-        const nz = Math.max(-240, Math.min(240, this.heroCarPos.z + dz));
+        const nz = Math.max(-240, Math.min(168, this.heroCarPos.z + dz));
         if (!this.collidesAt(nx, 0.02, this.heroCarPos.z, 1.35)) this.heroCarPos.x = nx;
         else this.heroCarSpeed *= -0.2;
         if (!this.collidesAt(this.heroCarPos.x, 0.02, nz, 1.35)) this.heroCarPos.z = nz;
@@ -1880,7 +2049,7 @@ export class CityWorld {
           const stuck = this.collidesAt(this.playerPos.x, this.playerPos.y, this.playerPos.z);
           const nextX = Math.max(-395, Math.min(395, this.playerPos.x + dx));
           if (stuck || !this.collidesAt(nextX, this.playerPos.y, this.playerPos.z)) this.playerPos.x = nextX;
-          const nextZ = Math.max(-245, Math.min(245, this.playerPos.z + dz));
+          const nextZ = Math.max(-245, Math.min(173, this.playerPos.z + dz));
           if (stuck || !this.collidesAt(this.playerPos.x, this.playerPos.y, nextZ)) this.playerPos.z = nextZ;
           this.playerYaw = Math.atan2(dx, dz);
 
@@ -1988,6 +2157,23 @@ export class CityWorld {
       if (arr[i * 3 + 1] < 1.7) this.resetFountainParticle(i, arr);
     }
     posAttr.needsUpdate = true;
+
+    // Per-frame extras: film grain clock, LED ticker, blinking beacons, river drift, boats
+    if (this.gradePass) this.gradePass.uniforms.uTime.value = this.simTime;
+    this.updateTicker(clampedDt);
+    const blinkOn = Math.sin(this.simTime * 3.2) > 0.1;
+    for (const b of this.blinkers) b.visible = blinkOn;
+    if (this.waterTex) {
+      this.waterTex.offset.x += clampedDt * 0.004;
+      this.waterTex.offset.y += clampedDt * 0.0015;
+    }
+    for (const bt of this.boats) {
+      bt.group.position.x += bt.speed * clampedDt;
+      if (bt.group.position.x > 400) bt.group.position.x = -400;
+      if (bt.group.position.x < -400) bt.group.position.x = 400;
+      bt.group.position.y = bt.baseY + Math.sin(this.simTime * 1.4 + bt.phase) * 0.12;
+      bt.group.rotation.z = Math.sin(this.simTime * 1.1 + bt.phase) * 0.025;
+    }
 
     if (this.quality === 'High' && this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
