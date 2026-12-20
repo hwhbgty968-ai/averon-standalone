@@ -41,6 +41,9 @@ export class AppUI {
   private dockBtns = new Map<PanelTab, HTMLButtonElement>();
   private gfxBtn!: HTMLButtonElement;
   private shotBtn!: HTMLButtonElement;
+  private minimapCtx!: CanvasRenderingContext2D;
+  private speedBadge!: HTMLElement;
+  private interactPromptEl!: HTMLButtonElement;
 
   constructor(root: HTMLElement, store: GameStore, world: CityWorld) {
     this.root = root;
@@ -128,11 +131,31 @@ export class AppUI {
     br.append(this.shotBtn, this.gfxBtn);
     this.hudWrapper.appendChild(br);
 
-    // Controls hint
+    // Top-left Controls Hint
     const hint = document.createElement('div');
     hint.className = 'controls-hint';
-    hint.textContent = 'WASD Move · Shift Run · Space Jump · Drag Orbit · Scroll Zoom · Tab ASX · P Photo · F8 Shots';
+    hint.textContent = 'WASD Move/Drive · E Enter Car / Interact · Shift Boost · Drag Orbit · F8 Shots';
     this.hudWrapper.appendChild(hint);
+
+    // Bottom-left Live GTA-style City Minimap + Speedometer
+    const mapBox = document.createElement('div');
+    mapBox.className = 'minimap-box';
+    const mapCanvas = document.createElement('canvas');
+    mapCanvas.width = 144;
+    mapCanvas.height = 144;
+    mapBox.appendChild(mapCanvas);
+    this.minimapCtx = mapCanvas.getContext('2d')!;
+    this.hudWrapper.appendChild(mapBox);
+
+    this.speedBadge = document.createElement('div');
+    this.speedBadge.className = 'speed-badge';
+    this.hudWrapper.appendChild(this.speedBadge);
+
+    // Floating Press-E World Interaction Prompt
+    this.interactPromptEl = document.createElement('button');
+    this.interactPromptEl.className = 'interact-prompt interactive';
+    this.interactPromptEl.onclick = () => this.triggerWorldInteract();
+    this.hudWrapper.appendChild(this.interactPromptEl);
 
     // Modal Host
     this.modalHost = document.createElement('div');
@@ -171,12 +194,94 @@ export class AppUI {
     this.root.appendChild(this.toastStack);
   }
 
+  private triggerWorldInteract(): void {
+    const prompt = this.world.getNearestPrompt();
+    if (!prompt) return;
+    if (prompt.id === 'car') {
+      const driving = this.world.toggleDriveCar();
+      this.store.toast(
+        driving ? 'Driving AVERON GT Supercar' : 'Exited Vehicle',
+        driving ? 'Use WASD to drive, Shift for turbo boost, Space to brake, E to exit.' : 'Back on foot.',
+        'info'
+      );
+    } else if (prompt.id === 'businesses') {
+      this.togglePanel('Businesses');
+    } else if (prompt.id === 'stocks') {
+      this.togglePanel('Stocks');
+    } else if (prompt.id === 'relationships') {
+      this.togglePanel('Relationships');
+    }
+  }
+
+  public updateWorldHud(): void {
+    // 1. Contextual Press-E prompt
+    const prompt = this.activePanel || this.photoMode ? null : this.world.getNearestPrompt();
+    if (prompt) {
+      this.interactPromptEl.style.display = 'block';
+      this.interactPromptEl.textContent = prompt.label;
+    } else {
+      this.interactPromptEl.style.display = 'none';
+    }
+
+    // 2. Live City Minimap & Speedometer
+    const ms = this.world.getMinimapState();
+    if (ms.driving) {
+      this.speedBadge.style.display = 'block';
+      this.speedBadge.textContent = `${ms.speedKmh} KM/H · GT`;
+    } else {
+      this.speedBadge.style.display = 'none';
+    }
+
+    const ctx = this.minimapCtx;
+    ctx.clearRect(0, 0, 144, 144);
+    ctx.fillStyle = '#0c1628';
+    ctx.fillRect(0, 0, 144, 144);
+
+    // Map world coords centered on player (scale: 0.45 px per unit)
+    const scale = 0.48;
+    const toX = (wx: number) => 72 + (wx - ms.playerX) * scale;
+    const toY = (wz: number) => 72 + (wz - ms.playerZ) * scale;
+
+    // Draw Starter Blvd & Cross Ave
+    ctx.fillStyle = '#243044';
+    ctx.fillRect(toX(-220), toY(-13), 440 * scale, 26 * scale);
+    ctx.fillRect(toX(-55), toY(-180), 22 * scale, 320 * scale);
+    // Draw Central Plaza & Fountain
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(toX(-50), toY(-76), 116 * scale, 64 * scale);
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(toX(-8), toY(-28), 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Draw Hero Car blip (gold square)
+    if (!ms.driving) {
+      ctx.fillStyle = '#f5b942';
+      ctx.fillRect(toX(ms.carX) - 3, toY(ms.carZ) - 3, 6, 6);
+    }
+
+    // Draw Player Arrow at center
+    ctx.save();
+    ctx.translate(72, 72);
+    ctx.rotate(-ms.playerYaw + Math.PI);
+    ctx.fillStyle = '#10b981';
+    ctx.beginPath();
+    ctx.moveTo(0, -6);
+    ctx.lineTo(5, 5);
+    ctx.lineTo(-5, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
   private bindHotkeys(): void {
     window.addEventListener('keydown', (e) => {
       if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) return;
       if (e.code === 'Tab') {
         e.preventDefault();
         this.togglePanel('Stocks');
+      } else if (e.code === 'KeyE') {
+        this.triggerWorldInteract();
       } else if (e.code === 'KeyP') {
         this.togglePhotoMode();
       } else if (e.code === 'F8') {

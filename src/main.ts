@@ -43,6 +43,7 @@ function animate(now: number): void {
   }
 
   world.update(dt, store.clockTime);
+  ui.updateWorldHud();
 }
 
 requestAnimationFrame(animate);
