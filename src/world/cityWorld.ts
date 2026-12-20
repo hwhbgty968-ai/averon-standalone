@@ -80,7 +80,7 @@ const FOUNTAIN_PARTICLES = 1400;
 export const REFERENCE_SHOTS: CameraShot[] = [
   { id: 'HERO', label: 'HERO (Sunset Plaza)', pos: new THREE.Vector3(0, 5.2, 12), lookAt: new THREE.Vector3(-8, 9, -40), clockOverride: 17.65 },
   { id: 'PLAZA', label: 'PLAZA (Bench & Fountain)', pos: new THREE.Vector3(-14, 3.0, 2), lookAt: new THREE.Vector3(-8, 6.5, -30), clockOverride: 17.65 },
-  { id: 'OVERLOOK', label: 'OVERLOOK (360° City)', pos: new THREE.Vector3(-78, 42, 68), lookAt: new THREE.Vector3(0, 8, -28), clockOverride: 17.65 },
+  { id: 'OVERLOOK', label: 'OVERLOOK (360° City)', pos: new THREE.Vector3(-18, 50, 66), lookAt: new THREE.Vector3(-6, 8, -30), clockOverride: 17.65 },
   { id: 'NIGHT', label: 'NIGHT (Neon Skyline)', pos: new THREE.Vector3(0, 5.2, 12), lookAt: new THREE.Vector3(-8, 9, -40), clockOverride: 21.3 },
 ];
 
@@ -93,6 +93,10 @@ export class CityWorld {
   private gradePass: ShaderPass | null = null;
   private aoPass: GTAOPass | null = null;
   private sunGlow!: THREE.Sprite;
+  private blinkers: THREE.Mesh[] = [];
+  private tickerCtx: CanvasRenderingContext2D | null = null;
+  private tickerTex: THREE.CanvasTexture | null = null;
+  private tickerT = 0;
 
   // Real PMREM Environment Reflection Maps (makes metallic cars & glass towers reflect the sky!)
   private envGolden: THREE.Texture | null = null;
@@ -363,6 +367,7 @@ export class CityWorld {
     this.buildHeroLandmarksAndSkyline();
     this.buildFountainAndCafeTerrace();
     this.buildStreetFurnitureAndTrees();
+    this.buildCityBlocks();
     this.buildAmbientTrafficAndCrowd();
 
     // Animated Player Avatar
@@ -702,6 +707,168 @@ export class CityWorld {
         this.scene.add(beacon);
       }
     });
+  }
+
+
+  // Dense mid-rise city blocks around the plaza so the hero area sits inside a real city, not empty land.
+  private buildCityBlocks(): void {
+    // Dark concrete city floor (replaces the empty green field around the core)
+    const cityFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(420, 300),
+      new THREE.MeshStandardMaterial({ color: '#3a3e49', roughness: 0.88, metalness: 0.05 })
+    );
+    cityFloor.rotation.x = -Math.PI / 2;
+    cityFloor.position.set(0, -0.04, -10);
+    cityFloor.receiveShadow = true;
+    this.scene.add(cityFloor);
+
+    const tones = ['#27405f', '#3a3f52', '#2c4a52', '#4a4350', '#2f3d5a'];
+    const mats = tones.map((tone, i) => {
+      const { map, emissiveMap } = createSkyscraperFacadeTextures(40 + i * 7, tone, 5, 12);
+      for (const t of [map, emissiveMap]) {
+        t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      }
+      const mat = new THREE.MeshStandardMaterial({
+        map,
+        emissiveMap,
+        emissive: new THREE.Color('#ffffff'),
+        emissiveIntensity: 0.75,
+        roughness: 0.22,
+        metalness: 0.5,
+        envMapIntensity: 1.25,
+      });
+      this.windowMaterials.push(mat);
+      return mat;
+    });
+    const shopGlowMat = new THREE.MeshStandardMaterial({
+      color: '#ffd9a0',
+      emissive: '#ffb865',
+      emissiveIntensity: 0.9,
+      roughness: 0.3,
+    });
+    const roofMat = new THREE.MeshStandardMaterial({ color: '#2a2e38', roughness: 0.8 });
+    const beaconMat = new THREE.MeshBasicMaterial({ color: '#ff3b30' });
+    const neonCols = ['#38bdf8', '#f472b6', '#a855f7', '#fbbf24', '#34d399'];
+
+    // Deterministic pseudo-random so the city looks the same every load
+    let seed = 1337;
+    const rnd = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+
+    // Each zone: x range, z range (front face stays clear of the road/sidewalk), row spacing
+    const zones = [
+      { x0: -182, x1: -66, z0: -76, z1: -26, frontZ: 'south' },   // north-west
+      { x0: -182, x1: -66, z0: 30, z1: 72, frontZ: 'north' },     // south-west
+      { x0: 76, x1: 182, z0: -78, z1: -24, frontZ: 'south' },     // north-east
+      { x0: 30, x1: 182, z0: 30, z1: 74, frontZ: 'north' },       // south-east
+    ];
+
+    let blockIdx = 0;
+    for (const zn of zones) {
+      let x = zn.x0;
+      while (x < zn.x1) {
+        const w = 16 + rnd() * 10;
+        const d = 18 + rnd() * 8;
+        const h = 24 + rnd() * 46;
+        const cx = x + w / 2;
+        const cz = zn.frontZ === 'south' ? zn.z1 - d / 2 : zn.z0 + d / 2;
+        x += w + 3 + rnd() * 3;
+        if (cx + w / 2 > zn.x1 + 8) break;
+        const hh = blockIdx === 2 ? 64 : h;
+        blockIdx++;
+
+        const geo = new THREE.BoxGeometry(w, hh, d);
+        const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
+        for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) * (w / 14), uv.getY(k) * (hh / 28));
+        const mat = mats[Math.floor(rnd() * mats.length)];
+        const body = new THREE.Mesh(geo, mat);
+        body.position.set(cx, hh / 2, cz);
+        body.castShadow = true;
+        body.receiveShadow = true;
+        this.scene.add(body);
+        this.addSolidBox(body);
+
+        // Lit ground-floor shopfront strip facing the boulevard
+        const frontSign = zn.frontZ === 'south' ? 1 : -1;
+        const shop = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 4.4, 0.5), shopGlowMat);
+        shop.position.set(cx, 2.4, cz + frontSign * (d / 2 + 0.05));
+        this.scene.add(shop);
+        const neon = new THREE.Mesh(
+          new THREE.BoxGeometry(w * 0.7, 0.5, 0.3),
+          new THREE.MeshBasicMaterial({ color: neonCols[Math.floor(rnd() * neonCols.length)] })
+        );
+        neon.position.set(cx, 5.3, cz + frontSign * (d / 2 + 0.3));
+        this.scene.add(neon);
+
+        // Crown: setback tier + rooftop plant + antenna with blinking beacon
+        const tierH = 3 + rnd() * 5;
+        const tier = new THREE.Mesh(new THREE.BoxGeometry(w * 0.66, tierH, d * 0.66), roofMat);
+        tier.position.set(cx, hh + tierH / 2, cz);
+        this.scene.add(tier);
+        for (let k = 0; k < 2; k++) {
+          const ac = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.4, 2.4), roofMat);
+          ac.position.set(cx + (k ? 1 : -1) * w * 0.3, hh + 0.7, cz + (rnd() - 0.5) * d * 0.5);
+          this.scene.add(ac);
+        }
+        if (hh > 42) {
+          const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.2, 9, 5), roofMat);
+          mast.position.set(cx, hh + tierH + 4.5, cz);
+          this.scene.add(mast);
+          const b = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 8), beaconMat);
+          b.position.set(cx, hh + tierH + 9.2, cz);
+          this.scene.add(b);
+          this.blinkers.push(b);
+        }
+
+        // Live LED ticker screen on the tallest west block, facing the plaza
+        if (blockIdx === 3 && !this.tickerTex) {
+          const cv = document.createElement('canvas');
+          cv.width = 512;
+          cv.height = 192;
+          this.tickerCtx = cv.getContext('2d');
+          this.tickerTex = new THREE.CanvasTexture(cv);
+          const screen = new THREE.Mesh(
+            new THREE.PlaneGeometry(24, 9),
+            new THREE.MeshBasicMaterial({ map: this.tickerTex, toneMapped: false })
+          );
+          screen.position.set(cx + w / 2 + 0.12, Math.min(hh * 0.6, 34), cz);
+          screen.rotation.y = Math.PI / 2;
+          this.scene.add(screen);
+        }
+      }
+    }
+  }
+
+  private updateTicker(dt: number): void {
+    if (!this.tickerCtx || !this.tickerTex) return;
+    this.tickerT += dt;
+    if (this.tickerT < 0.1) return;
+    const t = this.simTime;
+    this.tickerT = 0;
+    const g = this.tickerCtx;
+    g.fillStyle = '#050b18';
+    g.fillRect(0, 0, 512, 192);
+    g.fillStyle = '#38bdf8';
+    g.font = 'bold 54px sans-serif';
+    g.fillText('AVERON LIVE', 22, 66);
+    g.fillStyle = '#0ea5e9';
+    g.fillRect(22, 80, 468, 4);
+    const items = ['ASX  ▲ 1.42%', 'TECH  ▲ 2.9%', 'GOLD  ▼ 0.4%', 'RETAIL  ▲ 0.8%', 'ENERGY  ▼ 1.1%', 'AVRN  ▲ 4.2%'];
+    g.font = 'bold 44px sans-serif';
+    const text = items.join('     ');
+    const w = g.measureText(text).width;
+    const off = (t * 70) % w;
+    for (let rep = 0; rep < 2; rep++) {
+      let x = 22 - off + rep * w;
+      for (const it of items) {
+        g.fillStyle = it.includes('▲') ? '#34d399' : '#f87171';
+        g.fillText(it, x, 148);
+        x += g.measureText(it + '     ').width;
+      }
+    }
+    this.tickerTex.needsUpdate = true;
   }
 
   private buildFountainAndCafeTerrace(): void {
