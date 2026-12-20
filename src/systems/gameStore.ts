@@ -13,11 +13,13 @@ import {
   roundCent,
   SIDE_HUSTLES,
   STOCKS,
+  VENUES,
   WORLD_EVENTS,
 } from './catalogs';
 import { computeMetrics, getUpgradeCost } from './economy';
 import type {
   EconomyMetrics,
+  LifeState,
   PlayerState,
   PricingTier,
   StockRuntime,
@@ -32,6 +34,32 @@ export type StoreUpdateReason = 'tick' | 'action' | 'market';
 type Listener = (reason: StoreUpdateReason) => void;
 type ToastListener = (toast: ToastMessage) => void;
 
+function createDefaultLife(): LifeState {
+  return {
+    hunger: 80,
+    energy: 85,
+    health: 100,
+    mood: 70,
+    tipsy: 0,
+    hangoverSec: 0,
+    impoundSec: 0,
+    licensePoints: 0,
+    junkCount: 0,
+    policeCooldownSec: 0,
+    totalFines: 0,
+    totalSpentVenues: 0,
+    drinksTotal: 0,
+    mealsTotal: 0,
+    blackouts: 0,
+  };
+}
+
+export interface LifeEvent {
+  type: 'police_stop' | 'crash' | 'impound' | 'blackout';
+}
+
+const clamp = (v: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
+
 function createDefaultState(): PlayerState {
   const rels: PlayerState['relationships'] = {};
   for (const npc of NPCS) {
@@ -39,6 +67,7 @@ function createDefaultState(): PlayerState {
   }
   return {
     schemaVersion: 1,
+    life: createDefaultLife(),
     cash: 1_000,
     bankBalance: 0,
     lifetimeEarnings: 0,
@@ -103,6 +132,7 @@ export class GameStore {
           housing: { ...def.housing, ...(parsed.housing ?? {}) },
           stockPortfolio: { ...def.stockPortfolio, ...(parsed.stockPortfolio ?? {}) },
           relationships: { ...def.relationships, ...(parsed.relationships ?? {}) },
+          life: { ...createDefaultLife(), ...(parsed.life ?? {}) },
         };
       }
     } catch {
@@ -211,13 +241,208 @@ export class GameStore {
   }
 
   public getMetrics(): EconomyMetrics {
-    return computeMetrics(
+    const m = computeMetrics(
       this.state,
       this.getPortfolioValue(),
       this.clockTime,
       this.marketIndex,
       this.activeEvent?.multiplier ?? 1.0
     );
+    // Your wellbeing affects how well you run your empire (only scales positive income)
+    if (m.profitPerSec > 0) m.profitPerSec = roundCent(m.profitPerSec * this.getWellbeingMultiplier());
+    return m;
+  }
+
+  public get life(): LifeState {
+    if (!this.state.life) this.state.life = createDefaultLife();
+    return this.state.life;
+  }
+
+  /** Income multiplier from hunger, energy, mood, hangover and being drunk. ~0.5x (neglected) to ~1.07x (looking after yourself). */
+  public getWellbeingMultiplier(): number {
+    const l = this.life;
+    let m = 1;
+    m *= l.hunger > 50 ? 1.03 : l.hunger > 20 ? 1 : l.hunger > 0 ? 0.85 : 0.7;
+    m *= l.energy > 50 ? 1.02 : l.energy > 20 ? 1 : 0.85;
+    m *= l.mood > 70 ? 1.02 : l.mood < 30 ? 0.92 : 1;
+    if (l.hangoverSec > 0) m *= 0.85;
+    if (l.tipsy >= 40) m *= 0.9;
+    if (l.health < 30) m *= 0.85;
+    return Math.round(m * 1000) / 1000;
+  }
+
+  public getStatusChips(): { label: string; kind: 'warn' | 'bad' | 'good' }[] {
+    const l = this.life;
+    const out: { label: string; kind: 'warn' | 'bad' | 'good' }[] = [];
+    if (l.tipsy >= 70) out.push({ label: 'DRUNK', kind: 'bad' });
+    else if (l.tipsy >= 25) out.push({ label: 'TIPSY', kind: 'warn' });
+    if (l.hangoverSec > 0) out.push({ label: `HANGOVER ${Math.ceil(l.hangoverSec)}s`, kind: 'bad' });
+    if (l.hunger < 20) out.push({ label: 'STARVING', kind: 'bad' });
+    else if (l.hunger < 40) out.push({ label: 'HUNGRY', kind: 'warn' });
+    if (l.energy < 20) out.push({ label: 'EXHAUSTED', kind: 'bad' });
+    if (l.health < 30) out.push({ label: 'UNWELL', kind: 'bad' });
+    if (l.impoundSec > 0) out.push({ label: `CAR IMPOUNDED ${Math.ceil(l.impoundSec)}s`, kind: 'bad' });
+    if (l.licensePoints > 0) out.push({ label: `LICENSE ${l.licensePoints}/3 pts`, kind: 'warn' });
+    if (out.length === 0) out.push({ label: 'FEELING GOOD', kind: 'good' });
+    return out;
+  }
+
+  /** Take money for a fine or bill. Takes whatever you can pay if short and returns what was taken. */
+  private chargeUpTo(amount: number): number {
+    const avail = this.state.cash + this.state.bankBalance;
+    const take = Math.min(avail, amount);
+    if (take > 0) this.spendCashOrBank(take);
+    return roundCent(take);
+  }
+
+  /** Called every second. ctx = what the player is doing right now. Returns world-affecting events. */
+  public tickLife(ctx: { driving: boolean; speedKmh: number }): LifeEvent[] {
+    const l = this.life;
+    const events: LifeEvent[] = [];
+
+    // Needs drain over time
+    l.hunger = clamp(l.hunger - 0.07);
+    l.energy = clamp(l.energy - (l.hangoverSec > 0 ? 0.07 : 0.04));
+    l.mood = clamp(l.mood - 0.012 + (l.hunger > 60 && l.energy > 50 ? 0.01 : 0));
+
+    // Alcohol wears off; a hangover follows a heavy session
+    const wasHeavy = l.tipsy >= 40;
+    l.tipsy = clamp(l.tipsy - 0.14);
+    if (wasHeavy && l.tipsy < 40 && l.hangoverSec <= 0) {
+      l.hangoverSec = 150;
+      this.toast('Hangover', 'Your head is pounding. Income -15% and you tire faster for 2.5 min. Water, a remedy or sleep helps.', 'warning');
+    }
+    if (l.hangoverSec > 0) l.hangoverSec = Math.max(0, l.hangoverSec - 1);
+    if (l.impoundSec > 0) l.impoundSec = Math.max(0, l.impoundSec - 1);
+    if (l.policeCooldownSec > 0) l.policeCooldownSec -= 1;
+    if (l.junkCount > 0 && this.wageTickCounter % 60 === 0) l.junkCount -= 1;
+
+    // Neglect has consequences
+    if (l.hunger <= 15) l.health = clamp(l.health - 0.05);
+    if (l.energy <= 8) l.health = clamp(l.health - 0.03);
+    if (l.hunger > 60 && l.energy > 40 && l.tipsy < 25) l.health = clamp(l.health + 0.015);
+    if (l.hunger <= 0 && this.wageTickCounter % 30 === 0) {
+      this.toast('Starving', 'You are starving. Your business suffers (-30% income). Eat something!', 'error');
+    }
+    if (l.health <= 0) {
+      const bill = this.chargeUpTo(400);
+      l.health = 40;
+      l.hunger = Math.max(l.hunger, 45);
+      l.energy = Math.max(l.energy, 45);
+      this.toast('Collapsed', `You collapsed and were taken to hospital. Bill: -$${bill.toFixed(0)}. Look after yourself!`, 'error');
+      this.pushNews('Health', 'Business owner hospitalised', 'AVERON citizens urged to eat, rest and look after their health.');
+    }
+
+    // Blackout
+    if (l.tipsy >= 100) {
+      l.tipsy = 45;
+      l.blackouts += 1;
+      l.hangoverSec = Math.max(l.hangoverSec, 200);
+      l.health = clamp(l.health - 10);
+      l.mood = clamp(l.mood - 10);
+      const lost = this.chargeUpTo(Math.min(1500, Math.max(60, this.state.cash * 0.12)));
+      this.toast('Blackout!', `You passed out. You woke up with -$${lost.toFixed(0)} missing and a rough head. (-10 health)`, 'error');
+      this.pushNews('City', 'Pub patron passes out', 'Another night out gone wrong in AVERON Central.');
+      events.push({ type: 'blackout' });
+    }
+
+    // Drink driving: police stops, crashes, impound
+    if (ctx.driving && l.tipsy >= 25) {
+      if (l.policeCooldownSec <= 0 && ctx.speedKmh > 15 && Math.random() < 0.012 + l.tipsy * 0.0004) {
+        const fine = Math.round(300 + l.tipsy * 5);
+        const paid = this.chargeUpTo(fine);
+        l.totalFines += paid;
+        l.licensePoints += 1;
+        l.policeCooldownSec = 45;
+        this.toast('Police Stop!', `Pulled over for drink driving. Fine: -$${paid.toFixed(0)}. License points ${l.licensePoints}/3.`, 'error');
+        events.push({ type: 'police_stop' });
+        if (l.licensePoints >= 3) {
+          l.licensePoints = 0;
+          l.impoundSec = 240;
+          const tow = this.chargeUpTo(600);
+          l.totalFines += tow;
+          this.toast('Car Impounded', `Too many points. Your GT is impounded for 4 minutes. Tow fee -$${tow.toFixed(0)}.`, 'error');
+          events.push({ type: 'impound' });
+        }
+      } else if (l.tipsy >= 60 && ctx.speedKmh > 60 && Math.random() < 0.015) {
+        const cost = this.chargeUpTo(350);
+        l.health = clamp(l.health - 8);
+        l.mood = clamp(l.mood - 6);
+        this.toast('Crash!', `You lost control and hit a barrier. Repairs -$${cost.toFixed(0)}, health -8.`, 'error');
+        events.push({ type: 'crash' });
+      }
+    }
+
+    return events;
+  }
+
+  /** Buy something at a city venue. All validation and effects happen here. */
+  public buyVenueItem(venueId: string, itemId: string): { success: boolean; message: string } {
+    const venue = VENUES.find((v) => v.id === venueId);
+    const item = venue?.items.find((i) => i.id === itemId);
+    if (!venue || !item) return { success: false, message: 'Not available.' };
+    const l = this.life;
+
+    if (item.alcohol && l.tipsy >= 85) {
+      this.toast(venue.name, "The bartender cuts you off: 'You've had plenty. Have some water.'", 'warning');
+      return { success: false, message: 'Cut off by the bartender.' };
+    }
+    if (item.hunger && item.hunger > 0 && l.hunger >= 98 && !item.alcohol) {
+      this.toast(venue.name, "You're completely full.", 'info');
+      return { success: false, message: 'Full.' };
+    }
+    if (!this.spendCashOrBank(item.price)) {
+      this.toast(venue.name, `You can't afford ${item.name} ($${item.price}).`, 'warning');
+      return { success: false, message: 'Not enough cash.' };
+    }
+
+    l.totalSpentVenues = roundCent(l.totalSpentVenues + item.price);
+    if (item.hunger) {
+      l.hunger = clamp(l.hunger + item.hunger);
+      l.mealsTotal += 1;
+    }
+    if (item.energy) l.energy = clamp(l.energy + item.energy);
+    if (item.health) l.health = clamp(l.health + item.health);
+    if (item.mood) l.mood = clamp(l.mood + item.mood);
+    if (item.tipsy) {
+      // Eating before drinking softens the hit, drinking on an empty stomach hits harder
+      let t = item.tipsy;
+      if (t > 0) t *= l.hunger > 60 ? 0.8 : l.hunger < 25 ? 1.3 : 1;
+      l.tipsy = clamp(l.tipsy + t, 0, 105);
+    }
+    if (item.alcohol) l.drinksTotal += 1;
+    if (item.hangoverCureSec) l.hangoverSec = Math.max(0, l.hangoverSec - item.hangoverCureSec);
+    if (item.sleep === 'night') this.clockTime = 7.5;
+    else if (item.sleep === 'nap') this.clockTime = (this.clockTime + 1) % 24;
+
+    let note = '';
+    if (item.junk) {
+      l.junkCount += 1;
+      if (l.junkCount > 6) {
+        l.health = clamp(l.health - 4);
+        l.mood = clamp(l.mood - 4);
+        note = ' Too much fast food - you feel awful (-4 health).';
+      }
+    }
+    if (item.alcohol && l.tipsy >= 40) note = ' You are getting drunk. Do not drive!';
+
+    this.save();
+    this.emit();
+    const msg = `${item.name} (-$${item.price}).${note}`;
+    this.toast(venue.name, msg, note ? 'warning' : 'success');
+    return { success: true, message: msg };
+  }
+
+  /** Taxi fee when the player gets a ride home instead of driving. */
+  public payTaxi(): boolean {
+    if (!this.spendCashOrBank(30)) {
+      this.toast('Taxi', 'You need $30 for a taxi.', 'warning');
+      return false;
+    }
+    this.save();
+    this.emit();
+    this.toast('Taxi', 'A taxi took you home safely (-$30). Smart move.', 'success');
+    return true;
   }
 
   private spendCashOrBank(amount: number): boolean {

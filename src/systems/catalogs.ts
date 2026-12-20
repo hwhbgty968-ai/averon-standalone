@@ -1,4 +1,5 @@
 import type {
+  VenueDef,
   BusinessDef,
   CareerDef,
   EmployeeRoleDef,
@@ -323,3 +324,88 @@ export function computeMaxSharesForBudget(price: number, budget: number): {
   const remainder = roundCent(Math.max(0, budget - total));
   return { shares, totalCost: total, fee, remainder };
 }
+
+
+// ---------- City venues: eat, drink, rest, heal (all effects + consequences are validated in GameStore) ----------
+export const VENUES: VenueDef[] = [
+  {
+    id: 'gilded_lion',
+    name: 'The Gilded Lion Pub',
+    kind: 'pub',
+    tagline: 'Cosy pub. Drink responsibly - the bartender will cut you off, and the police do patrol.',
+    accent: '#f59e0b',
+    items: [
+      { id: 'lager', name: 'Lager', desc: 'A cold pint.', price: 9, mood: 6, tipsy: 12, alcohol: true },
+      { id: 'ipa', name: 'Craft IPA', desc: 'Hoppy and strong.', price: 12, mood: 7, tipsy: 16, alcohol: true },
+      { id: 'cocktail', name: 'House Cocktail', desc: 'Sweet but sneaky.', price: 18, mood: 10, tipsy: 22, alcohol: true },
+      { id: 'whisky', name: 'Whisky Shot', desc: 'Hits fast.', price: 15, mood: 5, tipsy: 28, alcohol: true },
+      { id: 'mocktail', name: 'Zero-Proof Mocktail', desc: 'All the fun, none of the buzz.', price: 8, mood: 6 },
+      { id: 'pubsnacks', name: 'Bar Snacks', desc: 'Salty nibbles. Slows the buzz.', price: 11, hunger: 22, mood: 2, tipsy: -6 },
+      { id: 'water', name: 'Water', desc: 'Sober up a little.', price: 2, tipsy: -8 },
+    ],
+  },
+  {
+    id: 'bella_cucina',
+    name: 'Bella Cucina Restaurant',
+    kind: 'restaurant',
+    tagline: 'Proper Italian. Slow, filling, and good for your mood.',
+    accent: '#ef4444',
+    items: [
+      { id: 'garlic', name: 'Garlic Bread', desc: 'Starter.', price: 8, hunger: 15, mood: 2 },
+      { id: 'pizza', name: 'Margherita Pizza', desc: 'Wood-fired.', price: 22, hunger: 45, mood: 5, energy: 2 },
+      { id: 'pasta', name: 'Truffle Pasta', desc: 'Rich and filling.', price: 26, hunger: 55, mood: 6, energy: 3 },
+      { id: 'steak', name: 'Chef Steak Dinner', desc: 'Full three-course dinner.', price: 58, hunger: 85, mood: 12, energy: 6, health: 3 },
+      { id: 'tiramisu', name: 'Tiramisu', desc: 'Dessert.', price: 10, hunger: 10, mood: 8 },
+    ],
+  },
+  {
+    id: 'burger_barn',
+    name: 'Burger Barn',
+    kind: 'fastfood',
+    tagline: 'Fast, cheap and filling. Too much of it will catch up with you.',
+    accent: '#f97316',
+    items: [
+      { id: 'burger', name: 'Classic Burger', desc: 'Quick fix.', price: 12, hunger: 38, mood: 2, junk: true },
+      { id: 'fries', name: 'Fries', desc: 'Salty and hot.', price: 5, hunger: 15, mood: 1, junk: true },
+      { id: 'shake', name: 'Milkshake', desc: 'Sugar rush.', price: 7, hunger: 10, mood: 4, energy: 4, junk: true },
+      { id: 'combo', name: 'Mega Combo', desc: 'Burger, fries and a drink.', price: 17, hunger: 60, mood: 4, junk: true },
+    ],
+  },
+  {
+    id: 'mart247',
+    name: '24/7 Mart',
+    kind: 'store',
+    tagline: 'Open all hours. Snacks, drinks and quick fixes.',
+    accent: '#22c55e',
+    items: [
+      { id: 'sandwich', name: 'Sandwich', desc: 'Grab and go.', price: 8, hunger: 28 },
+      { id: 'energy', name: 'Energy Drink', desc: 'Wakes you up. Hard on your body.', price: 6, energy: 25, health: -1 },
+      { id: 'electrolytes', name: 'Hangover Remedy', desc: 'Cuts a hangover short.', price: 9, hangoverCureSec: 90, hunger: 4 },
+      { id: 'water2', name: 'Bottled Water', desc: 'Helps you sober up.', price: 2, tipsy: -8 },
+      { id: 'coffee', name: 'Strong Coffee', desc: 'Energy and a clearer head.', price: 5, energy: 12, tipsy: -4 },
+    ],
+  },
+  {
+    id: 'city_clinic',
+    name: 'AVERON City Clinic',
+    kind: 'clinic',
+    tagline: 'Fix your health before it costs you more.',
+    accent: '#38bdf8',
+    items: [
+      { id: 'checkup', name: 'Check-up', desc: 'Restore some health.', price: 60, health: 25 },
+      { id: 'vitamin', name: 'Vitamin Shot', desc: 'A bit of everything.', price: 40, energy: 10, health: 8, mood: 3 },
+      { id: 'treatment', name: 'Full Treatment', desc: 'Full health and clears any hangover.', price: 180, health: 100, hangoverCureSec: 9999 },
+    ],
+  },
+  {
+    id: 'grand_hotel',
+    name: 'Grand AVERON Hotel',
+    kind: 'hotel',
+    tagline: 'Sleep it off. Rest is the only real fix for tiredness and a bad night.',
+    accent: '#a855f7',
+    items: [
+      { id: 'nap', name: 'Quick Nap (1 hr)', desc: 'Short rest.', price: 40, energy: 35, mood: 3, sleep: 'nap' },
+      { id: 'night', name: 'Full Night Suite', desc: 'Sleep until morning. Clears a hangover.', price: 140, energy: 100, health: 15, mood: 10, hangoverCureSec: 9999, sleep: 'night', tipsy: -100 },
+    ],
+  },
+];

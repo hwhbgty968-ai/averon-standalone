@@ -392,3 +392,12 @@ html, body {
 .toast.error { border-left-color: #ef4444; }
 .toast-title { font-weight: 800; margin-bottom: 2px; }
 .toast-msg { color: #cbd5e1; font-size: 11px; line-height: 1.35; }
+
+.vitals-hud{position:fixed;left:14px;top:96px;width:150px;background:rgba(8,14,28,.72);border:1px solid #243044;border-radius:10px;padding:8px;font-size:10px;color:#cbd5e1;pointer-events:none}
+.vitals-hud .vbar{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.vitals-hud .vbar span{width:38px}
+.vitals-hud .vbar i{flex:1;height:6px;background:#1e293b;border-radius:3px;overflow:hidden}
+.vitals-hud .vbar b{display:block;height:100%}
+.vchips{display:flex;flex-wrap:wrap;gap:3px;margin-top:4px}
+.vchips em{font-style:normal;font-weight:800;padding:2px 5px;border-radius:4px;font-size:9px;background:#334155}
+.vchips em.warn{background:#92400e;color:#fde68a}.vchips em.bad{background:#991b1b;color:#fecaca}.vchips em.good{background:#065f46;color:#a7f3d0}

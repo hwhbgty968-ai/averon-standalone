@@ -6,6 +6,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { QualityPreset } from '../systems/types';
+import { VENUES } from '../systems/catalogs';
 import {
   createEnvironmentEquirectTexture,
   createSignTexture,
@@ -49,8 +50,9 @@ interface DroneAgent {
 }
 
 export interface WorldPrompt {
-  id: 'car' | 'stocks' | 'businesses' | 'relationships';
+  id: 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue';
   label: string;
+  venueId?: string;
 }
 
 export interface MinimapState {
@@ -82,6 +84,8 @@ export const REFERENCE_SHOTS: CameraShot[] = [
   { id: 'PLAZA', label: 'PLAZA (Bench & Fountain)', pos: new THREE.Vector3(-14, 3.0, 2), lookAt: new THREE.Vector3(-8, 6.5, -30), clockOverride: 17.65 },
   { id: 'OVERLOOK', label: 'OVERLOOK (360° City)', pos: new THREE.Vector3(-18, 50, 66), lookAt: new THREE.Vector3(-6, 8, -30), clockOverride: 17.65 },
   { id: 'AERIAL', label: 'AERIAL (Whole City)', pos: new THREE.Vector3(-170, 360, 420), lookAt: new THREE.Vector3(10, 0, -30), clockOverride: 17.65 },
+  { id: 'VENUES', label: 'VENUES (Pub, Restaurants & Shops)', pos: new THREE.Vector3(0, 5.5, -6), lookAt: new THREE.Vector3(0, 4.5, 30), clockOverride: 20.2 },
+  { id: 'SIGNALS', label: 'SIGNALS (Traffic Lights)', pos: new THREE.Vector3(-52, 3.6, 9), lookAt: new THREE.Vector3(-33, 4.6, 14), clockOverride: 17.65 },
   { id: 'PARK', label: 'PARK (City Park & Pond)', pos: new THREE.Vector3(-144, 15, 91), lookAt: new THREE.Vector3(-144, 4, 150), clockOverride: 17.65 },
   { id: 'WATERFRONT', label: 'WATERFRONT (River & Boats)', pos: new THREE.Vector3(0, 7, 168), lookAt: new THREE.Vector3(130, 3, 235), clockOverride: 17.65 },
   { id: 'STADIUM', label: 'STADIUM (Arena)', pos: new THREE.Vector3(300, 55, -128), lookAt: new THREE.Vector3(323, 6, -218), clockOverride: 17.65 },
@@ -366,6 +370,9 @@ export class CityWorld {
     this.buildCityBlocks();
     this.buildParkAndWaterfront();
     this.buildOuterDistricts();
+    this.buildVenueStrip();
+    this.buildTrafficLights();
+    this.buildStreetLife();
     this.buildAmbientTrafficAndCrowd();
 
     // Animated Player Avatar
@@ -1158,6 +1165,214 @@ export class CityWorld {
     court.rotation.x = -Math.PI / 2;
     court.position.set(bx - 30, 0.06, bz + 4);
     this.scene.add(court);
+  }
+
+  // ---------- Venue strip: pub, restaurant, burger bar, mart, clinic, hotel (interactive Press-E) ----------
+  private venueZones: { venueId: string; label: string; pos: THREE.Vector3; radius: number }[] = [];
+  private signalLamps: { r: THREE.MeshBasicMaterial; a: THREE.MeshBasicMaterial; g: THREE.MeshBasicMaterial }[] = [];
+
+  private buildVenueStrip(): void {
+    const { map, emissiveMap } = createSkyscraperFacadeTextures(99, '#3a3f52', 6, 4);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    emissiveMap.wrapS = emissiveMap.wrapT = THREE.RepeatWrapping;
+    const upper = new THREE.MeshStandardMaterial({ map, emissiveMap, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.7, roughness: 0.3, metalness: 0.4 });
+    this.windowMaterials.push(upper);
+    const glass = new THREE.MeshStandardMaterial({ color: '#ffd9a0', emissive: '#ffb865', emissiveIntensity: 1.0, roughness: 0.2 });
+    const subtitles: Record<string, string> = {
+      pub: 'PINTS · COCKTAILS · LIVE MUSIC',
+      restaurant: 'ITALIAN KITCHEN',
+      fastfood: 'FAST · HOT · CHEAP',
+      store: 'OPEN ALL HOURS',
+      clinic: 'HEALTH & WELLBEING',
+      hotel: 'SUITES · ROOMS',
+    };
+    const signNames: Record<string, string> = { gilded_lion: 'GILDED LION', bella_cucina: 'BELLA CUCINA', burger_barn: 'BURGER BARN', mart247: '24/7 MART', city_clinic: 'CITY CLINIC', grand_hotel: 'GRAND HOTEL' };
+    VENUES.forEach((v, i) => {
+      const cx = -25 + i * 10;
+      const w = 8.8, d = 16, h = 12 + (i % 3) * 3;
+      const cz = 30 + d / 2;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), (() => {
+        const m = upper.clone();
+        m.map = map.clone();
+        m.emissiveMap = emissiveMap.clone();
+        m.map.repeat.set(1, h / 12);
+        m.emissiveMap.repeat.set(1, h / 12);
+        m.map.needsUpdate = true;
+        m.emissiveMap.needsUpdate = true;
+        this.windowMaterials.push(m);
+        return m;
+      })());
+      body.position.set(cx, h / 2, cz);
+      body.castShadow = true;
+      this.scene.add(body);
+      this.addSolidBox(body);
+      const front = new THREE.Mesh(new THREE.BoxGeometry(w - 1.0, 4.6, 0.3), glass);
+      front.position.set(cx, 2.5, 29.85);
+      this.scene.add(front);
+      const accent = new THREE.Color(v.accent);
+      const awn = new THREE.Mesh(new THREE.BoxGeometry(w, 0.3, 2.4), new THREE.MeshStandardMaterial({ color: accent, roughness: 0.6 }));
+      awn.position.set(cx, 5.2, 28.8);
+      awn.rotation.x = -0.18;
+      this.scene.add(awn);
+      const sign = new THREE.Mesh(
+        new THREE.PlaneGeometry(w - 0.4, 2.6),
+        new THREE.MeshBasicMaterial({ map: createSignTexture(signNames[v.id] ?? v.name.toUpperCase(), subtitles[v.kind], '#0f172a', '#ffffff', v.accent), toneMapped: false })
+      );
+      sign.rotation.y = Math.PI;
+      sign.position.set(cx, 7.4, 29.7);
+      this.scene.add(sign);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(w, 0.25, 0.25), new THREE.MeshBasicMaterial({ color: v.accent }));
+      strip.position.set(cx, 9.0, 29.8);
+      this.scene.add(strip);
+      this.venueZones.push({ venueId: v.id, label: `Press E — ${v.name}`, pos: new THREE.Vector3(cx, 0, 26.2), radius: 4.8 });
+    });
+    const sl = new THREE.PointLight('#ffcf90', 26, 46);
+    sl.position.set(0, 5.5, 25);
+    this.scene.add(sl);
+    this.nightLights.push(sl);
+  }
+
+  // Working traffic signals at the plaza crossings (same timing the cars obey).
+  private buildTrafficLights(): void {
+    const poleMat = new THREE.MeshStandardMaterial({ color: '#20242e', metalness: 0.6, roughness: 0.4 });
+    const headMat = new THREE.MeshStandardMaterial({ color: '#0d1016', roughness: 0.5 });
+    const defs: { x: number; z: number; face: 1 | -1 }[] = [
+      { x: -33, z: 14.9, face: -1 },
+      { x: -33, z: -14.9, face: -1 },
+      { x: 38, z: -14.9, face: 1 },
+      { x: 38, z: 14.9, face: 1 },
+    ];
+    for (const d of defs) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 5.4, 8), poleMat);
+      pole.position.set(d.x, 2.7, d.z);
+      this.scene.add(pole);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.7, 2.3, 0.8), headMat);
+      head.position.set(d.x, 5.7, d.z);
+      this.scene.add(head);
+      const mk = (y: number, hex: string) => {
+        const mat = new THREE.MeshBasicMaterial({ color: hex });
+        const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), mat);
+        lamp.position.set(d.x + d.face * 0.36, y, d.z);
+        this.scene.add(lamp);
+        return mat;
+      };
+      this.signalLamps.push({ r: mk(6.4, '#ff2d20'), a: mk(5.7, '#ffb000'), g: mk(5.0, '#22e06a') });
+    }
+  }
+
+  private updateTrafficLights(): void {
+    const phase = this.simTime % 20;
+    const state = phase > 14 ? 'red' : phase > 12.5 ? 'amber' : 'green';
+    const on = { r: new THREE.Color('#ff3b2e'), a: new THREE.Color('#ffc21a'), g: new THREE.Color('#2cff7a') };
+    const off = new THREE.Color('#2a1010');
+    const offA = new THREE.Color('#2a2208');
+    const offG = new THREE.Color('#082a14');
+    for (const s of this.signalLamps) {
+      s.r.color.copy(state === 'red' ? on.r : off);
+      s.a.color.copy(state === 'amber' ? on.a : offA);
+      s.g.color.copy(state === 'green' ? on.g : offG);
+    }
+  }
+
+  // Everyday street life: hydrants, bins, mailboxes, bus shelters, a city bus
+  private buildStreetLife(): void {
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const hyd = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.28, 0.32, 0.95, 8), new THREE.MeshStandardMaterial({ color: '#d1352b', roughness: 0.5 }), 24);
+    const bin = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.42, 0.38, 1.0, 10), new THREE.MeshStandardMaterial({ color: '#2f4f46', roughness: 0.6, metalness: 0.3 }), 24);
+    const mail = new THREE.InstancedMesh(new THREE.BoxGeometry(0.8, 1.3, 0.8), new THREE.MeshStandardMaterial({ color: '#1f4fa8', roughness: 0.5 }), 12);
+    let hi = 0, bi = 0, mi = 0;
+    for (let x = -392; x <= 392; x += 24) {
+      if (Math.abs(x + 44) < 14 || Math.abs(x - 240) < 14 || Math.abs(x + 240) < 14) continue;
+      for (const z of [-16.2, 16.2]) {
+        const k = Math.abs(Math.round(x / 24 + (z > 0 ? 7 : 3))) % 3;
+        q.identity();
+        if (k === 0 && hi < 24) { m4.compose(new THREE.Vector3(x + 3, 0.8, z), q, new THREE.Vector3(1, 1, 1)); hyd.setMatrixAt(hi++, m4); }
+        else if (k === 1 && bi < 24) { m4.compose(new THREE.Vector3(x + 3, 0.82, z), q, new THREE.Vector3(1, 1, 1)); bin.setMatrixAt(bi++, m4); }
+        else if (mi < 12) { m4.compose(new THREE.Vector3(x + 3, 1.0, z), q, new THREE.Vector3(1, 1, 1)); mail.setMatrixAt(mi++, m4); }
+      }
+    }
+    hyd.count = hi; bin.count = bi; mail.count = mi;
+    this.scene.add(hyd);
+    this.scene.add(bin);
+    this.scene.add(mail);
+
+    // Bus shelters with a bench and glowing timetable board
+    const frame = new THREE.MeshStandardMaterial({ color: '#2a2f3a', metalness: 0.6, roughness: 0.4 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: '#9fd3ff', transparent: true, opacity: 0.28, roughness: 0.1, metalness: 0.2 });
+    const board = new THREE.MeshBasicMaterial({ color: '#7dd3fc' });
+    for (const [sx, sz] of [[-12, 16.6], [58, -16.6], [-84, 16.6], [118, 16.6]]) {
+      const g = new THREE.Group();
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(5, 0.2, 1.8), frame);
+      roof.position.y = 2.7;
+      g.add(roof);
+      for (const px of [-2.4, 2.4]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.7, 0.12), frame);
+        post.position.set(px, 1.35, 0);
+        g.add(post);
+      }
+      const back = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.3, 0.06), glassMat);
+      back.position.set(0, 1.5, sz > 0 ? 0.8 : -0.8);
+      g.add(back);
+      const bench = new THREE.Mesh(new THREE.BoxGeometry(3, 0.12, 0.6), new THREE.MeshStandardMaterial({ color: '#9c643a', roughness: 0.7 }));
+      bench.position.set(0, 0.55, 0);
+      g.add(bench);
+      const tb = new THREE.Mesh(new THREE.BoxGeometry(1.0, 1.4, 0.1), board);
+      tb.position.set(1.7, 1.6, sz > 0 ? 0.7 : -0.7);
+      g.add(tb);
+      g.position.set(sx, 0.3, sz);
+      this.scene.add(g);
+    }
+
+    // City bus on the boulevard
+    const bus = new THREE.Group();
+    const bodyM = new THREE.Mesh(new THREE.BoxGeometry(2.9, 3.2, 11.5), new THREE.MeshStandardMaterial({ color: '#d93b3b', roughness: 0.4, metalness: 0.3 }));
+    bodyM.position.y = 2.1;
+    bus.add(bodyM);
+    const win = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.1, 10.2), new THREE.MeshStandardMaterial({ color: '#14212f', roughness: 0.1, metalness: 0.7 }));
+    win.position.y = 2.7;
+    bus.add(win);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.3, 11.6), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+    stripe.position.y = 1.4;
+    bus.add(stripe);
+    for (const wz of [-3.6, 3.6]) for (const wx of [-1.5, 1.5]) {
+      const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.4, 12), new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.8 }));
+      wh.rotation.z = Math.PI / 2;
+      wh.position.set(wx, 0.55, wz);
+      bus.add(wh);
+    }
+    this.scene.add(bus);
+    this.cars.push({ group: bus, fixedZ: 6.2, y: 0.02, minX: -395, maxX: 395, dir: 1, posX: -260, speed: 15 });
+  }
+
+  // ---------- Player impairment / consequences, set each second by the game loop ----------
+  private impTipsy = 0;
+  private impLocked = false;
+  private impImpounded = false;
+
+  public setImpairment(tipsy: number, locked: boolean, impounded: boolean): void {
+    this.impTipsy = tipsy;
+    this.impLocked = locked;
+    if (impounded !== this.impImpounded) {
+      this.impImpounded = impounded;
+      this.heroCarGroup.visible = !impounded;
+      if (impounded && this.isDriving) this.haltCar(true);
+    }
+  }
+
+  public isCarImpounded(): boolean {
+    return this.impImpounded;
+  }
+
+  public haltCar(forceExit = false): void {
+    this.heroCarSpeed = 0;
+    if (forceExit && this.isDriving) this.toggleDriveCar();
+  }
+
+  public teleportPlayerHome(): void {
+    if (this.isDriving) this.toggleDriveCar();
+    this.playerPos.set(-25, 0.32, 23);
+    this.playerYaw = Math.PI;
   }
 
   // Dense mid-rise city blocks around the plaza so the hero area sits inside a real city, not empty land.
@@ -2084,8 +2299,13 @@ export class CityWorld {
     if (this.isDriving) {
       return { id: 'car', label: 'Press E — Exit AVERON GT Supercar' };
     }
-    if (this.playerPos.distanceTo(this.heroCarPos) < 6.8) {
+    if (!this.impImpounded && this.playerPos.distanceTo(this.heroCarPos) < 6.8) {
       return { id: 'car', label: 'Press E — Drive AVERON GT Supercar' };
+    }
+    for (const vz of this.venueZones) {
+      if (Math.hypot(this.playerPos.x - vz.pos.x, this.playerPos.z - vz.pos.z) < vz.radius) {
+        return { id: 'venue', label: vz.label, venueId: vz.venueId };
+      }
     }
     for (const z of this.landmarkZones) {
       const dist = Math.hypot(this.playerPos.x - z.pos.x, this.playerPos.z - z.pos.z);
@@ -2246,8 +2466,9 @@ export class CityWorld {
     if (this.activeShotIdx < 0) {
       if (this.isDriving) {
         // Arcade-smooth supercar driving physics!
-        const throttle = (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
-        const steer = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) - (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0);
+        const lockedDrive = this.impLocked ? 0 : 1;
+        const throttle = lockedDrive * (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
+        const steer = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) - (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) + (this.impTipsy > 20 && Math.abs(this.heroCarSpeed) > 3 ? Math.sin(this.simTime * 1.9) * this.impTipsy * 0.012 : 0);
         const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 1.45 : 1.0;
         const maxSpd = 32 * boost;
 
@@ -2305,6 +2526,11 @@ export class CityWorld {
         if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveF -= 1;
         if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveR += 1;
         if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveR -= 1;
+        if ((moveF !== 0 || moveR !== 0) && this.impTipsy > 20) moveR += Math.sin(this.simTime * 2.3) * this.impTipsy * 0.012;
+        if (this.impLocked) {
+          moveF = 0;
+          moveR = 0;
+        }
 
         const isMoving = moveF !== 0 || moveR !== 0;
         if (isMoving) {
@@ -2366,6 +2592,9 @@ export class CityWorld {
       this.camera.position.lerp(shot.pos, 0.15);
       this.camera.lookAt(shot.lookAt);
     }
+
+    if (this.impTipsy > 20) this.camera.rotateZ(Math.sin(this.simTime * 0.9) * this.impTipsy * 0.0008);
+    this.updateTrafficLights();
 
     // Traffic
     const redLight = this.simTime % 20 > 14;

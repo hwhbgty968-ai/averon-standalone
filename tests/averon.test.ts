@@ -91,3 +91,62 @@ describe('AVERON Standalone Core Economy, Staffing & ASX', () => {
     expect(store.getMetrics().netWorth).toBe(1098);
   });
 });
+
+describe('AVERON city life: venues & consequences', () => {
+  const fresh = () => {
+    const s = new GameStore();
+    s.resetSave();
+    s.state.cash = 5000;
+    s.state.life = undefined;
+    return s;
+  };
+
+  it('buying food raises hunger and costs money', () => {
+    const s = fresh();
+    s.life.hunger = 30;
+    const r = s.buyVenueItem('bella_cucina', 'pizza');
+    expect(r.success).toBe(true);
+    expect(s.life.hunger).toBeGreaterThan(30);
+    expect(s.state.cash).toBeLessThan(5000);
+  });
+
+  it('drinks raise tipsy, and the bartender cuts you off at high tipsiness', () => {
+    const s = fresh();
+    s.buyVenueItem('gilded_lion', 'whisky');
+    expect(s.life.tipsy).toBeGreaterThan(0);
+    s.life.tipsy = 90;
+    const cash = s.state.cash;
+    expect(s.buyVenueItem('gilded_lion', 'whisky').success).toBe(false);
+    expect(s.state.cash).toBe(cash);
+  });
+
+  it('being drunk and hungry lowers the income multiplier', () => {
+    const s = fresh();
+    const good = s.getWellbeingMultiplier();
+    s.life.tipsy = 60;
+    s.life.hunger = 5;
+    expect(s.getWellbeingMultiplier()).toBeLessThan(good);
+  });
+
+  it('blackout costs cash and health', () => {
+    const s = fresh();
+    s.life.tipsy = 120;
+    const before = s.state.cash;
+    const ev = s.tickLife({ driving: false, speedKmh: 0 });
+    expect(ev.some((e) => e.type === 'blackout')).toBe(true);
+    expect(s.state.cash).toBeLessThan(before);
+    expect(s.life.health).toBeLessThan(100);
+  });
+
+  it('three drink-driving stops impound the car', () => {
+    const s = fresh();
+    s.life.tipsy = 80;
+    for (let i = 0; i < 4000 && s.life.impoundSec <= 0; i++) {
+      s.life.policeCooldownSec = 0;
+      s.life.tipsy = 80;
+      s.tickLife({ driving: true, speedKmh: 30 });
+    }
+    expect(s.life.impoundSec).toBeGreaterThan(0);
+    expect(s.life.totalFines).toBeGreaterThan(0);
+  });
+});

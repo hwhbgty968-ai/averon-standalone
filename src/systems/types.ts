@@ -158,8 +158,52 @@ export interface LimitOrder {
   createdAt: number;
 }
 
+export interface LifeState {
+  hunger: number; // 0-100 (100 = full)
+  energy: number; // 0-100
+  health: number; // 0-100
+  mood: number; // 0-100
+  tipsy: number; // 0-100 (>=100 = blackout)
+  hangoverSec: number;
+  impoundSec: number; // hero car impounded for this long
+  licensePoints: number; // 3 points = impound
+  junkCount: number; // recent fast-food meals
+  policeCooldownSec: number;
+  totalFines: number;
+  totalSpentVenues: number;
+  drinksTotal: number;
+  mealsTotal: number;
+  blackouts: number;
+}
+
+export interface VenueItem {
+  id: string;
+  name: string;
+  desc: string;
+  price: number;
+  hunger?: number;
+  energy?: number;
+  health?: number;
+  mood?: number;
+  tipsy?: number;
+  hangoverCureSec?: number;
+  junk?: boolean;
+  sleep?: 'nap' | 'night';
+  alcohol?: boolean;
+}
+
+export interface VenueDef {
+  id: string;
+  name: string;
+  kind: 'pub' | 'restaurant' | 'fastfood' | 'store' | 'clinic' | 'hotel';
+  tagline: string;
+  accent: string;
+  items: VenueItem[];
+}
+
 export interface PlayerState {
   schemaVersion: number;
+  life?: LifeState;
   cash: number;
   bankBalance: number;
   lifetimeEarnings: number;

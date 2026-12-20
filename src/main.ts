@@ -27,6 +27,7 @@ let lastTime = performance.now();
 let econAccum = 0;
 let stockAccum = 0;
 let clockUiAccum = 0;
+let blackoutLockSec = 0;
 
 function animate(now: number): void {
   requestAnimationFrame(animate);
@@ -44,6 +45,13 @@ function animate(now: number): void {
   if (econAccum >= 1.0) {
     econAccum -= 1.0;
     store.tickEconomySecond();
+    const ms = world.getMinimapState();
+    const evs = store.tickLife({ driving: ms.driving, speedKmh: ms.speedKmh });
+    for (const e of evs) {
+      if (e.type === 'police_stop' || e.type === 'crash') world.haltCar();
+      if (e.type === 'impound' || e.type === 'blackout') world.haltCar(e.type === 'impound');
+    }
+    if (store.life.tipsy >= 100 || evs.some((e) => e.type === 'blackout')) blackoutLockSec = 8;
   }
 
   stockAccum += dt;
@@ -52,6 +60,8 @@ function animate(now: number): void {
     store.tickStockMarket();
   }
 
+  if (blackoutLockSec > 0) blackoutLockSec -= dt;
+  world.setImpairment(store.life.tipsy, blackoutLockSec > 0, store.life.impoundSec > 0);
   world.update(dt, store.clockTime);
   ui.updateWorldHud();
 }

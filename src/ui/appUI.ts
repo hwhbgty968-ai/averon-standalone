@@ -6,6 +6,7 @@ import {
   EMPLOYEE_ROLES,
   HOUSING,
   NPCS,
+  VENUES,
   SIDE_HUSTLES,
   STOCKS,
 } from '../systems/catalogs';
@@ -14,7 +15,7 @@ import type { GameStore, StoreUpdateReason } from '../systems/gameStore';
 import type { QualityPreset, ToastMessage } from '../systems/types';
 import type { CityWorld } from '../world/cityWorld';
 
-type PanelTab = 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'BankHousing' | 'Relationships' | 'Save' | null;
+type PanelTab = 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | null;
 
 export class AppUI {
   private root: HTMLElement;
@@ -22,6 +23,9 @@ export class AppUI {
   private world: CityWorld;
 
   private activePanel: PanelTab = null;
+  private activeVenueId = 'gilded_lion';
+  private vitalsEl!: HTMLDivElement;
+  private vitalsKey = '';
   private selectedTicker: string | null = null;
   private savedBudgetText = '500';
   private lastBudgetMsg = '';
@@ -188,6 +192,10 @@ export class AppUI {
     this.photoBar.appendChild(exitPhoto);
     this.root.appendChild(this.photoBar);
 
+    this.vitalsEl = document.createElement('div');
+    this.vitalsEl.className = 'vitals-hud';
+    this.hudWrapper.appendChild(this.vitalsEl);
+
     // Toast Stack
     this.toastStack = document.createElement('div');
     this.toastStack.className = 'toast-stack';
@@ -210,6 +218,9 @@ export class AppUI {
       this.togglePanel('Stocks');
     } else if (prompt.id === 'relationships') {
       this.togglePanel('Relationships');
+    } else if (prompt.id === 'venue' && prompt.venueId) {
+      this.activeVenueId = prompt.venueId;
+      this.togglePanel('Venue');
     }
   }
 
@@ -374,6 +385,7 @@ export class AppUI {
     this.hudNetWorth.textContent = formatCurrency(m.netWorth);
     this.hudRank.textContent = m.rankName;
     this.updateClockDisplay();
+    this.updateVitals();
 
     // Never wipe/rebuild open modals on 1-second economy ticks (stops dropdown snap-shut & scroll reset glitches!)
     if (reason === 'tick') return;
@@ -414,6 +426,7 @@ export class AppUI {
       BankHousing: 'AVERON Bank & Real Estate',
       Relationships: 'AVERON Citizens & Relationships',
       Save: 'Save Profile & Backup',
+      Venue: VENUES.find((v) => v.id === this.activeVenueId)?.name ?? 'Venue',
     };
 
     const header = document.createElement('div');
@@ -435,6 +448,7 @@ export class AppUI {
     else if (this.activePanel === 'BankHousing') this.renderBankHousing(body);
     else if (this.activePanel === 'Relationships') this.renderRelationships(body);
     else if (this.activePanel === 'Save') this.renderSave(body);
+    else if (this.activePanel === 'Venue') this.renderVenue(body);
 
     modal.append(header, body);
     this.modalHost.appendChild(modal);
@@ -881,6 +895,70 @@ export class AppUI {
       }
       row.appendChild(btns);
       body.appendChild(row);
+    }
+  }
+
+  private updateVitals(): void {
+    const l = this.store.life;
+    const chips = this.store.getStatusChips();
+    const key = [l.hunger, l.energy, l.health, l.mood].map((v) => Math.round(v)).join(',') + chips.map((c) => c.label).join('|');
+    if (key === this.vitalsKey) return;
+    this.vitalsKey = key;
+    const bar = (label: string, v: number, col: string) =>
+      `<div class="vbar"><span>${label}</span><i><b style="width:${Math.max(0, Math.min(100, v))}%;background:${col}"></b></i></div>`;
+    this.vitalsEl.innerHTML =
+      bar('Food', l.hunger, '#f59e0b') + bar('Energy', l.energy, '#38bdf8') + bar('Health', l.health, '#ef4444') + bar('Mood', l.mood, '#a78bfa') +
+      `<div class="vchips">${chips.map((c) => `<em class="${c.kind}">${c.label}</em>`).join('')}</div>`;
+    // Drunk screen effect (blur + hue wobble), reset when sober
+    const t = l.tipsy;
+    const canvas = document.getElementById('canvas-root');
+    if (canvas) canvas.style.filter = t > 25 ? `blur(${Math.min(3.2, (t - 25) / 22).toFixed(2)}px) saturate(${(1 + t / 160).toFixed(2)})` : '';
+  }
+
+  private renderVenue(body: HTMLElement): void {
+    const v = VENUES.find((x) => x.id === this.activeVenueId);
+    if (!v) return;
+    const l = this.store.life;
+    const intro = document.createElement('div');
+    intro.className = 'card';
+    intro.innerHTML = `<div style="font-size:12px;color:${v.accent};font-weight:800">${v.tagline}</div><div style="font-size:11px;color:#94a3b8;margin-top:4px">Cash: ${formatCurrency(this.store.state.cash)} · Food ${Math.round(l.hunger)} · Energy ${Math.round(l.energy)} · Health ${Math.round(l.health)}${l.tipsy > 0 ? ` · Tipsy ${Math.round(l.tipsy)}` : ''}</div>${
+      v.kind === 'pub' ? '<div style="font-size:11px;color:#f5b942;margin-top:6px">Drink responsibly: being drunk cuts your income, you may black out and lose cash, and drink driving means fines, license points and an impounded car. Eat first to handle it better.</div>' : ''
+    }`;
+    body.appendChild(intro);
+    for (const it of v.items) {
+      const card = document.createElement('div');
+      card.className = 'card';
+      const fx: string[] = [];
+      if (it.hunger) fx.push(`food ${it.hunger > 0 ? '+' : ''}${it.hunger}`);
+      if (it.energy) fx.push(`energy ${it.energy > 0 ? '+' : ''}${it.energy}`);
+      if (it.health) fx.push(`health ${it.health > 0 ? '+' : ''}${it.health}`);
+      if (it.mood) fx.push(`mood ${it.mood > 0 ? '+' : ''}${it.mood}`);
+      if (it.tipsy) fx.push(`tipsy ${it.tipsy > 0 ? '+' : ''}${it.tipsy}`);
+      if (it.hangoverCureSec) fx.push('cures hangover');
+      card.innerHTML = `<div class="card-row"><div><div style="font-size:13px;font-weight:800">${it.name}</div><div style="font-size:11px;color:#cbd5e1">${it.desc}</div><div style="font-size:10px;color:#94a3b8;margin-top:2px">${fx.join(' · ')}</div></div></div>`;
+      const b = document.createElement('button');
+      b.className = 'btn emerald';
+      b.style.marginTop = '8px';
+      b.textContent = `Buy ${formatCurrency(it.price)}`;
+      b.onclick = () => this.store.buyVenueItem(v.id, it.id);
+      card.appendChild(b);
+      body.appendChild(card);
+    }
+    if (v.kind === 'pub') {
+      const taxi = document.createElement('div');
+      taxi.className = 'card';
+      const tb = document.createElement('button');
+      tb.className = 'btn gold';
+      tb.textContent = 'Call a taxi home ($30)';
+      tb.onclick = () => {
+        if (this.store.payTaxi()) {
+          this.world.teleportPlayerHome();
+          this.togglePanel(null);
+        }
+      };
+      taxi.innerHTML = '<div style="font-size:12px;font-weight:700;margin-bottom:6px">Had a few? Do not drive.</div>';
+      taxi.appendChild(tb);
+      body.appendChild(taxi);
     }
   }
 
