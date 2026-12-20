@@ -119,7 +119,7 @@ export class CityWorld {
   private playerRA!: THREE.Mesh;
   private playerLL!: THREE.Mesh;
   private playerRL!: THREE.Mesh;
-  private playerPos = new THREE.Vector3(-32, 0.32, 18);
+  private playerPos = new THREE.Vector3(-25, 0.32, 23);
   private playerYaw = Math.PI;
   private playerVelY = 0;
 
@@ -1276,11 +1276,13 @@ export class CityWorld {
   private bindInputs(): void {
     window.addEventListener('keydown', (e) => {
       if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) return;
+      if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
       this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => {
       this.keys.delete(e.code);
     });
+    window.addEventListener('blur', () => this.keys.clear());
 
     const el = this.renderer.domElement;
     el.addEventListener('mousedown', (e) => {
@@ -1543,10 +1545,12 @@ export class CityWorld {
           const dx = (fwdX * moveF + rightX * moveR) * speed * clampedDt;
           const dz = (fwdZ * moveF + rightZ * moveR) * speed * clampedDt;
 
+          // If the player is already overlapping a collider (stuck), let them walk out freely
+          const stuck = this.collidesAt(this.playerPos.x, this.playerPos.y, this.playerPos.z);
           const nextX = Math.max(-190, Math.min(190, this.playerPos.x + dx));
-          if (!this.collidesAt(nextX, this.playerPos.y, this.playerPos.z)) this.playerPos.x = nextX;
+          if (stuck || !this.collidesAt(nextX, this.playerPos.y, this.playerPos.z)) this.playerPos.x = nextX;
           const nextZ = Math.max(-145, Math.min(145, this.playerPos.z + dz));
-          if (!this.collidesAt(this.playerPos.x, this.playerPos.y, nextZ)) this.playerPos.z = nextZ;
+          if (stuck || !this.collidesAt(this.playerPos.x, this.playerPos.y, nextZ)) this.playerPos.z = nextZ;
           this.playerYaw = Math.atan2(dx, dz);
 
           // Animate player arms & legs smoothly!
