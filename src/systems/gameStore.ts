@@ -17,6 +17,7 @@ import {
   WORLD_EVENTS,
 } from './catalogs';
 import { computeMetrics, getUpgradeCost } from './economy';
+import { playSfx } from './audio';
 import type {
   EconomyMetrics,
   LifeState,
@@ -344,6 +345,7 @@ export class GameStore {
       this.toast('Blackout!', `You passed out. You woke up with -$${lost.toFixed(0)} missing and a rough head. (-10 health)`, 'error');
       this.pushNews('City', 'Pub patron passes out', 'Another night out gone wrong in AVERON Central.');
       events.push({ type: 'blackout' });
+      playSfx('blackout');
     }
 
     // Drink driving: police stops, crashes, impound
@@ -356,6 +358,7 @@ export class GameStore {
         l.policeCooldownSec = 45;
         this.toast('Police Stop!', `Pulled over for drink driving. Fine: -$${paid.toFixed(0)}. License points ${l.licensePoints}/3.`, 'error');
         events.push({ type: 'police_stop' });
+        playSfx('siren');
         if (l.licensePoints >= 3) {
           l.licensePoints = 0;
           l.impoundSec = 240;
@@ -370,6 +373,7 @@ export class GameStore {
         l.mood = clamp(l.mood - 6);
         this.toast('Crash!', `You lost control and hit a barrier. Repairs -$${cost.toFixed(0)}, health -8.`, 'error');
         events.push({ type: 'crash' });
+        playSfx('crash');
       }
     }
 
@@ -428,6 +432,7 @@ export class GameStore {
 
     this.save();
     this.emit();
+    playSfx(item.alcohol ? 'clink' : 'buy');
     const msg = `${item.name} (-$${item.price}).${note}`;
     this.toast(venue.name, msg, note ? 'warning' : 'success');
     return { success: true, message: msg };

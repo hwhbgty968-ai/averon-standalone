@@ -11,6 +11,7 @@ import {
   STOCKS,
 } from '../systems/catalogs';
 import { formatCurrency, formatRate, getEffectiveSalary, getUpgradeCost } from '../systems/economy';
+import { isMuted, playSfx, setMuted, setRainSound } from '../systems/audio';
 import type { GameStore, StoreUpdateReason } from '../systems/gameStore';
 import type { QualityPreset, ToastMessage } from '../systems/types';
 import type { CityWorld } from '../world/cityWorld';
@@ -24,6 +25,11 @@ export class AppUI {
 
   private activePanel: PanelTab = null;
   private activeVenueId = 'gilded_lion';
+  private wxBtn!: HTMLButtonElement;
+  private wxLabel(): string {
+    const w = this.world.getWeather();
+    return w === 'clear' ? 'Clear' : w === 'rain' ? 'Rain' : 'Storm';
+  }
   private vitalsEl!: HTMLDivElement;
   private vitalsKey = '';
   private selectedTicker: string | null = null;
@@ -132,7 +138,24 @@ export class AppUI {
     this.gfxBtn.className = 'mini-btn';
     this.gfxBtn.textContent = 'GFX: Med';
     this.gfxBtn.onclick = () => this.cycleQuality();
-    br.append(this.shotBtn, this.gfxBtn);
+    const wxBtn = document.createElement('button');
+    wxBtn.className = 'mini-btn';
+    wxBtn.textContent = 'Weather: Clear';
+    wxBtn.onclick = () => {
+      this.world.cycleWeather();
+      wxBtn.textContent = `Weather: ${this.wxLabel()}`;
+    };
+    this.wxBtn = wxBtn;
+    const sndBtn = document.createElement('button');
+    sndBtn.className = 'mini-btn';
+    sndBtn.textContent = 'Sound: On';
+    sndBtn.onclick = () => {
+      setMuted(!isMuted());
+      sndBtn.textContent = isMuted() ? 'Sound: Off' : 'Sound: On';
+      if (isMuted()) setRainSound(0);
+      else playSfx('coin');
+    };
+    br.append(this.shotBtn, this.gfxBtn, wxBtn, sndBtn);
     this.hudWrapper.appendChild(br);
 
     // Top-left Controls Hint
@@ -386,6 +409,7 @@ export class AppUI {
     this.hudRank.textContent = m.rankName;
     this.updateClockDisplay();
     this.updateVitals();
+    if (this.wxBtn) this.wxBtn.textContent = `Weather: ${this.wxLabel()}`;
 
     // Never wipe/rebuild open modals on 1-second economy ticks (stops dropdown snap-shut & scroll reset glitches!)
     if (reason === 'tick') return;

@@ -48,7 +48,8 @@ function animate(now: number): void {
     const ms = world.getMinimapState();
     const evs = store.tickLife({ driving: ms.driving, speedKmh: ms.speedKmh });
     for (const e of evs) {
-      if (e.type === 'police_stop' || e.type === 'crash') world.haltCar();
+      if (e.type === 'police_stop') { world.haltCar(); world.spawnPoliceStop(); }
+      if (e.type === 'crash') world.haltCar();
       if (e.type === 'impound' || e.type === 'blackout') world.haltCar(e.type === 'impound');
     }
     if (store.life.tipsy >= 100 || evs.some((e) => e.type === 'blackout')) blackoutLockSec = 8;

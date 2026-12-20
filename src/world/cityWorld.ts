@@ -7,6 +7,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { QualityPreset } from '../systems/types';
 import { VENUES } from '../systems/catalogs';
+import { playSfx, setRainSound } from '../systems/audio';
 import {
   createEnvironmentEquirectTexture,
   createSignTexture,
@@ -373,6 +374,7 @@ export class CityWorld {
     this.buildVenueStrip();
     this.buildTrafficLights();
     this.buildStreetLife();
+    this.buildRain();
     this.buildAmbientTrafficAndCrowd();
 
     // Animated Player Avatar
@@ -1168,6 +1170,7 @@ export class CityWorld {
   }
 
   // ---------- Venue strip: pub, restaurant, burger bar, mart, clinic, hotel (interactive Press-E) ----------
+  private staff: { group: THREE.Group; arm: THREE.Mesh; phase: number }[] = [];
   private venueZones: { venueId: string; label: string; pos: THREE.Vector3; radius: number }[] = [];
   private signalLamps: { r: THREE.MeshBasicMaterial; a: THREE.MeshBasicMaterial; g: THREE.MeshBasicMaterial }[] = [];
 
@@ -1224,6 +1227,36 @@ export class CityWorld {
       const strip = new THREE.Mesh(new THREE.BoxGeometry(w, 0.25, 0.25), new THREE.MeshBasicMaterial({ color: v.accent }));
       strip.position.set(cx, 9.0, 29.8);
       this.scene.add(strip);
+      // Staff member out front (animated) + a little patio on pub / restaurant / burger bar
+      const staff = this.createPedestrian(20 + i);
+      staff.group.position.set(cx + 2.9, 0.32, 27.2);
+      staff.group.rotation.y = Math.PI;
+      const apron = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.7, 0.05), new THREE.MeshStandardMaterial({ color: v.accent, roughness: 0.6 }));
+      apron.position.set(0, 1.3, 0.22);
+      staff.group.add(apron);
+      this.scene.add(staff.group);
+      this.staff.push({ group: staff.group, arm: staff.rightArm, phase: i * 1.7 });
+      if (v.kind === 'pub' || v.kind === 'restaurant' || v.kind === 'fastfood') {
+        const wood = new THREE.MeshStandardMaterial({ color: '#6b4a2b', roughness: 0.7 });
+        for (const tx of [cx - 2.4, cx + 0.2]) {
+          const top = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.06, 14), wood);
+          top.position.set(tx, 0.98, 23.6);
+          const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 0.66, 8), wood);
+          leg.position.set(tx, 0.64, 23.6);
+          this.scene.add(top, leg);
+          for (const cxo of [-0.95, 0.95]) {
+            const seat = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.06, 0.46), wood);
+            seat.position.set(tx + cxo, 0.62, 23.6);
+            const back = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.5, 0.05), wood);
+            back.position.set(tx + cxo * 1.12, 0.9, 23.6);
+            back.rotation.y = Math.PI / 2;
+            this.scene.add(seat, back);
+          }
+          const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.06, 0.16, 8), new THREE.MeshStandardMaterial({ color: v.accent, roughness: 0.3 }));
+          cup.position.set(tx + 0.2, 1.09, 23.7);
+          this.scene.add(cup);
+        }
+      }
       this.venueZones.push({ venueId: v.id, label: `Press E — ${v.name}`, pos: new THREE.Vector3(cx, 0, 26.2), radius: 4.8 });
     });
     const sl = new THREE.PointLight('#ffcf90', 26, 46);
@@ -1373,6 +1406,127 @@ export class CityWorld {
     if (this.isDriving) this.toggleDriveCar();
     this.playerPos.set(-25, 0.32, 23);
     this.playerYaw = Math.PI;
+  }
+
+
+  // ---------- Weather: clear / rain / storm (auto-changes, manual toggle) ----------
+  private weather: 'clear' | 'rain' | 'storm' = 'clear';
+  private weatherLevel = 0;
+  private weatherTimer = 150;
+  private rainLines!: THREE.LineSegments;
+  private rainHeads!: Float32Array;
+  private lightning = 0;
+  private lightningTimer = 6;
+  private thunderDelay = -1;
+
+  private buildRain(): void {
+    const N = 4500;
+    this.rainHeads = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) {
+      this.rainHeads[i * 3] = (Math.random() - 0.5) * 70;
+      this.rainHeads[i * 3 + 1] = Math.random() * 40 - 8;
+      this.rainHeads[i * 3 + 2] = (Math.random() - 0.5) * 70;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 6), 3));
+    this.rainLines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: '#b8cfe8', transparent: true, opacity: 0, depthWrite: false }));
+    this.rainLines.frustumCulled = false;
+    this.rainLines.visible = false;
+    this.scene.add(this.rainLines);
+  }
+
+  public getWeather(): 'clear' | 'rain' | 'storm' {
+    return this.weather;
+  }
+
+  public setWeather(w: 'clear' | 'rain' | 'storm'): void {
+    this.weather = w;
+    this.weatherTimer = 100 + Math.random() * 100;
+    setRainSound(w === 'clear' ? 0 : w === 'rain' ? 0.6 : 1);
+  }
+
+  public cycleWeather(): 'clear' | 'rain' | 'storm' {
+    this.setWeather(this.weather === 'clear' ? 'rain' : this.weather === 'rain' ? 'storm' : 'clear');
+    return this.weather;
+  }
+
+  private updateWeather(dt: number): void {
+    this.weatherTimer -= dt;
+    if (this.weatherTimer <= 0) {
+      const r = Math.random();
+      this.setWeather(r < 0.55 ? 'clear' : r < 0.85 ? 'rain' : 'storm');
+    }
+    const target = this.weather === 'clear' ? 0 : this.weather === 'rain' ? 0.7 : 1;
+    this.weatherLevel += (target - this.weatherLevel) * Math.min(1, dt * 0.5);
+    if (Math.abs(target - this.weatherLevel) < 0.002) this.weatherLevel = target;
+    const lv = this.weatherLevel;
+
+    // Lightning + delayed thunder
+    this.lightning = Math.max(0, this.lightning - dt * 3.2);
+    if (this.weather === 'storm') {
+      this.lightningTimer -= dt;
+      if (this.lightningTimer <= 0) {
+        this.lightning = 1;
+        this.lightningTimer = 5 + Math.random() * 10;
+        this.thunderDelay = 0.4 + Math.random() * 1.6;
+      }
+    }
+    if (this.thunderDelay >= 0) {
+      this.thunderDelay -= dt;
+      if (this.thunderDelay < 0) {
+        playSfx('thunder');
+        this.thunderDelay = -1;
+      }
+    }
+
+    if (lv > 0.003) {
+      const grey = new THREE.Color('#5d6876');
+      const u = this.skyMat.uniforms;
+      u.uTopColor.value.lerp(grey, lv * 0.75);
+      u.uMidColor.value.lerp(grey, lv * 0.8);
+      u.uHorizonColor.value.lerp(new THREE.Color('#8e99a8'), lv * 0.8);
+      u.uCloudAmount.value = Math.min(1, u.uCloudAmount.value + lv * 0.4);
+      u.uGlow.value *= 1 - lv;
+      this.sunLight.intensity *= 1 - 0.55 * lv;
+      this.hemiLight.intensity = this.hemiLight.intensity * (1 - 0.2 * lv) + this.lightning * 2.5;
+      const fog = this.scene.fog as THREE.FogExp2;
+      fog.color.lerp(new THREE.Color('#566170'), lv * 0.7);
+      fog.density += 0.0032 * lv;
+      this.sunMesh.visible = this.sunMesh.visible && lv < 0.5;
+    } else if (this.lightning > 0) {
+      this.hemiLight.intensity += this.lightning * 2.5;
+    }
+
+    // Rain streaks follow the camera
+    const rainOn = lv > 0.02;
+    this.rainLines.visible = rainOn;
+    if (rainOn) {
+      (this.rainLines.material as THREE.LineBasicMaterial).opacity = 0.42 * lv;
+      const pos = (this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute);
+      const arr = pos.array as Float32Array;
+      const speed = 28 + 10 * lv;
+      const len = 0.9 + 0.5 * lv;
+      const n = this.rainHeads.length / 3;
+      for (let i = 0; i < n; i++) {
+        let y = this.rainHeads[i * 3 + 1] - speed * dt;
+        if (y < -8) y += 48;
+        this.rainHeads[i * 3 + 1] = y;
+        const x = this.rainHeads[i * 3];
+        const z = this.rainHeads[i * 3 + 2];
+        arr[i * 6] = x;
+        arr[i * 6 + 1] = y;
+        arr[i * 6 + 2] = z;
+        arr[i * 6 + 3] = x - 0.12 * len;
+        arr[i * 6 + 4] = y + len;
+        arr[i * 6 + 5] = z;
+      }
+      pos.needsUpdate = true;
+      this.rainLines.position.set(this.camera.position.x, Math.max(0, this.camera.position.y - 6), this.camera.position.z);
+    }
+  }
+
+  public getWeatherGrip(): number {
+    return 1 - 0.14 * this.weatherLevel;
   }
 
   // Dense mid-rise city blocks around the plaza so the hero area sits inside a real city, not empty land.
@@ -2065,7 +2219,77 @@ export class CityWorld {
       grp.add(cal);
     }
 
+    // Door seams, handles, grille and plates for a more finished look
+    const seamMat = new THREE.MeshBasicMaterial({ color: '#0b0e14' });
+    const seamZ = isSUV ? [0.75, -0.55, -1.5] : isSports ? [0.35, -0.9] : [0.7, -0.35, -1.3];
+    const seamY = isSports ? 0.62 : 0.72;
+    for (const sx of [-1, 1]) {
+      for (const z of seamZ) {
+        const seam = new THREE.Mesh(new THREE.BoxGeometry(0.02, isSports ? 0.34 : 0.46, 0.02), seamMat);
+        seam.position.set(sx * (w / 2 - 0.005), seamY, z);
+        grp.add(seam);
+      }
+      const handle = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.04, 0.2), carbonMat);
+      handle.position.set(sx * (w / 2 + 0.0), seamY + 0.16, seamZ[0] - 0.28);
+      grp.add(handle);
+    }
+    const grille = new THREE.Mesh(new THREE.BoxGeometry(w * 0.5, 0.16, 0.05), carbonMat);
+    grille.position.set(0, isSUV ? 0.7 : 0.5, l * 0.5 + 0.03);
+    grp.add(grille);
+    const plateMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.5 });
+    for (const [pz, py] of [[l * 0.5 + 0.06, 0.38], [-l * 0.5 - 0.06, 0.52]] as const) {
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.14, 0.03), plateMat);
+      plate.position.set(0, py, pz);
+      grp.add(plate);
+    }
+    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(w + 0.5, l + 0.6), new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.35, depthWrite: false }));
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.03;
+    grp.add(shadow);
+
     return grp;
+  }
+
+  private addTaxiSign(grp: THREE.Group): void {
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.22, 0.34), new THREE.MeshBasicMaterial({ color: '#fff7c2' }));
+    sign.position.set(0, 1.66, -0.2);
+    grp.add(sign);
+    const chk = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.12, 0.3), new THREE.MeshBasicMaterial({ color: '#111111' }));
+    chk.position.set(0, 0.74, 0);
+    grp.add(chk);
+  }
+
+  private policeCar: THREE.Group | null = null;
+  private policeLights: THREE.MeshBasicMaterial[] = [];
+  private policeTimer = 0;
+
+  private buildPoliceCar(): void {
+    const g = this.createSculptedCar('#eef2f7', false, false);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.26, 4.6), new THREE.MeshStandardMaterial({ color: '#10244a', roughness: 0.4 }));
+    stripe.position.set(0, 0.62, 0);
+    g.add(stripe);
+    const red = new THREE.MeshBasicMaterial({ color: '#ff1e1e' });
+    const blue = new THREE.MeshBasicMaterial({ color: '#2a5bff' });
+    const l1 = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, 0.3), red);
+    l1.position.set(-0.35, 1.62, 0);
+    const l2 = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, 0.3), blue);
+    l2.position.set(0.35, 1.62, 0);
+    g.add(l1, l2);
+    this.policeLights = [red, blue];
+    g.visible = false;
+    this.scene.add(g);
+    this.policeCar = g;
+  }
+
+  /** A police car pulls up behind the player's car with flashing lights. */
+  public spawnPoliceStop(): void {
+    if (!this.policeCar) return;
+    const fx = Math.sin(this.heroCarYaw);
+    const fz = Math.cos(this.heroCarYaw);
+    this.policeCar.position.set(this.heroCarPos.x - fx * 7.5, 0.02, this.heroCarPos.z - fz * 7.5);
+    this.policeCar.rotation.y = this.heroCarYaw;
+    this.policeCar.visible = true;
+    this.policeTimer = 7;
   }
 
   private createPedestrian(idx: number, isPlayer = false): {
@@ -2133,6 +2357,42 @@ export class CityWorld {
     rightLeg.position.set(0.18, 0.5, 0);
     grp.add(rightLeg);
 
+    // Finer detail: neck, hands, shoes, plus variety (hat, backpack, handbag, height)
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.11, 0.14, 8), skinMat);
+    neck.position.y = 2.0;
+    grp.add(neck);
+    const shoeMat = new THREE.MeshStandardMaterial({ color: idx % 2 ? '#15171c' : '#e8e8ec', roughness: 0.6 });
+    for (const leg of [leftLeg, rightLeg]) {
+      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.44), shoeMat);
+      shoe.position.set(0, -0.46, 0.08);
+      leg.add(shoe);
+    }
+    for (const arm of [leftArm, rightArm]) {
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), skinMat);
+      hand.position.y = -0.46;
+      arm.add(hand);
+    }
+    if (!isPlayer) {
+      const k = idx % 6;
+      if (k === 1) {
+        const bp = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.62, 0.22), new THREE.MeshStandardMaterial({ color: ['#c2410c', '#1d4ed8', '#15803d'][idx % 3], roughness: 0.8 }));
+        bp.position.set(0, 1.55, -0.3);
+        grp.add(bp);
+      } else if (k === 2) {
+        const capM = new THREE.MeshStandardMaterial({ color: ['#b91c1c', '#0f766e', '#1e293b'][idx % 3], roughness: 0.7 });
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.31, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.45), capM);
+        cap.position.set(0, 2.32, 0);
+        const brim = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.04, 0.24), capM);
+        brim.position.set(0, 2.33, 0.28);
+        grp.add(cap, brim);
+      } else if (k === 4) {
+        const bag = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.14), new THREE.MeshStandardMaterial({ color: '#7c2d12', roughness: 0.6 }));
+        bag.position.set(0, -0.62, 0.0);
+        rightArm.add(bag);
+      }
+      grp.scale.setScalar(0.94 + (idx % 5) * 0.03);
+    }
+
     return { group: grp, leftArm, rightArm, leftLeg, rightLeg };
   }
 
@@ -2179,6 +2439,7 @@ export class CityWorld {
       { col: '#10b981', sports: true, suv: false, z: -99.5, y: 14.72, dir: -1, posX: 40, speed: 23 },
     ]) {
       const grp = this.createSculptedCar(cs.col, cs.sports, cs.suv);
+      if (cs.col === '#facc15') this.addTaxiSign(grp);
       this.scene.add(grp);
       this.cars.push({
         group: grp,
@@ -2191,6 +2452,8 @@ export class CityWorld {
         speed: cs.speed,
       });
     }
+
+    this.buildPoliceCar();
 
     // 4. Walking Pedestrians (clear of bollards!)
     const routes: THREE.Vector3[][] = [
@@ -2462,6 +2725,18 @@ export class CityWorld {
     const clampedDt = Math.min(0.05, dt);
     this.simTime += clampedDt;
     this.updateLightingForClockTime(clockTime);
+    this.updateWeather(clampedDt);
+    for (const st of this.staff) {
+      st.arm.rotation.x = -0.9 + Math.sin(this.simTime * 2.4 + st.phase) * 0.35;
+      st.group.position.y = 0.32 + Math.abs(Math.sin(this.simTime * 1.2 + st.phase)) * 0.02;
+    }
+    if (this.policeTimer > 0 && this.policeCar) {
+      this.policeTimer -= clampedDt;
+      const on = Math.floor(this.simTime * 6) % 2 === 0;
+      this.policeLights[0].color.set(on ? '#ff1e1e' : '#3a0505');
+      this.policeLights[1].color.set(on ? '#0b1a55' : '#2a5bff');
+      if (this.policeTimer <= 0) this.policeCar.visible = false;
+    }
 
     if (this.activeShotIdx < 0) {
       if (this.isDriving) {
@@ -2470,7 +2745,7 @@ export class CityWorld {
         const throttle = lockedDrive * (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
         const steer = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) - (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) + (this.impTipsy > 20 && Math.abs(this.heroCarSpeed) > 3 ? Math.sin(this.simTime * 1.9) * this.impTipsy * 0.012 : 0);
         const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 1.45 : 1.0;
-        const maxSpd = 32 * boost;
+        const maxSpd = 32 * boost * this.getWeatherGrip();
 
         if (throttle !== 0) {
           this.heroCarSpeed += throttle * 26 * boost * clampedDt;
