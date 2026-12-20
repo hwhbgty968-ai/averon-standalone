@@ -84,6 +84,9 @@ export const REFERENCE_SHOTS: CameraShot[] = [
   { id: 'AERIAL', label: 'AERIAL (Whole City)', pos: new THREE.Vector3(-170, 360, 420), lookAt: new THREE.Vector3(10, 0, -30), clockOverride: 17.65 },
   { id: 'PARK', label: 'PARK (City Park & Pond)', pos: new THREE.Vector3(-144, 15, 91), lookAt: new THREE.Vector3(-144, 4, 150), clockOverride: 17.65 },
   { id: 'WATERFRONT', label: 'WATERFRONT (River & Boats)', pos: new THREE.Vector3(0, 7, 168), lookAt: new THREE.Vector3(130, 3, 235), clockOverride: 17.65 },
+  { id: 'STADIUM', label: 'STADIUM (Arena)', pos: new THREE.Vector3(300, 55, -128), lookAt: new THREE.Vector3(323, 6, -218), clockOverride: 17.65 },
+  { id: 'INDUSTRIAL', label: 'INDUSTRIAL (Yard)', pos: new THREE.Vector3(-300, 48, -135), lookAt: new THREE.Vector3(-323, 5, -218), clockOverride: 17.65 },
+  { id: 'BEACH', label: 'BEACH (Sand & Palms)', pos: new THREE.Vector3(300, 18, 168), lookAt: new THREE.Vector3(335, 3, 112), clockOverride: 17.65 },
   { id: 'NIGHT', label: 'NIGHT (Neon Skyline)', pos: new THREE.Vector3(0, 5.2, 12), lookAt: new THREE.Vector3(-8, 9, -40), clockOverride: 21.3 },
 ];
 
@@ -362,6 +365,7 @@ export class CityWorld {
     this.buildStreetFurnitureAndTrees();
     this.buildCityBlocks();
     this.buildParkAndWaterfront();
+    this.buildOuterDistricts();
     this.buildAmbientTrafficAndCrowd();
 
     // Animated Player Avatar
@@ -884,6 +888,278 @@ export class CityWorld {
     }
   }
 
+  // Outer districts with their own character: Stadium (north-east), Industrial yard (north-west), Beach (south-east).
+  private buildOuterDistricts(): void {
+    let seed = 4242;
+    const rnd = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+    const m4 = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const UP = new THREE.Vector3(0, 1, 0);
+    const glowMat = new THREE.MeshBasicMaterial({ color: '#fff3c4' });
+    const steel = new THREE.MeshStandardMaterial({ color: '#8a93a3', metalness: 0.6, roughness: 0.4 });
+
+    // ================= STADIUM (center 323, -218) =================
+    const sx = 323, sz = -218;
+    const sFloor = new THREE.Mesh(new THREE.PlaneGeometry(140, 70), new THREE.MeshStandardMaterial({ color: '#555b68', roughness: 0.9 }));
+    sFloor.rotation.x = -Math.PI / 2;
+    sFloor.position.set(sx, 0.05, sz);
+    this.scene.add(sFloor);
+
+    const ellipseRing = (outerR: number, innerR: number, h: number, color: string): THREE.Mesh => {
+      const k = 0.484;
+      const shape = new THREE.Shape();
+      shape.absellipse(0, 0, outerR, outerR * k, 0, Math.PI * 2, false, 0);
+      const hole = new THREE.Path();
+      hole.absellipse(0, 0, innerR, innerR * k, 0, Math.PI * 2, true, 0);
+      shape.holes.push(hole);
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false, curveSegments: 40 });
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.1 }));
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.set(sx, 0.05, sz);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    };
+    for (const [o, i, h, c] of [[42, 32, 5, '#b83a3a'], [52, 42, 9, '#d4b13a'], [62, 52, 14, '#2f5fb0']] as [number, number, number, string][]) {
+      const ring = ellipseRing(o, i, h, c);
+      this.scene.add(ring);
+    }
+    // Outer facade wall
+    const wall = new THREE.Mesh(
+      new THREE.CylinderGeometry(62.6, 62.6, 17, 56, 1, true),
+      new THREE.MeshStandardMaterial({ color: '#cdd3dd', roughness: 0.5, side: THREE.DoubleSide })
+    );
+    wall.scale.z = 0.484;
+    wall.position.set(sx, 8.5, sz);
+    this.scene.add(wall);
+    const ledRing = new THREE.Mesh(new THREE.TorusGeometry(62.7, 0.35, 6, 80), new THREE.MeshBasicMaterial({ color: '#38bdf8' }));
+    ledRing.rotation.x = Math.PI / 2;
+    ledRing.scale.y = 0.484;
+    ledRing.position.set(sx, 17.2, sz);
+    this.scene.add(ledRing);
+    // Pitch
+    const pitch = new THREE.Mesh(new THREE.PlaneGeometry(58, 28), new THREE.MeshStandardMaterial({ color: '#3f9a45', roughness: 0.9 }));
+    pitch.rotation.x = -Math.PI / 2;
+    pitch.position.set(sx, 0.12, sz);
+    pitch.receiveShadow = true;
+    this.scene.add(pitch);
+    const lineMat = new THREE.MeshBasicMaterial({ color: '#f4f7f2' });
+    const addLine = (w: number, d: number, x: number, z: number) => {
+      const l = new THREE.Mesh(new THREE.BoxGeometry(w, 0.02, d), lineMat);
+      l.position.set(sx + x, 0.14, sz + z);
+      this.scene.add(l);
+    };
+    addLine(0.4, 28, 0, 0);
+    addLine(58, 0.4, 0, 14);
+    addLine(58, 0.4, 0, -14);
+    addLine(0.4, 28, 29, 0);
+    addLine(0.4, 28, -29, 0);
+    addLine(9, 0.3, 24.5, 6.5);
+    addLine(9, 0.3, 24.5, -6.5);
+    addLine(9, 0.3, -24.5, 6.5);
+    addLine(9, 0.3, -24.5, -6.5);
+    const circle = new THREE.Mesh(new THREE.TorusGeometry(4.5, 0.2, 4, 28), lineMat);
+    circle.rotation.x = Math.PI / 2;
+    circle.position.set(sx, 0.14, sz);
+    this.scene.add(circle);
+    // Floodlight towers
+    for (const [fx, fz] of [[-60, -32], [60, -32], [-60, 32], [60, 32]]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.0, 38, 8), steel);
+      pole.position.set(sx + fx, 19, sz + fz);
+      this.scene.add(pole);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(9, 4, 1.2), glowMat);
+      head.position.set(sx + fx, 39, sz + fz);
+      head.lookAt(sx, 20, sz);
+      this.scene.add(head);
+    }
+    const sLight = new THREE.PointLight('#fff1c0', 40, 90);
+    sLight.position.set(sx, 30, sz);
+    this.scene.add(sLight);
+    this.nightLights.push(sLight);
+    // Sign
+    const sSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(36, 8),
+      new THREE.MeshBasicMaterial({ map: createSignTexture('AVERON ARENA', 'LIVE EVENTS TONIGHT', '#0b162c', '#ffffff', '#38bdf8') })
+    );
+    sSign.position.set(sx, 24, sz + 32);
+    this.scene.add(sSign);
+
+    // ================= INDUSTRIAL YARD (center -323, -218) =================
+    const ix = -323, iz = -218;
+    const yard = new THREE.Mesh(new THREE.PlaneGeometry(140, 70), new THREE.MeshStandardMaterial({ color: '#4b4f57', roughness: 0.95 }));
+    yard.rotation.x = -Math.PI / 2;
+    yard.position.set(ix, 0.05, iz);
+    yard.receiveShadow = true;
+    this.scene.add(yard);
+    const metal = new THREE.MeshStandardMaterial({ color: '#7d8795', metalness: 0.55, roughness: 0.55 });
+    const darkMetal = new THREE.MeshStandardMaterial({ color: '#3c424d', metalness: 0.5, roughness: 0.5 });
+    const warmWin = new THREE.MeshBasicMaterial({ color: '#ffcf80' });
+    for (let i = 0; i < 4; i++) {
+      const wx = ix - 48 + i * 26;
+      const w = 22 + rnd() * 4, d = 18 + rnd() * 6, h = 9 + rnd() * 3;
+      const wh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), metal);
+      wh.position.set(wx, h / 2, iz - 18);
+      wh.castShadow = true;
+      this.scene.add(wh);
+      this.addSolidBox(wh);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 1, 0.6, d + 1), darkMetal);
+      roof.position.set(wx, h + 0.3, iz - 18);
+      this.scene.add(roof);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(w * 0.55, h * 0.55, 0.3), warmWin);
+      door.position.set(wx, h * 0.3, iz - 18 + d / 2 + 0.1);
+      this.scene.add(door);
+    }
+    // Silos
+    for (let i = 0; i < 6; i++) {
+      const sh = 20 + (i % 3) * 4;
+      const silo = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, sh, 14), new THREE.MeshStandardMaterial({ color: '#c6ccd6', metalness: 0.4, roughness: 0.4 }));
+      silo.position.set(ix + 8 + i * 9.5, sh / 2, iz + 8);
+      silo.castShadow = true;
+      this.scene.add(silo);
+      this.addSolidBox(silo);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(4, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), darkMetal);
+      cap.position.set(ix + 8 + i * 9.5, sh, iz + 8);
+      this.scene.add(cap);
+    }
+    // Smokestacks with red/white bands and blinking beacons
+    for (let i = 0; i < 3; i++) {
+      const stx = ix - 56 + i * 7, stz = iz + 22;
+      for (let b = 0; b < 4; b++) {
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(2.1 - b * 0.1, 2.3 - b * 0.1, 11, 10), new THREE.MeshStandardMaterial({ color: b % 2 ? '#e5e7eb' : '#d1423a', roughness: 0.6 }));
+        band.position.set(stx, 5.5 + b * 11, stz);
+        this.scene.add(band);
+      }
+      this.addSolidBox(new THREE.Mesh(new THREE.BoxGeometry(4.6, 44, 4.6)).translateX(stx).translateY(22).translateZ(stz));
+      const bc = new THREE.Mesh(new THREE.SphereGeometry(0.7, 8, 8), new THREE.MeshBasicMaterial({ color: '#ff3b30' }));
+      bc.position.set(stx, 45, stz);
+      this.scene.add(bc);
+      this.blinkers.push(bc);
+    }
+    // Container stacks (instanced)
+    const conts = new THREE.InstancedMesh(new THREE.BoxGeometry(6, 2.6, 2.4), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6, metalness: 0.3 }), 96);
+    const cPal = ['#c0392b', '#2471a3', '#d68910', '#27ae60', '#7d3c98', '#cfd8dc'];
+    let ci = 0;
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 8; col++) {
+        const stack = 1 + Math.floor(rnd() * 3);
+        for (let lv = 0; lv < stack && ci < 96; lv++) {
+          q.setFromAxisAngle(UP, 0);
+          m4.compose(new THREE.Vector3(ix + 14 + col * 7, 1.3 + lv * 2.6, iz - 4 + row * 3.4), q, new THREE.Vector3(1, 1, 1));
+          conts.setMatrixAt(ci, m4);
+          conts.setColorAt(ci, new THREE.Color(cPal[Math.floor(rnd() * cPal.length)]));
+          ci++;
+        }
+      }
+    }
+    conts.count = ci;
+    conts.castShadow = true;
+    this.scene.add(conts);
+    // Gantry crane
+    for (const lx of [-1, 1]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(1.2, 26, 1.2), new THREE.MeshStandardMaterial({ color: '#e0a82e', roughness: 0.5, metalness: 0.4 }));
+      leg.position.set(ix + 38 + lx * 16, 13, iz + 2);
+      this.scene.add(leg);
+    }
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(36, 1.8, 1.8), new THREE.MeshStandardMaterial({ color: '#e0a82e', roughness: 0.5, metalness: 0.4 }));
+    beam.position.set(ix + 38, 26.5, iz + 2);
+    this.scene.add(beam);
+    // Yard floodlights
+    for (const [lx, lz] of [[-60, -30], [60, -30], [-60, 30], [60, 30]]) {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.28, 12, 6), darkMetal);
+      p.position.set(ix + lx, 6, iz + lz);
+      this.scene.add(p);
+      const hd = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.7, 1.2), glowMat);
+      hd.position.set(ix + lx, 12.2, iz + lz);
+      this.scene.add(hd);
+    }
+    const iLight = new THREE.PointLight('#ffd9a0', 30, 80);
+    iLight.position.set(ix, 14, iz);
+    this.scene.add(iLight);
+    this.nightLights.push(iLight);
+
+    // ================= BEACH (center 323, 125) =================
+    const bx = 323, bz = 125;
+    const sand = new THREE.Mesh(new THREE.PlaneGeometry(140, 70), new THREE.MeshStandardMaterial({ color: '#e8d5a2', roughness: 1 }));
+    sand.rotation.x = -Math.PI / 2;
+    sand.position.set(bx, 0.04, bz);
+    sand.receiveShadow = true;
+    this.scene.add(sand);
+    const wet = new THREE.Mesh(new THREE.PlaneGeometry(140, 8), new THREE.MeshStandardMaterial({ color: '#c9b27c', roughness: 0.4, metalness: 0.15 }));
+    wet.rotation.x = -Math.PI / 2;
+    wet.position.set(bx, 0.05, bz + 31);
+    this.scene.add(wet);
+    // Umbrellas + towels (instanced)
+    const UMB = 30;
+    const umbTop = new THREE.InstancedMesh(new THREE.ConeGeometry(2.3, 0.9, 10), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.7 }), UMB);
+    const umbPole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.07, 3, 5), steel, UMB);
+    const towels = new THREE.InstancedMesh(new THREE.BoxGeometry(1.2, 0.05, 2.6), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 }), UMB);
+    const uPal = ['#ef4444', '#3b82f6', '#f59e0b', '#10b981', '#ec4899', '#8b5cf6', '#ffffff'];
+    for (let i = 0; i < UMB; i++) {
+      const ux = bx - 60 + rnd() * 120, uz = bz - 20 + rnd() * 40;
+      q.identity();
+      m4.compose(new THREE.Vector3(ux, 3.2, uz), q, new THREE.Vector3(1, 1, 1));
+      umbTop.setMatrixAt(i, m4);
+      umbTop.setColorAt(i, new THREE.Color(uPal[Math.floor(rnd() * uPal.length)]));
+      m4.compose(new THREE.Vector3(ux, 1.5, uz), q, new THREE.Vector3(1, 1, 1));
+      umbPole.setMatrixAt(i, m4);
+      q.setFromAxisAngle(UP, rnd() * 3);
+      m4.compose(new THREE.Vector3(ux + 1.4, 0.08, uz + 1.2), q, new THREE.Vector3(1, 1, 1));
+      towels.setMatrixAt(i, m4);
+      towels.setColorAt(i, new THREE.Color(uPal[Math.floor(rnd() * uPal.length)]));
+    }
+    this.scene.add(umbTop);
+    this.scene.add(umbPole);
+    this.scene.add(towels);
+    // Palm trees (instanced trunk + 3 leaf clumps)
+    const PALMS = 26;
+    const pTrunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.45, 8, 6), new THREE.MeshStandardMaterial({ color: '#8b6a45', roughness: 0.9 }), PALMS);
+    const pLeaf = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.8, 0), new THREE.MeshStandardMaterial({ color: '#2f8f4a', roughness: 0.8, flatShading: true }), PALMS * 3);
+    for (let i = 0; i < PALMS; i++) {
+      const px = bx - 66 + rnd() * 132;
+      const pz = bz - 30 + rnd() * 18;
+      q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), (rnd() - 0.5) * 0.25);
+      m4.compose(new THREE.Vector3(px, 4, pz), q, new THREE.Vector3(1, 1, 1));
+      pTrunk.setMatrixAt(i, m4);
+      for (let k = 0; k < 3; k++) {
+        q.identity();
+        m4.compose(new THREE.Vector3(px + (k - 1) * 1.6, 8.3 + (k === 1 ? 0.6 : 0), pz + (k - 1) * 0.8), q, new THREE.Vector3(1.5, 0.45, 1.5));
+        pLeaf.setMatrixAt(i * 3 + k, m4);
+      }
+    }
+    pTrunk.castShadow = true;
+    pLeaf.castShadow = true;
+    this.scene.add(pTrunk);
+    this.scene.add(pLeaf);
+    // Lifeguard tower and volleyball court
+    const lg = new THREE.Group();
+    const lgLegs = new THREE.Mesh(new THREE.BoxGeometry(3, 2.6, 3), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6 }));
+    lgLegs.position.y = 1.3;
+    lg.add(lgLegs);
+    const lgCab = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.4, 3.8), new THREE.MeshStandardMaterial({ color: '#e03b3b', roughness: 0.6 }));
+    lgCab.position.y = 3.9;
+    lg.add(lgCab);
+    const lgRoof = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.3, 4.6), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6 }));
+    lgRoof.position.y = 5.3;
+    lg.add(lgRoof);
+    lg.position.set(bx + 20, 0, bz + 22);
+    this.scene.add(lg);
+    for (const vx of [-1, 1]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 3.4, 6), steel);
+      post.position.set(bx - 30 + vx * 5, 1.7, bz + 4);
+      this.scene.add(post);
+    }
+    const net = new THREE.Mesh(new THREE.BoxGeometry(10, 1, 0.06), new THREE.MeshBasicMaterial({ color: '#f1f5f9', transparent: true, opacity: 0.7 }));
+    net.position.set(bx - 30, 2.8, bz + 4);
+    this.scene.add(net);
+    const court = new THREE.Mesh(new THREE.PlaneGeometry(16, 9), new THREE.MeshStandardMaterial({ color: '#f1e2b2', roughness: 1 }));
+    court.rotation.x = -Math.PI / 2;
+    court.position.set(bx - 30, 0.06, bz + 4);
+    this.scene.add(court);
+  }
+
   // Dense mid-rise city blocks around the plaza so the hero area sits inside a real city, not empty land.
   private buildCityBlocks(): void {
     // Dark concrete city floor (replaces the empty green field around the core)
@@ -940,8 +1216,8 @@ export class CityWorld {
     const bandsSouth = [[-392, -254], [-226, -66], [30, 226], [254, 392]];
     for (const [x0, x1] of bandsX) zones.push({ x0, x1, z0: -76, z1: -26, frontZ: 'south', hMin: 24, hRng: 46, detail: x0 > -190 && x1 < 190 });
     for (const [x0, x1] of bandsSouth) zones.push({ x0, x1, z0: 30, z1: 72, frontZ: 'north', hMin: 24, hRng: 46, detail: x0 > -190 && x1 < 190 });
-    for (const [x0, x1] of bandsFar) zones.push({ x0, x1, z0: -252, z1: -184, frontZ: 'south', hMin: 55, hRng: 85, detail: false });
-    for (const [x0, x1] of bandsFar) if (x0 !== -226) zones.push({ x0, x1, z0: 92, z1: 158, frontZ: 'north', hMin: 30, hRng: 60, detail: false });
+    for (const [x0, x1] of bandsFar) if (x0 !== -392 && x0 !== 254) zones.push({ x0, x1, z0: -252, z1: -184, frontZ: 'south', hMin: 55, hRng: 85, detail: false });
+    for (const [x0, x1] of bandsFar) if (x0 !== -226 && x0 !== 254) zones.push({ x0, x1, z0: 92, z1: 158, frontZ: 'north', hMin: 30, hRng: 60, detail: false });
 
     let blockIdx = 0;
     for (const zn of zones) {
