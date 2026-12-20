@@ -244,8 +244,16 @@ export class AppUI {
 
     // Draw Starter Blvd & Cross Ave
     ctx.fillStyle = '#243044';
-    ctx.fillRect(toX(-220), toY(-13), 440 * scale, 26 * scale);
-    ctx.fillRect(toX(-55), toY(-180), 22 * scale, 320 * scale);
+    ctx.fillRect(toX(-450), toY(-13), 900 * scale, 26 * scale);
+    ctx.fillRect(toX(-450), toY(72), 900 * scale, 16 * scale);
+    for (const ax of [-55, -251, 229]) ctx.fillRect(toX(ax), toY(-300), 22 * scale, 600 * scale);
+    ctx.fillStyle = '#1a2538';
+    for (const b of this.world.getBlockRects()) {
+      const bx = toX(b.x - b.w / 2);
+      const by = toY(b.z - b.d / 2);
+      if (bx > -40 && bx < 184 && by > -40 && by < 184) ctx.fillRect(bx, by, b.w * scale, b.d * scale);
+    }
+    ctx.fillStyle = '#243044';
     // Draw Central Plaza & Fountain
     ctx.fillStyle = '#334155';
     ctx.fillRect(toX(-50), toY(-76), 116 * scale, 64 * scale);

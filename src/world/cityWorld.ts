@@ -81,6 +81,7 @@ export const REFERENCE_SHOTS: CameraShot[] = [
   { id: 'HERO', label: 'HERO (Sunset Plaza)', pos: new THREE.Vector3(0, 5.2, 12), lookAt: new THREE.Vector3(-8, 9, -40), clockOverride: 17.65 },
   { id: 'PLAZA', label: 'PLAZA (Bench & Fountain)', pos: new THREE.Vector3(-14, 3.0, 2), lookAt: new THREE.Vector3(-8, 6.5, -30), clockOverride: 17.65 },
   { id: 'OVERLOOK', label: 'OVERLOOK (360° City)', pos: new THREE.Vector3(-18, 50, 66), lookAt: new THREE.Vector3(-6, 8, -30), clockOverride: 17.65 },
+  { id: 'AERIAL', label: 'AERIAL (Whole City)', pos: new THREE.Vector3(-170, 360, 420), lookAt: new THREE.Vector3(10, 0, -30), clockOverride: 17.65 },
   { id: 'NIGHT', label: 'NIGHT (Neon Skyline)', pos: new THREE.Vector3(0, 5.2, 12), lookAt: new THREE.Vector3(-8, 9, -40), clockOverride: 21.3 },
 ];
 
@@ -92,8 +93,11 @@ export class CityWorld {
   private bloomPass: UnrealBloomPass | null = null;
   private gradePass: ShaderPass | null = null;
   private aoPass: GTAOPass | null = null;
-  private sunGlow!: THREE.Sprite;
   private blinkers: THREE.Mesh[] = [];
+  private blockRects: { x: number; z: number; w: number; d: number }[] = [];
+  public getBlockRects(): { x: number; z: number; w: number; d: number }[] {
+    return this.blockRects;
+  }
   private tickerCtx: CanvasRenderingContext2D | null = null;
   private tickerTex: THREE.CanvasTexture | null = null;
   private tickerT = 0;
@@ -173,7 +177,7 @@ export class CityWorld {
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2('#c47c72', 0.0018);
 
-    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.3, 950);
+    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.3, 1800);
 
     // Pre-generate real PMREM environment reflection maps (wrapped in try/catch for Safari GPU safety)
     try {
@@ -271,6 +275,7 @@ export class CityWorld {
         uCloudLit: { value: new THREE.Color('#ffd2a8') },
         uCloudShade: { value: new THREE.Color('#7a4a78') },
         uCloudAmount: { value: 0.85 },
+        uGlow: { value: 0.8 },
       },
       vertexShader: `
         varying vec3 vWorldPos;
@@ -288,6 +293,7 @@ export class CityWorld {
         uniform vec3 uCloudLit;
         uniform vec3 uCloudShade;
         uniform float uCloudAmount;
+        uniform float uGlow;
         varying vec3 vWorldPos;
         float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453); }
         float vnoise(vec2 p){
@@ -317,34 +323,19 @@ export class CityWorld {
             cover *= smoothstep(0.02, 0.2, dir.y);
             col = mix(col, cc, cover * uCloudAmount);
           }
+          float sd = max(dot(dir, uSunDir), 0.0);
+          col += vec3(1.0, 0.62, 0.32) * (pow(sd, 14.0) * 0.55 + pow(sd, 90.0) * 0.9) * clamp(uGlow, 0.0, 1.0);
           gl_FragColor = vec4(col, 1.0);
         }
       `,
     });
-    this.scene.add(new THREE.Mesh(new THREE.SphereGeometry(540, 32, 20), this.skyMat));
+    this.scene.add(new THREE.Mesh(new THREE.SphereGeometry(1100, 32, 20), this.skyMat));
 
     this.sunMesh = new THREE.Mesh(
       new THREE.SphereGeometry(15, 24, 24),
       new THREE.MeshBasicMaterial({ color: '#ffd996' })
     );
     this.scene.add(this.sunMesh);
-    {
-      const gc = document.createElement('canvas');
-      gc.width = gc.height = 256;
-      const g = gc.getContext('2d')!;
-      const gr = g.createRadialGradient(128, 128, 4, 128, 128, 128);
-      gr.addColorStop(0, 'rgba(255,236,190,1)');
-      gr.addColorStop(0.18, 'rgba(255,190,110,0.55)');
-      gr.addColorStop(0.5, 'rgba(255,140,90,0.16)');
-      gr.addColorStop(1, 'rgba(255,120,80,0)');
-      g.fillStyle = gr;
-      g.fillRect(0, 0, 256, 256);
-      this.sunGlow = new THREE.Sprite(
-        new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(gc), blending: THREE.AdditiveBlending, depthWrite: false, fog: false, transparent: true })
-      );
-      this.sunGlow.scale.set(260, 260, 1);
-      this.scene.add(this.sunGlow);
-    }
 
     this.sunLight = new THREE.DirectionalLight('#ffb570', 3.0);
     this.sunLight.castShadow = true;
@@ -391,7 +382,7 @@ export class CityWorld {
 
   private buildGroundRoadsAndPlaza(): void {
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(950, 950),
+      new THREE.PlaneGeometry(2400, 2400),
       new THREE.MeshStandardMaterial({ color: '#2b4730', roughness: 0.9, metalness: 0.02 })
     );
     ground.rotation.x = -Math.PI / 2;
@@ -402,11 +393,11 @@ export class CityWorld {
     // Rolling perimeter hills
     const hillMat = new THREE.MeshStandardMaterial({ color: '#2b4238', roughness: 0.94 });
     for (const hl of [
-      { x: -245, z: -265, r: 100, h: 50 },
-      { x: -75, z: -295, r: 125, h: 64 },
-      { x: 145, z: -285, r: 115, h: 56 },
-      { x: 295, z: -195, r: 95, h: 46 },
-      { x: -295, z: 185, r: 105, h: 44 },
+      { x: -560, z: -520, r: 170, h: 90 },
+      { x: -170, z: -600, r: 210, h: 110 },
+      { x: 330, z: -580, r: 190, h: 96 },
+      { x: 640, z: -380, r: 160, h: 80 },
+      { x: -640, z: 360, r: 175, h: 80 },
     ]) {
       const hm = new THREE.Mesh(new THREE.ConeGeometry(hl.r, hl.h, 14), hillMat);
       hm.position.set(hl.x, hl.h * 0.42, hl.z);
@@ -415,8 +406,8 @@ export class CityWorld {
 
     // Glossy Wet Reflective Asphalt Boulevard (reflects PMREM sunset & neon!)
     const { map: roadMap, roughnessMap: roadRough } = createWetAsphaltTextures();
-    roadMap.repeat.set(16, 1);
-    roadRough.repeat.set(16, 1);
+    roadMap.repeat.set(34, 1);
+    roadRough.repeat.set(34, 1);
     const roadMat = new THREE.MeshStandardMaterial({
       map: roadMap,
       roughnessMap: roadRough,
@@ -424,7 +415,7 @@ export class CityWorld {
       metalness: 0.5,
       envMapIntensity: 2.4,
     });
-    const mainRoad = new THREE.Mesh(new THREE.PlaneGeometry(440, 26), roadMat);
+    const mainRoad = new THREE.Mesh(new THREE.PlaneGeometry(900, 26), roadMat);
     mainRoad.rotation.x = -Math.PI / 2;
     mainRoad.position.set(0, 0.01, 0);
     mainRoad.receiveShadow = true;
@@ -432,14 +423,28 @@ export class CityWorld {
 
     const crossRoadMap = roadMap.clone();
     crossRoadMap.needsUpdate = true;
-    crossRoadMap.repeat.set(12, 1);
+    crossRoadMap.repeat.set(22, 1);
     const crossRoad = new THREE.Mesh(
-      new THREE.PlaneGeometry(320, 22),
+      new THREE.PlaneGeometry(600, 22),
       new THREE.MeshStandardMaterial({ map: crossRoadMap, roughness: 0.17, metalness: 0.48, envMapIntensity: 2.2 })
     );
     crossRoad.rotation.x = -Math.PI / 2;
     crossRoad.rotation.z = Math.PI / 2;
     crossRoad.position.set(-44, 0.005, -20);
+    // Extra avenues so the bigger city has a real street grid
+    for (const ax of [-240, 240]) {
+      const av = new THREE.Mesh(new THREE.PlaneGeometry(600, 22), crossRoad.material);
+      av.rotation.x = -Math.PI / 2;
+      av.rotation.z = Math.PI / 2;
+      av.position.set(ax, 0.005, -20);
+      av.receiveShadow = true;
+      this.scene.add(av);
+    }
+    const southRoad = new THREE.Mesh(new THREE.PlaneGeometry(900, 16), roadMat);
+    southRoad.rotation.x = -Math.PI / 2;
+    southRoad.position.set(0, 0.006, 80);
+    southRoad.receiveShadow = true;
+    this.scene.add(southRoad);
     crossRoad.receiveShadow = true;
     this.scene.add(crossRoad);
 
@@ -714,11 +719,11 @@ export class CityWorld {
   private buildCityBlocks(): void {
     // Dark concrete city floor (replaces the empty green field around the core)
     const cityFloor = new THREE.Mesh(
-      new THREE.PlaneGeometry(420, 300),
+      new THREE.PlaneGeometry(920, 640),
       new THREE.MeshStandardMaterial({ color: '#3a3e49', roughness: 0.88, metalness: 0.05 })
     );
     cityFloor.rotation.x = -Math.PI / 2;
-    cityFloor.position.set(0, -0.04, -10);
+    cityFloor.position.set(0, -0.04, 10);
     cityFloor.receiveShadow = true;
     this.scene.add(cityFloor);
 
@@ -757,13 +762,17 @@ export class CityWorld {
       return seed / 2147483647;
     };
 
-    // Each zone: x range, z range (front face stays clear of the road/sidewalk), row spacing
-    const zones = [
-      { x0: -182, x1: -66, z0: -76, z1: -26, frontZ: 'south' },   // north-west
-      { x0: -182, x1: -66, z0: 30, z1: 72, frontZ: 'north' },     // south-west
-      { x0: 76, x1: 182, z0: -78, z1: -24, frontZ: 'south' },     // north-east
-      { x0: 30, x1: 182, z0: 30, z1: 74, frontZ: 'north' },       // south-east
-    ];
+    // Each zone: x range, z range, which side the shopfront faces, height range and detail level.
+    // Gaps at x -62..-26 (cross avenue), +-228..252 (outer avenues) and z 72..88 (south road) stay clear.
+    type Zone = { x0: number; x1: number; z0: number; z1: number; frontZ: 'south' | 'north'; hMin: number; hRng: number; detail: boolean };
+    const zones: Zone[] = [];
+    const bandsX = [[-392, -254], [-226, -66], [76, 226], [254, 392]];
+    const bandsFar = [[-392, -254], [-226, -62], [-26, 226], [254, 392]];
+    const bandsSouth = [[-392, -254], [-226, -66], [30, 226], [254, 392]];
+    for (const [x0, x1] of bandsX) zones.push({ x0, x1, z0: -76, z1: -26, frontZ: 'south', hMin: 24, hRng: 46, detail: x0 > -190 && x1 < 190 });
+    for (const [x0, x1] of bandsSouth) zones.push({ x0, x1, z0: 30, z1: 72, frontZ: 'north', hMin: 24, hRng: 46, detail: x0 > -190 && x1 < 190 });
+    for (const [x0, x1] of bandsFar) zones.push({ x0, x1, z0: -252, z1: -184, frontZ: 'south', hMin: 55, hRng: 85, detail: false });
+    for (const [x0, x1] of bandsFar) zones.push({ x0, x1, z0: 92, z1: 158, frontZ: 'north', hMin: 30, hRng: 60, detail: false });
 
     let blockIdx = 0;
     for (const zn of zones) {
@@ -771,12 +780,13 @@ export class CityWorld {
       while (x < zn.x1) {
         const w = 16 + rnd() * 10;
         const d = 18 + rnd() * 8;
-        const h = 24 + rnd() * 46;
+        const h = zn.hMin + rnd() * zn.hRng;
         const cx = x + w / 2;
         const cz = zn.frontZ === 'south' ? zn.z1 - d / 2 : zn.z0 + d / 2;
         x += w + 3 + rnd() * 3;
         if (cx + w / 2 > zn.x1 + 8) break;
         const hh = blockIdx === 2 ? 64 : h;
+        this.blockRects.push({ x: cx, z: cz, w, d });
         blockIdx++;
 
         const geo = new THREE.BoxGeometry(w, hh, d);
@@ -792,6 +802,7 @@ export class CityWorld {
 
         // Lit ground-floor shopfront strip facing the boulevard
         const frontSign = zn.frontZ === 'south' ? 1 : -1;
+        if (zn.detail) {
         const shop = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 4.4, 0.5), shopGlowMat);
         shop.position.set(cx, 2.4, cz + frontSign * (d / 2 + 0.05));
         this.scene.add(shop);
@@ -801,13 +812,14 @@ export class CityWorld {
         );
         neon.position.set(cx, 5.3, cz + frontSign * (d / 2 + 0.3));
         this.scene.add(neon);
+        }
 
         // Crown: setback tier + rooftop plant + antenna with blinking beacon
         const tierH = 3 + rnd() * 5;
         const tier = new THREE.Mesh(new THREE.BoxGeometry(w * 0.66, tierH, d * 0.66), roofMat);
         tier.position.set(cx, hh + tierH / 2, cz);
         this.scene.add(tier);
-        for (let k = 0; k < 2; k++) {
+        for (let k = 0; k < (zn.detail ? 2 : 0); k++) {
           const ac = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.4, 2.4), roofMat);
           ac.position.set(cx + (k ? 1 : -1) * w * 0.3, hh + 0.7, cz + (rnd() - 0.5) * d * 0.5);
           this.scene.add(ac);
@@ -1076,7 +1088,9 @@ export class CityWorld {
     const hedgeMat = new THREE.MeshStandardMaterial({ color: '#2b6336', roughness: 0.85 });
 
     // Modern Street Lamp Posts
-    for (const lx of [-88, -56, -24, 8, 40, 72]) {
+    for (let lxi = -12; lxi <= 12; lxi++) {
+      const lx = 8 + lxi * 32;
+      if (Math.abs(lx + 240) < 14 || Math.abs(lx - 240) < 14) continue; // keep the avenue junctions clear
       for (const lz of [-14.2, 14.2]) {
         const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 8.2, 8), darkMetal);
         pole.position.set(lx, 4.1, lz);
@@ -1493,6 +1507,14 @@ export class CityWorld {
       { col: '#0f172a', sports: false, suv: false, z: -2.8, y: 0.02, dir: -1, posX: 20, speed: 13 },
       { col: '#ef4444', sports: false, suv: false, z: -2.8, y: 0.02, dir: -1, posX: 130, speed: 13 },
       { col: '#14b8a6', sports: false, suv: true, z: -2.8, y: 0.02, dir: -1, posX: -90, speed: 13 },
+      { col: '#fb923c', sports: false, suv: false, z: 2.8, y: 0.02, dir: 1, posX: 190, speed: 12 },
+      { col: '#22d3ee', sports: true, suv: false, z: 2.8, y: 0.02, dir: 1, posX: 280, speed: 12 },
+      { col: '#a3e635', sports: false, suv: true, z: 2.8, y: 0.02, dir: 1, posX: -250, speed: 12 },
+      { col: '#f43f5e', sports: false, suv: false, z: 2.8, y: 0.02, dir: 1, posX: -340, speed: 12 },
+      { col: '#e5e7eb', sports: false, suv: false, z: -2.8, y: 0.02, dir: -1, posX: 230, speed: 13 },
+      { col: '#1e40af', sports: false, suv: true, z: -2.8, y: 0.02, dir: -1, posX: 320, speed: 13 },
+      { col: '#fde047', sports: true, suv: false, z: -2.8, y: 0.02, dir: -1, posX: -200, speed: 13 },
+      { col: '#9333ea', sports: false, suv: false, z: -2.8, y: 0.02, dir: -1, posX: -310, speed: 13 },
       { col: '#cbd5e1', sports: false, suv: false, z: -92.5, y: 14.72, dir: 1, posX: -130, speed: 22 },
       { col: '#10b981', sports: true, suv: false, z: -99.5, y: 14.72, dir: -1, posX: 40, speed: 23 },
     ]) {
@@ -1502,8 +1524,8 @@ export class CityWorld {
         group: grp,
         fixedZ: cs.z,
         y: cs.y,
-        minX: -175,
-        maxX: 175,
+        minX: cs.y > 1 ? -175 : -395,
+        maxX: cs.y > 1 ? 175 : 395,
         dir: cs.dir,
         posX: cs.posX,
         speed: cs.speed,
@@ -1517,7 +1539,13 @@ export class CityWorld {
       [new THREE.Vector3(-30, 0.32, 19.5), new THREE.Vector3(-30, 0.32, -17.5), new THREE.Vector3(-22, 0.32, -17.5), new THREE.Vector3(-22, 0.32, 19.5)],
     ];
 
-    for (let i = 0; i < 44; i++) {
+    routes.push(
+      [new THREE.Vector3(100, 0.32, 19.5), new THREE.Vector3(380, 0.32, 19.5), new THREE.Vector3(380, 0.32, 23.5), new THREE.Vector3(100, 0.32, 23.5)],
+      [new THREE.Vector3(-100, 0.32, 19.5), new THREE.Vector3(-380, 0.32, 19.5), new THREE.Vector3(-380, 0.32, 23.5), new THREE.Vector3(-100, 0.32, 23.5)],
+      [new THREE.Vector3(90, 0.32, -17.5), new THREE.Vector3(380, 0.32, -17.5), new THREE.Vector3(380, 0.32, -21.5), new THREE.Vector3(90, 0.32, -21.5)],
+      [new THREE.Vector3(-90, 0.32, -17.5), new THREE.Vector3(-380, 0.32, -17.5), new THREE.Vector3(-380, 0.32, -21.5), new THREE.Vector3(-90, 0.32, -21.5)]
+    );
+    for (let i = 0; i < 76; i++) {
       const rIdx = i % routes.length;
       const route = routes[rIdx];
       const startIdx = i % route.length;
@@ -1692,7 +1720,6 @@ export class CityWorld {
     this.sunLight.position.set(sunX, Math.max(14, sunY * 220), -180);
     this.sunMesh.position.set(sunX * 1.5, sunY * 260, -350);
     this.sunMesh.visible = sunY > -0.06;
-    this.sunGlow.position.copy(this.sunMesh.position);
     this.skyMat.uniforms.uSunDir.value.copy(this.sunMesh.position).normalize();
     {
       const nightC = t >= 19.2 || t < 5.6;
@@ -1701,7 +1728,7 @@ export class CityWorld {
       this.skyMat.uniforms.uCloudShade.value.set(nightC ? '#0e1a38' : goldC ? '#8a4f80' : '#a9bdd8');
       this.skyMat.uniforms.uCloudAmount.value = nightC ? 0.45 : 0.85;
     }
-    this.sunGlow.visible = sunY > 0.0 && sunY < 0.55;
+    this.skyMat.uniforms.uGlow.value = sunY > 0.0 ? Math.min(1, 1.2 - sunY * 1.6) : 0.0;
 
     const isNight = t >= 19.2 || t < 5.6;
     const isGolden = (t >= 16.5 && t < 19.2) || (t >= 5.6 && t < 7.5);
@@ -1796,8 +1823,8 @@ export class CityWorld {
 
         const dx = Math.sin(this.heroCarYaw) * this.heroCarSpeed * clampedDt;
         const dz = Math.cos(this.heroCarYaw) * this.heroCarSpeed * clampedDt;
-        const nx = Math.max(-185, Math.min(185, this.heroCarPos.x + dx));
-        const nz = Math.max(-140, Math.min(140, this.heroCarPos.z + dz));
+        const nx = Math.max(-390, Math.min(390, this.heroCarPos.x + dx));
+        const nz = Math.max(-240, Math.min(240, this.heroCarPos.z + dz));
         if (!this.collidesAt(nx, 0.02, this.heroCarPos.z, 1.35)) this.heroCarPos.x = nx;
         else this.heroCarSpeed *= -0.2;
         if (!this.collidesAt(this.heroCarPos.x, 0.02, nz, 1.35)) this.heroCarPos.z = nz;
@@ -1851,9 +1878,9 @@ export class CityWorld {
 
           // If the player is already overlapping a collider (stuck), let them walk out freely
           const stuck = this.collidesAt(this.playerPos.x, this.playerPos.y, this.playerPos.z);
-          const nextX = Math.max(-190, Math.min(190, this.playerPos.x + dx));
+          const nextX = Math.max(-395, Math.min(395, this.playerPos.x + dx));
           if (stuck || !this.collidesAt(nextX, this.playerPos.y, this.playerPos.z)) this.playerPos.x = nextX;
-          const nextZ = Math.max(-145, Math.min(145, this.playerPos.z + dz));
+          const nextZ = Math.max(-245, Math.min(245, this.playerPos.z + dz));
           if (stuck || !this.collidesAt(this.playerPos.x, this.playerPos.y, nextZ)) this.playerPos.z = nextZ;
           this.playerYaw = Math.atan2(dx, dz);
 
