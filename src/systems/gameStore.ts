@@ -1,0 +1,866 @@
+import {
+  BUSINESSES,
+  CAREERS,
+  computeBuyTotal,
+  computeMaxSharesForBudget,
+  computeSellProceeds,
+  EMPLOYEE_ROLES,
+  FIRST_NAMES,
+  HOUSING,
+  MAX_SHARES_PER_ORDER,
+  MAX_SHARES_PER_POSITION,
+  NPCS,
+  roundCent,
+  SIDE_HUSTLES,
+  STOCKS,
+  WORLD_EVENTS,
+} from './catalogs';
+import { computeMetrics, getUpgradeCost } from './economy';
+import type {
+  EconomyMetrics,
+  PlayerState,
+  PricingTier,
+  StockRuntime,
+  ToastKind,
+  ToastMessage,
+  WorldEventDef,
+} from './types';
+
+const SAVE_KEY = 'averon_standalone_save_v1';
+
+type Listener = () => void;
+type ToastListener = (toast: ToastMessage) => void;
+
+function createDefaultState(): PlayerState {
+  const rels: PlayerState['relationships'] = {};
+  for (const npc of NPCS) {
+    rels[npc.id] = { affinity: 15, stage: 'Acquaintance', interactions: 0 };
+  }
+  return {
+    schemaVersion: 1,
+    cash: 1_000,
+    bankBalance: 0,
+    lifetimeEarnings: 0,
+    businesses: {},
+    employees: [],
+    housing: {
+      currentHomeId: 'starter_apartment',
+      ownedHomes: {},
+      lastHardshipGrantAt: 0,
+    },
+    activeCareerId: null,
+    careerProgress: {},
+    hustleCooldowns: {},
+    relationships: rels,
+    stockPortfolio: {
+      positions: {},
+      limitOrders: [],
+      realizedPnL: 0,
+      totalDividendsEarned: 0,
+    },
+    newsFeed: [
+      {
+        category: 'AVERON',
+        headline: 'Welcome to AVERON Central District',
+        summary: 'Start with $1,000 Cash, build careers, trade on the ASX, and grow staffed enterprises.',
+        timestamp: Date.now(),
+      },
+    ],
+  };
+}
+
+export class GameStore {
+  public state: PlayerState;
+  public stocks: Record<string, StockRuntime> = {};
+  public clockTime = 17.65; // Starts at Golden Hour sunset
+  public marketIndex = 1.0;
+  public activeEvent: WorldEventDef | null = null;
+  public eventRemainingSec = 0;
+
+  private listeners = new Set<Listener>();
+  private toastListeners = new Set<ToastListener>();
+  private toastSeq = 0;
+  private stockTickCount = 0;
+  private wageTickCounter = 0;
+  private unpaidWageThisCycle = false;
+
+  constructor() {
+    this.state = this.loadState();
+    this.initStocks();
+    this.startNextEvent();
+  }
+
+  private loadState(): PlayerState {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(SAVE_KEY) : null;
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<PlayerState>;
+        const def = createDefaultState();
+        return {
+          ...def,
+          ...parsed,
+          housing: { ...def.housing, ...(parsed.housing ?? {}) },
+          stockPortfolio: { ...def.stockPortfolio, ...(parsed.stockPortfolio ?? {}) },
+          relationships: { ...def.relationships, ...(parsed.relationships ?? {}) },
+        };
+      }
+    } catch {
+      // ignore corrupt save
+    }
+    return createDefaultState();
+  }
+
+  public save(): void {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(SAVE_KEY, JSON.stringify(this.state));
+      }
+    } catch {
+      // ignore storage quota
+    }
+  }
+
+  public exportSaveJson(): string {
+    return JSON.stringify(this.state, null, 2);
+  }
+
+  public importSaveJson(raw: string): { success: boolean; message: string } {
+    try {
+      const parsed = JSON.parse(raw) as Partial<PlayerState>;
+      if (typeof parsed.cash !== 'number') {
+        return { success: false, message: 'Invalid AVERON save file.' };
+      }
+      const def = createDefaultState();
+      this.state = {
+        ...def,
+        ...parsed,
+        housing: { ...def.housing, ...(parsed.housing ?? {}) },
+        stockPortfolio: { ...def.stockPortfolio, ...(parsed.stockPortfolio ?? {}) },
+        relationships: { ...def.relationships, ...(parsed.relationships ?? {}) },
+      };
+      this.save();
+      this.emit();
+      this.toast('Save Imported', 'Your AVERON profile was restored cleanly.', 'success');
+      return { success: true, message: 'Save imported.' };
+    } catch {
+      return { success: false, message: 'Could not parse JSON save file.' };
+    }
+  }
+
+  public resetSave(): void {
+    this.state = createDefaultState();
+    this.save();
+    this.emit();
+    this.toast('New Profile Started', 'Reset to $1,000 Cash and Starter Apartment.', 'info');
+  }
+
+  private initStocks(): void {
+    for (const def of STOCKS) {
+      let p = def.basePrice;
+      const history: number[] = [];
+      for (let i = 0; i < 16; i++) {
+        const drift = (Math.random() - 0.5) * def.volatility * 0.65;
+        p = roundCent(Math.max(def.minPrice, Math.min(def.maxPrice, p * (1 + drift))));
+        history.push(p);
+      }
+      this.stocks[def.ticker] = {
+        ticker: def.ticker,
+        price: p,
+        openPrice: history[0],
+        prevPrice: history[history.length - 2],
+        history,
+        volume: Math.floor(1500 + Math.random() * 6500),
+        orderPressure: 0,
+        lastRevenueM: def.baseRevenueM,
+        lastProfitM: def.baseProfitM,
+        lastEarningsText: 'Steady quarterly performance matching analyst expectations.',
+      };
+    }
+  }
+
+  public subscribe(fn: Listener): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  public onToast(fn: ToastListener): () => void {
+    this.toastListeners.add(fn);
+    return () => this.toastListeners.delete(fn);
+  }
+
+  private emit(): void {
+    for (const fn of this.listeners) fn();
+  }
+
+  public toast(title: string, message: string, kind: ToastKind = 'info'): void {
+    this.toastSeq += 1;
+    const payload: ToastMessage = { id: this.toastSeq, title, message, kind };
+    for (const fn of this.toastListeners) fn(payload);
+  }
+
+  public getPortfolioValue(): number {
+    let total = 0;
+    for (const [ticker, pos] of Object.entries(this.state.stockPortfolio.positions)) {
+      if (pos.shares > 0) {
+        const price = this.stocks[ticker]?.price ?? 0;
+        total += pos.shares * price;
+      }
+    }
+    return roundCent(total);
+  }
+
+  public getMetrics(): EconomyMetrics {
+    return computeMetrics(
+      this.state,
+      this.getPortfolioValue(),
+      this.clockTime,
+      this.marketIndex,
+      this.activeEvent?.multiplier ?? 1.0
+    );
+  }
+
+  private spendCashOrBank(amount: number): boolean {
+    if (!Number.isFinite(amount) || amount < 0) return false;
+    const avail = this.state.cash + this.state.bankBalance;
+    if (avail + 1e-6 < amount) return false;
+    if (this.state.cash >= amount) {
+      this.state.cash = roundCent(Math.max(0, this.state.cash - amount));
+    } else {
+      const rem = amount - this.state.cash;
+      this.state.cash = 0;
+      this.state.bankBalance = roundCent(Math.max(0, this.state.bankBalance - rem));
+    }
+    return true;
+  }
+
+  private startNextEvent(): void {
+    const ev = WORLD_EVENTS[Math.floor(Math.random() * WORLD_EVENTS.length)];
+    this.activeEvent = ev;
+    this.eventRemainingSec = ev.durationSec;
+    this.marketIndex = roundCent(Math.max(0.75, Math.min(1.22, 1.0 + ev.marketShift + (Math.random() - 0.5) * 0.08)));
+    this.pushNews('World', ev.name, ev.description);
+  }
+
+  private pushNews(category: string, headline: string, summary: string): void {
+    this.state.newsFeed.unshift({ category, headline, summary, timestamp: Date.now() });
+    if (this.state.newsFeed.length > 12) this.state.newsFeed.pop();
+  }
+
+  /** Called every 1 second by main loop */
+  public tickEconomySecond(): void {
+    this.wageTickCounter += 1;
+    this.eventRemainingSec -= 1;
+    if (this.eventRemainingSec <= 0) {
+      this.startNextEvent();
+      if (this.activeEvent) {
+        this.toast(`WORLD EVENT: ${this.activeEvent.name}`, this.activeEvent.description, 'warning');
+      }
+    }
+
+    const metrics = this.getMetrics();
+    let changed = false;
+
+    for (const [id, biz] of Object.entries(this.state.businesses)) {
+      const ev = metrics.businessEvals[id];
+      if (!ev) continue;
+      if (ev.netProfitPerSec > 0) {
+        biz.totalEarned = roundCent(biz.totalEarned + ev.netProfitPerSec);
+      }
+      if (ev.supplyBurnPerMin > 0) {
+        biz.supplyPct = Math.max(0, roundCent(biz.supplyPct - ev.supplyBurnPerMin / 60));
+        if (biz.autoRestock && biz.supplyPct < 25) {
+          this.restockBusiness(id, true);
+        }
+      }
+    }
+
+    // Apply exact ProfitPerSec so Cash on Hand ALWAYS matches HUD PROFIT / SEC
+    if (metrics.profitPerSec > 0) {
+      this.state.cash = roundCent(this.state.cash + metrics.profitPerSec);
+      this.state.lifetimeEarnings = roundCent(this.state.lifetimeEarnings + metrics.profitPerSec);
+      changed = true;
+    } else if (metrics.profitPerSec < 0) {
+      const needed = Math.abs(metrics.profitPerSec);
+      const avail = this.state.cash + this.state.bankBalance;
+      if (avail < needed && metrics.payrollPerSec > 0) {
+        this.unpaidWageThisCycle = true;
+      }
+      const deduct = Math.min(avail, needed);
+      if (deduct > 0) {
+        this.spendCashOrBank(deduct);
+        changed = true;
+      }
+    }
+
+    // 30-second wage-cycle morale review
+    if (this.wageTickCounter % 30 === 0 && this.state.employees.length > 0 && metrics.payrollPerSec > 0) {
+      if (!this.unpaidWageThisCycle) {
+        for (const emp of this.state.employees) emp.unpaidCycles = 0;
+        for (const biz of Object.values(this.state.businesses)) {
+          biz.staffMorale = Math.min(100, biz.staffMorale + 2);
+        }
+      } else {
+        for (const biz of Object.values(this.state.businesses)) {
+          biz.staffMorale = Math.max(0, biz.staffMorale - 15);
+        }
+        const kept = [];
+        const quitNames: string[] = [];
+        for (const emp of this.state.employees) {
+          emp.unpaidCycles += 1;
+          if (emp.unpaidCycles >= 3) quitNames.push(emp.name);
+          else kept.push(emp);
+        }
+        this.state.employees = kept;
+        if (quitNames.length > 0) {
+          this.toast('Staff Quit (Unpaid Wages)', `${quitNames.join(', ')} quit after 3 missed cycles.`, 'error');
+        } else {
+          this.toast('Missed Payroll', 'Could not cover staff wages! Morale dropped (-15).', 'warning');
+        }
+      }
+      this.unpaidWageThisCycle = false;
+      changed = true;
+    }
+
+    if (changed || this.wageTickCounter % 10 === 0) {
+      this.save();
+    }
+    this.emit();
+  }
+
+  /** Called every 15 seconds by main loop */
+  public tickStockMarket(): void {
+    this.stockTickCount += 1;
+    const macroDrift = (this.marketIndex - 1.0) * 0.015;
+    const activeEventId = this.activeEvent?.id ?? null;
+
+    for (const def of STOCKS) {
+      const st = this.stocks[def.ticker];
+      if (!st) continue;
+      const eventBoost = activeEventId && def.linkedEventIds.includes(activeEventId) ? 0.014 : 0;
+      const reversion = ((def.basePrice - st.price) / def.basePrice) * 0.025;
+      const noise = (Math.random() - 0.5) * 2 * def.volatility;
+      const deltaPct = Math.max(-0.1, Math.min(0.1, noise + macroDrift + eventBoost + reversion + st.orderPressure));
+
+      st.prevPrice = st.price;
+      st.price = roundCent(Math.max(def.minPrice, Math.min(def.maxPrice, st.price * (1 + deltaPct))));
+      st.orderPressure *= 0.35;
+      st.volume += Math.floor(80 + Math.random() * 850);
+      st.history.push(st.price);
+      if (st.history.length > 30) st.history.shift();
+    }
+
+    // Process limit orders
+    const remainingOrders = [];
+    for (const ord of this.state.stockPortfolio.limitOrders) {
+      const price = this.stocks[ord.ticker]?.price ?? 0;
+      let filled = false;
+      if (ord.side === 'buy' && price > 0 && price <= ord.targetPrice) {
+        filled = this.buyStock(ord.ticker, ord.shares, true).success;
+      } else if (ord.side === 'sell' && price >= ord.targetPrice) {
+        filled = this.sellStock(ord.ticker, ord.shares, true).success;
+      }
+      if (!filled) remainingOrders.push(ord);
+    }
+    this.state.stockPortfolio.limitOrders = remainingOrders;
+
+    // Periodic quarterly earnings (every 6 ticks)
+    if (this.stockTickCount % 6 === 0) {
+      const def = STOCKS[Math.floor(Math.random() * STOCKS.length)];
+      const st = this.stocks[def.ticker];
+      const surprise = (Math.random() - 0.5) * 0.22;
+      st.lastRevenueM = Math.max(10, Math.round(def.baseRevenueM * (1 + surprise)));
+      st.lastProfitM = Math.round(def.baseProfitM * (1 + surprise * 1.4));
+      st.price = roundCent(Math.max(def.minPrice, Math.min(def.maxPrice, st.price * (1 + surprise * 0.4))));
+      st.lastEarningsText =
+        surprise >= 0.03
+          ? `Beat estimates! Rev $${st.lastRevenueM}M, Profit $${st.lastProfitM}M.`
+          : surprise <= -0.03
+          ? `Missed outlook. Rev $${st.lastRevenueM}M, Profit $${st.lastProfitM}M.`
+          : `In-line quarter: Rev $${st.lastRevenueM}M, Profit $${st.lastProfitM}M.`;
+      this.pushNews('Market', `${def.ticker} Quarterly Report`, st.lastEarningsText);
+    }
+
+    // Periodic dividends (every 8 ticks, paid straight to Cash!)
+    if (this.stockTickCount % 8 === 0) {
+      const now = Date.now();
+      let divTotal = 0;
+      for (const [ticker, pos] of Object.entries(this.state.stockPortfolio.positions)) {
+        const def = STOCKS.find((s) => s.ticker === ticker);
+        const st = this.stocks[ticker];
+        if (def && st && def.dividendYieldPct > 0 && pos.shares > 0 && now - pos.lastBoughtAt >= 60_000) {
+          divTotal += roundCent(pos.shares * st.price * (def.dividendYieldPct / 100));
+        }
+      }
+      if (divTotal > 0) {
+        this.state.cash = roundCent(this.state.cash + divTotal);
+        this.state.lifetimeEarnings = roundCent(this.state.lifetimeEarnings + divTotal);
+        this.state.stockPortfolio.totalDividendsEarned = roundCent(
+          this.state.stockPortfolio.totalDividendsEarned + divTotal
+        );
+        this.toast('ASX Dividend Payout', `Received +$${divTotal.toFixed(2)} Cash in stock dividends!`, 'success');
+      }
+    }
+
+    this.save();
+    this.emit();
+  }
+
+  // ---- BUSINESSES & STAFFING ----
+  public foundBusiness(businessId: string): { success: boolean; message: string } {
+    const def = BUSINESSES.find((b) => b.id === businessId);
+    if (!def) return { success: false, message: 'Unknown business.' };
+    if (this.state.businesses[businessId]) return { success: false, message: `You already own ${def.name}.` };
+    if (!this.spendCashOrBank(def.foundCost)) {
+      const msg = `Need $${def.foundCost.toLocaleString()} (Cash or Bank) to found ${def.name}.`;
+      this.toast('Insufficient Funds', msg, 'warning');
+      return { success: false, message: msg };
+    }
+    this.state.businesses[businessId] = {
+      id: businessId,
+      level: 1,
+      totalEarned: 0,
+      supplyPct: 100,
+      reputation: 65,
+      pricingTier: 'standard',
+      staffMorale: 80,
+      autoRestock: false,
+    };
+    this.save();
+    this.emit();
+    this.toast('Business Founded!', `${def.name} opened! Assign required operational staff to start serving customers.`, 'success');
+    return { success: true, message: `Founded ${def.name}` };
+  }
+
+  public upgradeBusiness(businessId: string): { success: boolean; message: string } {
+    const def = BUSINESSES.find((b) => b.id === businessId);
+    const biz = this.state.businesses[businessId];
+    if (!def || !biz) return { success: false, message: 'Business not owned.' };
+    if (biz.level >= def.maxLevel) return { success: false, message: 'Already at max level.' };
+    const cost = getUpgradeCost(def, biz.level);
+    if (!this.spendCashOrBank(cost)) {
+      const msg = `Need $${cost.toLocaleString()} to upgrade ${def.name}.`;
+      this.toast('Insufficient Funds', msg, 'warning');
+      return { success: false, message: msg };
+    }
+    biz.level += 1;
+    this.save();
+    this.emit();
+    this.toast('Business Upgraded!', `${def.name} reached Level ${biz.level}!`, 'success');
+    return { success: true, message: `Upgraded to Level ${biz.level}` };
+  }
+
+  public restockBusiness(businessId: string, silent = false): { success: boolean; message: string } {
+    const def = BUSINESSES.find((b) => b.id === businessId);
+    const biz = this.state.businesses[businessId];
+    if (!def || !biz) return { success: false, message: 'Business not owned.' };
+    const missing = Math.max(0, 100 - biz.supplyPct);
+    if (missing < 1) return { success: false, message: 'Already fully stocked.' };
+    const cost = Math.max(15, Math.round((missing / 100) * def.foundCost * 0.14));
+    if (!this.spendCashOrBank(cost)) {
+      if (!silent) this.toast('Restock Failed', `Need $${cost} to restock ${def.name}.`, 'warning');
+      return { success: false, message: `Need $${cost} to restock.` };
+    }
+    biz.supplyPct = 100;
+    this.save();
+    this.emit();
+    if (!silent) this.toast('Restocked', `${def.name} supply refilled to 100% (-$${cost}).`, 'success');
+    return { success: true, message: 'Restocked.' };
+  }
+
+  public setBusinessPricing(businessId: string, tier: PricingTier): void {
+    const biz = this.state.businesses[businessId];
+    if (!biz) return;
+    biz.pricingTier = tier;
+    this.save();
+    this.emit();
+  }
+
+  public toggleAutoRestock(businessId: string): void {
+    const biz = this.state.businesses[businessId];
+    if (!biz) return;
+    biz.autoRestock = !biz.autoRestock;
+    this.save();
+    this.emit();
+  }
+
+  public hireEmployee(roleId: string): { success: boolean; message: string } {
+    const def = EMPLOYEE_ROLES.find((r) => r.id === roleId);
+    if (!def) return { success: false, message: 'Unknown role.' };
+    if (this.state.employees.length >= 24) {
+      this.toast('Staff Cap Reached', 'Maximum 24 employees.', 'warning');
+      return { success: false, message: 'Staff cap reached.' };
+    }
+    if (!this.spendCashOrBank(def.hireCost)) {
+      const msg = `Need $${def.hireCost.toLocaleString()} to hire a ${def.title}.`;
+      this.toast('Insufficient Funds', msg, 'warning');
+      return { success: false, message: msg };
+    }
+    const name = `${FIRST_NAMES[Math.floor(Math.random() * FIRST_NAMES.length)]} (${def.title})`;
+    // Auto-assign to first owned business that needs this role
+    let autoBizId: string | null = null;
+    for (const [bId] of Object.entries(this.state.businesses)) {
+      const bDef = BUSINESSES.find((b) => b.id === bId);
+      if (bDef && (roleId === 'manager' || bDef.roleSlots.some((s) => s.roleId === roleId))) {
+        autoBizId = bId;
+        break;
+      }
+    }
+    this.state.employees.push({
+      uid: `EMP_${Date.now()}_${Math.floor(Math.random() * 9999)}`,
+      name,
+      roleId,
+      skillLevel: 1,
+      businessId: autoBizId,
+      unpaidCycles: 0,
+    });
+    this.save();
+    this.emit();
+    this.toast('Employee Hired', `Hired ${name}${autoBizId ? ' and assigned to your business!' : '.'}`, 'success');
+    return { success: true, message: `Hired ${name}` };
+  }
+
+  public assignEmployee(uid: string, businessId: string | null): void {
+    const emp = this.state.employees.find((e) => e.uid === uid);
+    if (!emp) return;
+    emp.businessId = businessId;
+    this.save();
+    this.emit();
+  }
+
+  public fireEmployee(uid: string): void {
+    this.state.employees = this.state.employees.filter((e) => e.uid !== uid);
+    this.save();
+    this.emit();
+    this.toast('Employee Released', 'Staff member removed from payroll.', 'info');
+  }
+
+  // ---- STOCK EXCHANGE (ASX) ----
+  public buyStock(ticker: string, shares: number, isLimit = false): { success: boolean; message: string } {
+    const st = this.stocks[ticker];
+    if (!st) return { success: false, message: 'Unknown ticker.' };
+    const qty = Math.floor(shares);
+    if (qty < 1 || qty > MAX_SHARES_PER_ORDER) return { success: false, message: 'Invalid share count.' };
+
+    const existing = this.state.stockPortfolio.positions[ticker];
+    const currentShares = existing?.shares ?? 0;
+    if (currentShares + qty > MAX_SHARES_PER_POSITION) return { success: false, message: 'Position limit reached.' };
+
+    const { total, fee } = computeBuyTotal(st.price, qty);
+    if (!this.spendCashOrBank(total)) {
+      const msg = `Need $${total.toFixed(2)} (Cash or Bank) to buy ${qty} ${ticker}.`;
+      if (!isLimit) this.toast('ASX Buy Failed', msg, 'warning');
+      return { success: false, message: msg };
+    }
+
+    if (existing) {
+      const prevCost = existing.shares * existing.avgCost;
+      const newShares = existing.shares + qty;
+      existing.avgCost = roundCent((prevCost + st.price * qty) / newShares);
+      existing.shares = newShares;
+      existing.lastBoughtAt = Date.now();
+    } else {
+      this.state.stockPortfolio.positions[ticker] = {
+        shares: qty,
+        avgCost: st.price,
+        lastBoughtAt: Date.now(),
+      };
+    }
+
+    st.volume += qty;
+    st.orderPressure = Math.max(-0.015, Math.min(0.015, st.orderPressure + Math.min(0.004, qty * 0.00008)));
+    this.save();
+    this.emit();
+    const msg = `Bought ${qty} ${ticker} @ $${st.price.toFixed(2)} (Fee: $${fee.toFixed(2)}).`;
+    this.toast(isLimit ? 'Limit Buy Filled' : 'Stock Purchased', msg, 'success');
+    return { success: true, message: msg };
+  }
+
+  public buyStockByBudget(ticker: string, budget: number): { success: boolean; message: string; remainder: number } {
+    const st = this.stocks[ticker];
+    if (!st) return { success: false, message: 'Unknown ticker.', remainder: 0 };
+    if (!Number.isFinite(budget) || budget <= 0) {
+      this.toast('Custom $ Buy', 'Enter a valid positive dollar amount.', 'warning');
+      return { success: false, message: 'Invalid dollar amount.', remainder: 0 };
+    }
+
+    const cleanBudget = roundCent(budget);
+    const totalAvailable = roundCent(this.state.cash + this.state.bankBalance);
+    const effectiveBudget = Math.min(cleanBudget, totalAvailable);
+    const oneShareCost = computeBuyTotal(st.price, 1).total;
+
+    if (totalAvailable < oneShareCost) {
+      const msg = `Need at least $${oneShareCost.toFixed(2)} for 1 ${ticker} (you have $${totalAvailable.toFixed(2)}). Remainder: $${totalAvailable.toFixed(2)}.`;
+      this.toast('Custom $ Buy', msg, 'warning');
+      return { success: false, message: msg, remainder: totalAvailable };
+    }
+    if (cleanBudget < oneShareCost) {
+      const msg = `$${cleanBudget.toFixed(2)} is too low for 1 ${ticker} (needs $${oneShareCost.toFixed(2)}). Remainder: $${cleanBudget.toFixed(2)}.`;
+      this.toast('Custom $ Buy', msg, 'warning');
+      return { success: false, message: msg, remainder: cleanBudget };
+    }
+
+    const calc = computeMaxSharesForBudget(st.price, effectiveBudget);
+    if (calc.shares < 1) {
+      const msg = `Could not buy any shares with $${cleanBudget.toFixed(2)}. Remainder: $${cleanBudget.toFixed(2)}.`;
+      this.toast('Custom $ Buy', msg, 'warning');
+      return { success: false, message: msg, remainder: cleanBudget };
+    }
+
+    const res = this.buyStock(ticker, calc.shares, false);
+    if (!res.success) return { success: false, message: res.message, remainder: cleanBudget };
+
+    const budgetRemainder = roundCent(Math.max(0, cleanBudget - calc.totalCost));
+    const msg = `Bought ${calc.shares} ${ticker} for $${calc.totalCost.toFixed(2)} (Fee: $${calc.fee.toFixed(2)}) · Remainder: $${budgetRemainder.toFixed(2)}`;
+    this.toast('Custom $ Stock Buy', msg, 'success');
+    return { success: true, message: msg, remainder: budgetRemainder };
+  }
+
+  public sellStock(ticker: string, shares: number, isLimit = false): { success: boolean; message: string } {
+    const st = this.stocks[ticker];
+    if (!st) return { success: false, message: 'Unknown ticker.' };
+    const qty = Math.floor(shares);
+    const pos = this.state.stockPortfolio.positions[ticker];
+    if (!pos || pos.shares < qty || qty < 1) {
+      const msg = `You don't own ${qty} shares of ${ticker}.`;
+      if (!isLimit) this.toast('ASX Sell Failed', msg, 'warning');
+      return { success: false, message: msg };
+    }
+
+    const { net, fee } = computeSellProceeds(st.price, qty);
+    const costBasis = pos.avgCost * qty;
+    const realized = roundCent(net - costBasis);
+
+    pos.shares -= qty;
+    if (pos.shares <= 0) delete this.state.stockPortfolio.positions[ticker];
+    this.state.stockPortfolio.realizedPnL = roundCent(this.state.stockPortfolio.realizedPnL + realized);
+
+    // Credit directly to Cash on Hand so HUD Cash updates immediately!
+    this.state.cash = roundCent(this.state.cash + net);
+    if (realized > 0) this.state.lifetimeEarnings = roundCent(this.state.lifetimeEarnings + realized);
+
+    st.volume += qty;
+    st.orderPressure = Math.max(-0.015, Math.min(0.015, st.orderPressure - Math.min(0.004, qty * 0.00008)));
+    this.save();
+    this.emit();
+    const sign = realized >= 0 ? '+' : '-';
+    const msg = `Sold ${qty} ${ticker} @ $${st.price.toFixed(2)} -> +$${net.toFixed(2)} Cash (P&L: ${sign}$${Math.abs(realized).toFixed(2)}, Fee: $${fee.toFixed(2)}).`;
+    this.toast(isLimit ? 'Limit Sell Filled' : 'Stock Sold', msg, 'success');
+    return { success: true, message: msg };
+  }
+
+  public placeLimitOrder(ticker: string, side: 'buy' | 'sell', shares: number, targetPrice: number): void {
+    if (this.state.stockPortfolio.limitOrders.length >= 10) {
+      this.toast('Limit Order Cap', 'Maximum 10 open limit orders.', 'warning');
+      return;
+    }
+    if (side === 'sell') {
+      const pos = this.state.stockPortfolio.positions[ticker];
+      if (!pos || pos.shares < shares) {
+        this.toast('Limit Sell Failed', `You need at least ${shares} ${ticker} shares to place a limit sell.`, 'warning');
+        return;
+      }
+    }
+    this.state.stockPortfolio.limitOrders.push({
+      id: `ORD_${Date.now().toString(36)}`,
+      ticker,
+      side,
+      shares,
+      targetPrice: roundCent(targetPrice),
+      createdAt: Date.now(),
+    });
+    this.save();
+    this.emit();
+    this.toast('Limit Order Placed', `${side.toUpperCase()} ${shares} ${ticker} @ $${targetPrice.toFixed(2)}`, 'info');
+  }
+
+  public cancelLimitOrder(orderId: string): void {
+    this.state.stockPortfolio.limitOrders = this.state.stockPortfolio.limitOrders.filter((o) => o.id !== orderId);
+    this.save();
+    this.emit();
+    this.toast('Limit Order Cancelled', 'Open order removed.', 'info');
+  }
+
+  // ---- BANK, HOUSING, CAREERS, HUSTLES, RELATIONSHIPS ----
+  public depositBank(amount: number): void {
+    const clean = roundCent(amount);
+    if (clean <= 0 || this.state.cash < clean) {
+      this.toast('AVERON Bank', 'Insufficient Cash on hand.', 'warning');
+      return;
+    }
+    this.state.cash = roundCent(this.state.cash - clean);
+    this.state.bankBalance = roundCent(this.state.bankBalance + clean);
+    this.save();
+    this.emit();
+    this.toast('AVERON Bank', `Deposited $${clean.toFixed(2)} into your Bank Account.`, 'success');
+  }
+
+  public withdrawBank(amount: number): void {
+    const clean = roundCent(amount);
+    if (clean <= 0 || this.state.bankBalance < clean) {
+      this.toast('AVERON Bank', 'Insufficient Bank balance.', 'warning');
+      return;
+    }
+    this.state.bankBalance = roundCent(this.state.bankBalance - clean);
+    this.state.cash = roundCent(this.state.cash + clean);
+    this.save();
+    this.emit();
+    this.toast('AVERON Bank', `Withdrew $${clean.toFixed(2)} to Cash on Hand.`, 'success');
+  }
+
+  public rentHousing(homeId: string): void {
+    const def = HOUSING.find((h) => h.id === homeId);
+    if (!def) return;
+    if (def.rentPerCycle > 0 && !this.spendCashOrBank(def.rentPerCycle)) {
+      this.toast('Housing', `Need $${def.rentPerCycle} for rent.`, 'warning');
+      return;
+    }
+    this.state.housing.currentHomeId = homeId;
+    this.save();
+    this.emit();
+    this.toast('Residence Updated', `Moved into ${def.name}!`, 'success');
+  }
+
+  public buyHousing(homeId: string): void {
+    const def = HOUSING.find((h) => h.id === homeId);
+    if (!def || !def.canBuy) return;
+    if (this.state.housing.ownedHomes[homeId]) {
+      this.state.housing.currentHomeId = homeId;
+      this.emit();
+      return;
+    }
+    if (!this.spendCashOrBank(def.buyPrice)) {
+      this.toast('Property Purchase', `Need $${def.buyPrice.toLocaleString()} to buy ${def.name}.`, 'warning');
+      return;
+    }
+    this.state.housing.ownedHomes[homeId] = true;
+    this.state.housing.currentHomeId = homeId;
+    this.save();
+    this.emit();
+    this.toast('Property Purchased!', `You now own ${def.name} (+$${def.valuation.toLocaleString()} Net Worth)!`, 'success');
+  }
+
+  public claimHardshipGrant(): void {
+    const now = Date.now();
+    if (this.state.cash + this.state.bankBalance >= 200) {
+      this.toast('Hardship Grant', 'Only available when Cash + Bank is below $200.', 'info');
+      return;
+    }
+    if (now - this.state.housing.lastHardshipGrantAt < 120_000) {
+      this.toast('Hardship Grant', 'Grant recently claimed. Please wait 2 minutes.', 'warning');
+      return;
+    }
+    this.state.housing.lastHardshipGrantAt = now;
+    this.state.cash = roundCent(this.state.cash + 250);
+    this.save();
+    this.emit();
+    this.toast('Community Grant Received', '+$250 Cash added to help you rebuild!', 'success');
+  }
+
+  public applyCareer(careerId: string): void {
+    const def = CAREERS.find((c) => c.id === careerId);
+    if (!def) return;
+    this.state.activeCareerId = careerId;
+    if (!this.state.careerProgress[careerId]) {
+      this.state.careerProgress[careerId] = { rankIndex: 0, shiftsCompleted: 0 };
+    }
+    this.save();
+    this.emit();
+    this.toast('Career Started', `Joined ${def.title} as ${def.ranks[this.state.careerProgress[careerId].rankIndex].name}.`, 'success');
+  }
+
+  public workCareerShift(): void {
+    const cId = this.state.activeCareerId;
+    if (!cId) {
+      this.toast('Careers', 'Apply for a career first!', 'warning');
+      return;
+    }
+    const def = CAREERS.find((c) => c.id === cId);
+    if (!def) return;
+    const prog = this.state.careerProgress[cId] ?? { rankIndex: 0, shiftsCompleted: 0 };
+    const rank = def.ranks[prog.rankIndex] ?? def.ranks[0];
+    this.state.cash = roundCent(this.state.cash + rank.payPerShift);
+    this.state.lifetimeEarnings = roundCent(this.state.lifetimeEarnings + rank.payPerShift);
+    prog.shiftsCompleted += 1;
+
+    const nextRank = def.ranks[prog.rankIndex + 1];
+    if (nextRank && prog.shiftsCompleted >= nextRank.shiftsNeeded) {
+      prog.rankIndex += 1;
+      this.toast('Promotion!', `Promoted to ${nextRank.name} ($${nextRank.payPerShift}/shift)!`, 'success');
+    } else {
+      this.toast('Shift Complete', `Earned +$${rank.payPerShift} Cash as ${rank.name}.`, 'success');
+    }
+    this.state.careerProgress[cId] = prog;
+    this.save();
+    this.emit();
+  }
+
+  public doSideHustle(hustleId: string): void {
+    const def = SIDE_HUSTLES.find((h) => h.id === hustleId);
+    if (!def) return;
+    const now = Date.now();
+    const readyAt = this.state.hustleCooldowns[hustleId] ?? 0;
+    if (now < readyAt) {
+      const waitSec = Math.ceil((readyAt - now) / 1000);
+      this.toast('Side Hustle', `Available again in ${waitSec}s.`, 'info');
+      return;
+    }
+    this.state.hustleCooldowns[hustleId] = now + def.cooldownSec * 1000;
+    this.state.cash = roundCent(this.state.cash + def.basePay);
+    this.state.lifetimeEarnings = roundCent(this.state.lifetimeEarnings + def.basePay);
+    this.save();
+    this.emit();
+    this.toast(def.title, `Completed gig for +$${def.basePay} Cash!`, 'success');
+  }
+
+  public interactNpc(npcId: string, action: 'chat' | 'coffee' | 'date' | 'propose'): void {
+    const npc = NPCS.find((n) => n.id === npcId);
+    if (!npc) return;
+    const rel = this.state.relationships[npcId] ?? { affinity: 15, stage: 'Acquaintance' as const, interactions: 0 };
+    let gain = 8;
+    if (action === 'coffee') {
+      if (!this.spendCashOrBank(25)) {
+        this.toast('Relationships', 'Need $25 for coffee together.', 'warning');
+        return;
+      }
+      gain = 15;
+    } else if (action === 'date') {
+      if (rel.affinity < 45) {
+        this.toast('Relationships', `Build friendship with ${npc.name} (45+ affinity) first.`, 'info');
+        return;
+      }
+      if (!this.spendCashOrBank(120)) {
+        this.toast('Relationships', 'Need $120 for dinner date.', 'warning');
+        return;
+      }
+      gain = 20;
+    } else if (action === 'propose') {
+      if (rel.affinity < 85) {
+        this.toast('Relationships', `Reach 85+ affinity with ${npc.name} to propose.`, 'info');
+        return;
+      }
+      if (!this.spendCashOrBank(1_500)) {
+        this.toast('Relationships', 'Need $1,500 for wedding & ring.', 'warning');
+        return;
+      }
+      rel.stage = 'Spouse';
+      rel.affinity = 100;
+      this.state.relationships[npcId] = rel;
+      this.save();
+      this.emit();
+      this.toast('Married!', `You and ${npc.name} are now married in AVERON!`, 'success');
+      return;
+    }
+
+    rel.affinity = Math.min(100, rel.affinity + gain);
+    rel.interactions += 1;
+    if (rel.stage !== 'Spouse') {
+      if (rel.affinity >= 70 && action === 'date') rel.stage = 'Dating';
+      else if (rel.affinity >= 55) rel.stage = 'Close Friend';
+      else if (rel.affinity >= 30) rel.stage = 'Friend';
+    }
+    this.state.relationships[npcId] = rel;
+    this.save();
+    this.emit();
+    this.toast(npc.name, `${npc.name} appreciated spending time with you (+${gain} Affinity -> ${rel.affinity}/100).`, 'success');
+  }
+}

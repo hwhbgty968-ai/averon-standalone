@@ -1,0 +1,817 @@
+import {
+  BUSINESSES,
+  CAREERS,
+  computeBuyTotal,
+  computeMaxSharesForBudget,
+  EMPLOYEE_ROLES,
+  HOUSING,
+  NPCS,
+  SIDE_HUSTLES,
+  STOCKS,
+} from '../systems/catalogs';
+import { formatCurrency, formatRate, getEffectiveSalary, getUpgradeCost } from '../systems/economy';
+import type { GameStore } from '../systems/gameStore';
+import type { QualityPreset, ToastMessage } from '../systems/types';
+import type { CityWorld } from '../world/cityWorld';
+
+type PanelTab = 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'BankHousing' | 'Relationships' | 'Save' | null;
+
+export class AppUI {
+  private root: HTMLElement;
+  private store: GameStore;
+  private world: CityWorld;
+
+  private activePanel: PanelTab = null;
+  private selectedTicker: string | null = null;
+  private savedBudgetText = '500';
+  private lastBudgetMsg = '';
+  private photoMode = false;
+  private qualityIdx = 0;
+  private readonly qualityLevels: QualityPreset[] = ['High', 'Med', 'Low'];
+
+  private hudCash!: HTMLElement;
+  private hudProfit!: HTMLElement;
+  private hudNetWorth!: HTMLElement;
+  private hudRank!: HTMLElement;
+  private worldPill!: HTMLElement;
+  private modalHost!: HTMLElement;
+  private hudWrapper!: HTMLElement;
+  private photoBar!: HTMLElement;
+  private toastStack!: HTMLElement;
+  private dockBtns = new Map<PanelTab, HTMLButtonElement>();
+  private gfxBtn!: HTMLButtonElement;
+  private shotBtn!: HTMLButtonElement;
+
+  constructor(root: HTMLElement, store: GameStore, world: CityWorld) {
+    this.root = root;
+    this.store = store;
+    this.world = world;
+
+    this.mountBase();
+    this.store.subscribe(() => this.refresh());
+    this.store.onToast((t) => this.showToast(t));
+    this.bindHotkeys();
+    this.refresh();
+  }
+
+  private mountBase(): void {
+    this.hudWrapper = document.createElement('div');
+    this.root.appendChild(this.hudWrapper);
+
+    // Top 4-tile dark-glass HUD bar
+    const topBar = document.createElement('div');
+    topBar.className = 'hud-top-bar interactive';
+    topBar.innerHTML = `
+      <div class="stat-tile"><div class="stat-bar" style="background:#10b981"></div><div><div class="stat-label">Cash on Hand</div><div class="stat-val" id="hud-cash" style="color:#10b981">$1,000</div></div></div>
+      <div class="stat-tile"><div class="stat-bar" style="background:#38bdf8"></div><div><div class="stat-label">Profit / Sec</div><div class="stat-val" id="hud-profit" style="color:#38bdf8">+$0.0/s</div></div></div>
+      <div class="stat-tile"><div class="stat-bar" style="background:#f5b942"></div><div><div class="stat-label">Net Worth</div><div class="stat-val" id="hud-nw" style="color:#f5b942">$1,000</div></div></div>
+      <div class="stat-tile"><div class="stat-bar" style="background:#a855f7"></div><div><div class="stat-label">Empire Rank</div><div class="stat-val" id="hud-rank" style="color:#c084fc">Entrepreneur</div></div></div>
+    `;
+    this.hudWrapper.appendChild(topBar);
+    this.hudCash = topBar.querySelector('#hud-cash')!;
+    this.hudProfit = topBar.querySelector('#hud-profit')!;
+    this.hudNetWorth = topBar.querySelector('#hud-nw')!;
+    this.hudRank = topBar.querySelector('#hud-rank')!;
+
+    // Centered City Clock + World Market Index pill
+    this.worldPill = document.createElement('div');
+    this.worldPill.className = 'world-pill';
+    this.hudWrapper.appendChild(this.worldPill);
+
+    // Top-right Phone & Photo buttons
+    const tr = document.createElement('div');
+    tr.className = 'top-right-btns interactive';
+    const phoneBtn = document.createElement('button');
+    phoneBtn.className = 'hud-btn primary';
+    phoneBtn.textContent = 'Phone / ASX (Tab)';
+    phoneBtn.onclick = () => this.togglePanel('Stocks');
+    const photoBtn = document.createElement('button');
+    photoBtn.className = 'hud-btn';
+    photoBtn.textContent = 'Photo (P)';
+    photoBtn.onclick = () => this.togglePhotoMode();
+    tr.append(phoneBtn, photoBtn);
+    this.hudWrapper.appendChild(tr);
+
+    // Bottom Navigation Dock
+    const dock = document.createElement('div');
+    dock.className = 'bottom-dock interactive';
+    const tabs: { id: PanelTab; label: string }[] = [
+      { id: 'Businesses', label: 'Businesses' },
+      { id: 'Employees', label: 'Staff' },
+      { id: 'Stocks', label: 'Stocks (ASX)' },
+      { id: 'Careers', label: 'Careers & Gigs' },
+      { id: 'BankHousing', label: 'Bank & Homes' },
+      { id: 'Relationships', label: 'People' },
+      { id: 'Save', label: 'Save / Backup' },
+    ];
+    for (const t of tabs) {
+      const btn = document.createElement('button');
+      btn.className = 'dock-btn';
+      btn.textContent = t.label;
+      btn.onclick = () => this.togglePanel(t.id);
+      dock.appendChild(btn);
+      this.dockBtns.set(t.id, btn);
+    }
+    this.hudWrapper.appendChild(dock);
+
+    // Bottom-right GFX & F8 Camera Shot buttons
+    const br = document.createElement('div');
+    br.className = 'bottom-right-controls interactive';
+    this.shotBtn = document.createElement('button');
+    this.shotBtn.className = 'mini-btn';
+    this.shotBtn.textContent = 'Cam: Free (F8)';
+    this.shotBtn.onclick = () => this.cycleShot();
+    this.gfxBtn = document.createElement('button');
+    this.gfxBtn.className = 'mini-btn';
+    this.gfxBtn.textContent = 'GFX: High';
+    this.gfxBtn.onclick = () => this.cycleQuality();
+    br.append(this.shotBtn, this.gfxBtn);
+    this.hudWrapper.appendChild(br);
+
+    // Controls hint
+    const hint = document.createElement('div');
+    hint.className = 'controls-hint';
+    hint.textContent = 'WASD Move · Shift Run · Space Jump · Drag Orbit · Scroll Zoom · Tab ASX · P Photo · F8 Shots';
+    this.hudWrapper.appendChild(hint);
+
+    // Modal Host
+    this.modalHost = document.createElement('div');
+    this.hudWrapper.appendChild(this.modalHost);
+
+    // Photo Mode Bar
+    this.photoBar = document.createElement('div');
+    this.photoBar.className = 'photo-bar interactive';
+    this.photoBar.style.display = 'none';
+    const tods = [
+      { label: 'Golden Hour', ct: 17.65 },
+      { label: 'Day', ct: 12.0 },
+      { label: 'Dusk', ct: 18.6 },
+      { label: 'Night', ct: 21.4 },
+    ];
+    for (const tod of tods) {
+      const b = document.createElement('button');
+      b.className = 'btn dark';
+      b.textContent = tod.label;
+      b.onclick = () => {
+        this.store.clockTime = tod.ct;
+        this.world.updateLightingForClockTime(tod.ct);
+      };
+      this.photoBar.appendChild(b);
+    }
+    const exitPhoto = document.createElement('button');
+    exitPhoto.className = 'btn danger';
+    exitPhoto.textContent = 'Exit Photo (P)';
+    exitPhoto.onclick = () => this.togglePhotoMode();
+    this.photoBar.appendChild(exitPhoto);
+    this.root.appendChild(this.photoBar);
+
+    // Toast Stack
+    this.toastStack = document.createElement('div');
+    this.toastStack.className = 'toast-stack';
+    this.root.appendChild(this.toastStack);
+  }
+
+  private bindHotkeys(): void {
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) return;
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        this.togglePanel('Stocks');
+      } else if (e.code === 'KeyP') {
+        this.togglePhotoMode();
+      } else if (e.code === 'F8') {
+        e.preventDefault();
+        this.cycleShot();
+      } else if (e.code === 'Escape') {
+        if (this.photoMode) this.togglePhotoMode();
+        else if (this.activePanel) this.togglePanel(null);
+      }
+    });
+  }
+
+  private cycleQuality(): void {
+    this.qualityIdx = (this.qualityIdx + 1) % this.qualityLevels.length;
+    const q = this.qualityLevels[this.qualityIdx];
+    this.gfxBtn.textContent = `GFX: ${q}`;
+    this.world.setQuality(q);
+  }
+
+  private cycleShot(): void {
+    const shot = this.world.cycleReferenceShot();
+    if (shot) {
+      this.shotBtn.textContent = `Cam: ${shot.id} (F8)`;
+      if (shot.clockOverride !== undefined) {
+        this.store.clockTime = shot.clockOverride;
+      }
+    } else {
+      this.shotBtn.textContent = 'Cam: Free (F8)';
+    }
+  }
+
+  private togglePhotoMode(): void {
+    this.photoMode = !this.photoMode;
+    this.hudWrapper.style.display = this.photoMode ? 'none' : 'block';
+    this.photoBar.style.display = this.photoMode ? 'flex' : 'none';
+  }
+
+  private togglePanel(tab: PanelTab): void {
+    this.activePanel = this.activePanel === tab ? null : tab;
+    if (this.activePanel !== 'Stocks') this.selectedTicker = null;
+    this.updateDockHighlight();
+    this.renderPanel();
+  }
+
+  private updateDockHighlight(): void {
+    for (const [id, btn] of this.dockBtns.entries()) {
+      btn.classList.toggle('active', id === this.activePanel);
+    }
+  }
+
+  public updateClockDisplay(): void {
+    const ct = ((this.store.clockTime % 24) + 24) % 24;
+    const hrs = Math.floor(ct);
+    const mins = Math.floor((ct - hrs) * 60);
+    const clockStr = `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+    if (this.store.activeEvent) {
+      const pct = Math.round((this.store.activeEvent.multiplier - 1) * 100);
+      const sign = pct >= 0 ? '+' : '';
+      this.worldPill.textContent = `${clockStr}  •  ★ ${this.store.activeEvent.name} (${sign}${pct}%)  •  Market ${this.store.marketIndex.toFixed(2)}x`;
+      this.worldPill.style.color = '#f5b942';
+    } else {
+      this.worldPill.textContent = `${clockStr}  •  Dynamic World Market Index: ${this.store.marketIndex.toFixed(2)}x`;
+      this.worldPill.style.color = '#38bdf8';
+    }
+  }
+
+  public refresh(): void {
+    const m = this.store.getMetrics();
+    this.hudCash.textContent = formatCurrency(this.store.state.cash);
+    this.hudProfit.textContent = formatRate(m.profitPerSec);
+    this.hudProfit.style.color = m.profitPerSec > 0 ? '#10b981' : m.profitPerSec < 0 ? '#ef4444' : '#38bdf8';
+    this.hudNetWorth.textContent = formatCurrency(m.netWorth);
+    this.hudRank.textContent = m.rankName;
+    this.updateClockDisplay();
+
+    // Preserve active input focus in custom budget box when refreshing
+    const focusedBudget = document.activeElement?.id === 'asx-budget-input';
+    if (this.activePanel && !focusedBudget) {
+      this.renderPanel();
+    }
+  }
+
+  private showToast(t: ToastMessage): void {
+    const el = document.createElement('div');
+    el.className = `toast ${t.kind}`;
+    el.innerHTML = `<div class="toast-title">${t.title}</div><div class="toast-msg">${t.message}</div>`;
+    this.toastStack.appendChild(el);
+    setTimeout(() => el.remove(), 4200);
+  }
+
+  private renderPanel(): void {
+    this.modalHost.innerHTML = '';
+    if (!this.activePanel) return;
+
+    const modal = document.createElement('div');
+    modal.className = 'panel-modal interactive';
+
+    const titles: Record<Exclude<PanelTab, null>, string> = {
+      Stocks: 'AVERON Stock Exchange (ASX)',
+      Businesses: 'AVERON Enterprises & Operations',
+      Employees: 'Workforce & Operational Staffing',
+      Careers: 'Careers & Side Hustles',
+      BankHousing: 'AVERON Bank & Real Estate',
+      Relationships: 'AVERON Citizens & Relationships',
+      Save: 'Save Profile & Backup',
+    };
+
+    const header = document.createElement('div');
+    header.className = 'panel-header';
+    header.innerHTML = `<div class="panel-title">${titles[this.activePanel]}</div>`;
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'btn dark';
+    closeBtn.textContent = 'Close (Esc)';
+    closeBtn.onclick = () => this.togglePanel(null);
+    header.appendChild(closeBtn);
+
+    const body = document.createElement('div');
+    body.className = 'panel-body';
+
+    if (this.activePanel === 'Stocks') this.renderStocks(body);
+    else if (this.activePanel === 'Businesses') this.renderBusinesses(body);
+    else if (this.activePanel === 'Employees') this.renderEmployees(body);
+    else if (this.activePanel === 'Careers') this.renderCareers(body);
+    else if (this.activePanel === 'BankHousing') this.renderBankHousing(body);
+    else if (this.activePanel === 'Relationships') this.renderRelationships(body);
+    else if (this.activePanel === 'Save') this.renderSave(body);
+
+    modal.append(header, body);
+    this.modalHost.appendChild(modal);
+  }
+
+  private renderStocks(body: HTMLElement): void {
+    const st = this.store.state;
+    const portVal = this.store.getPortfolioValue();
+    const buyingPower = st.cash + st.bankBalance;
+
+    const sum = document.createElement('div');
+    sum.className = 'card';
+    sum.innerHTML = `
+      <div class="card-row">
+        <div>
+          <div style="font-size:15px;font-weight:800;color:#f5b942">ASX Portfolio: ${formatCurrency(portVal)}</div>
+          <div style="font-size:12px;color:#38bdf8;margin-top:2px">Buying Power: ${formatCurrency(buyingPower)} (Cash ${formatCurrency(st.cash)} + Bank ${formatCurrency(st.bankBalance)})</div>
+        </div>
+        <div style="text-align:right;font-size:11px;color:#94a3b8">
+          Realized P&L: <strong style="color:${st.stockPortfolio.realizedPnL >= 0 ? '#10b981' : '#ef4444'}">${formatCurrency(st.stockPortfolio.realizedPnL)}</strong><br/>
+          Dividends: <strong style="color:#10b981">${formatCurrency(st.stockPortfolio.totalDividendsEarned)}</strong> · 0.5% fee
+        </div>
+      </div>
+    `;
+    body.appendChild(sum);
+
+    if (this.selectedTicker) {
+      const def = STOCKS.find((s) => s.ticker === this.selectedTicker);
+      const rt = this.store.stocks[this.selectedTicker];
+      if (def && rt) {
+        const back = document.createElement('button');
+        back.className = 'btn dark';
+        back.textContent = '< All 10 ASX Stocks';
+        back.style.alignSelf = 'flex-start';
+        back.onclick = () => {
+          this.selectedTicker = null;
+          this.renderPanel();
+        };
+        body.appendChild(back);
+
+        const pos = st.stockPortfolio.positions[def.ticker];
+        const owned = pos?.shares ?? 0;
+        const avgCost = pos?.avgCost ?? 0;
+        const chgPct = rt.openPrice > 0 ? ((rt.price - rt.openPrice) / rt.openPrice) * 100 : 0;
+        const unrealized = owned > 0 ? (rt.price - avgCost) * owned : 0;
+
+        const det = document.createElement('div');
+        det.className = 'card';
+        det.innerHTML = `
+          <div class="card-row">
+            <div>
+              <div style="font-size:17px;font-weight:800;color:${chgPct >= 0 ? '#10b981' : '#ef4444'}">${def.ticker} — $${rt.price.toFixed(2)} (${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(1)}%)</div>
+              <div style="font-size:11px;color:#94a3b8">${def.name} · ${def.sector} · Risk: ${def.riskLabel} · Div: ${def.dividendYieldPct.toFixed(2)}%</div>
+            </div>
+            <div style="text-align:right;font-size:12px;font-weight:700;color:${owned > 0 ? (unrealized >= 0 ? '#10b981' : '#ef4444') : '#e2e8f0'}">
+              Owned: ${owned} sh ${owned > 0 ? `(Avg $${avgCost.toFixed(2)})` : ''}<br/>
+              ${owned > 0 ? `Unrealized P&L: ${unrealized >= 0 ? '+' : '-'}$${Math.abs(unrealized).toFixed(2)}` : `Vol: ${rt.volume.toLocaleString()}`}
+            </div>
+          </div>
+          <div class="sparkline" id="spark-host"></div>
+          <div style="font-size:11px;color:#38bdf8;margin-bottom:4px">Qtr Rev: $${rt.lastRevenueM}M · Profit: $${rt.lastProfitM}M · Debt: $${def.baseDebtM}M · Mgmt: ${def.managementRating}/10</div>
+          <div style="font-size:11px;color:#94a3b8;margin-bottom:10px">${rt.lastEarningsText}</div>
+        `;
+
+        // Render 30-point sparkline
+        const spark = det.querySelector('#spark-host')!;
+        const minP = Math.min(...rt.history);
+        const maxP = Math.max(...rt.history);
+        const span = Math.max(0.01, maxP - minP);
+        for (const p of rt.history) {
+          const bar = document.createElement('div');
+          bar.className = 'spark-bar';
+          bar.style.height = `${Math.max(12, Math.round(((p - minP) / span) * 100))}%`;
+          bar.style.background = chgPct >= 0 ? '#10b981' : '#ef4444';
+          spark.appendChild(bar);
+        }
+
+        // Quick Market Trade Row
+        const tradeRow = document.createElement('div');
+        tradeRow.className = 'card-row';
+        tradeRow.style.marginBottom = '10px';
+        const makeBtn = (label: string, cls: string, fn: () => void) => {
+          const b = document.createElement('button');
+          b.className = `btn ${cls}`;
+          b.style.flex = '1';
+          b.textContent = label;
+          b.onclick = fn;
+          return b;
+        };
+        tradeRow.append(
+          makeBtn('Buy 1', 'emerald', () => this.store.buyStock(def.ticker, 1)),
+          makeBtn('Buy 10', '', () => this.store.buyStock(def.ticker, 10)),
+          makeBtn('Sell 1', 'gold', () => this.store.sellStock(def.ticker, 1)),
+          makeBtn(owned > 0 ? `Sell All (${owned})` : 'Sell 10', 'danger', () => this.store.sellStock(def.ticker, owned > 0 ? owned : 10))
+        );
+        det.appendChild(tradeRow);
+
+        // Custom Dollar Budget Row (with live max-shares & remainder preview!)
+        const budgetWrap = document.createElement('div');
+        budgetWrap.style.cssText = 'padding:10px;border-radius:10px;background:rgba(8,14,28,0.85);border:1px solid rgba(56,189,248,0.28);margin-bottom:10px;';
+        const bRow = document.createElement('div');
+        bRow.style.cssText = 'display:flex;gap:8px;align-items:center;';
+        const input = document.createElement('input');
+        input.id = 'asx-budget-input';
+        input.className = 'text-input';
+        input.style.flex = '1';
+        input.placeholder = 'Enter custom $ amount (e.g. 500)';
+        input.value = this.savedBudgetText;
+
+        const buyDollarBtn = document.createElement('button');
+        buyDollarBtn.className = 'btn emerald';
+        buyDollarBtn.textContent = 'Buy Max for $';
+
+        const preview = document.createElement('div');
+        preview.style.cssText = 'font-size:11px;margin-top:6px;font-weight:700;';
+
+        const updatePreview = () => {
+          this.savedBudgetText = input.value;
+          const amt = Number(input.value.replace(/[$,\s]/g, ''));
+          if (!Number.isFinite(amt) || amt <= 0) {
+            preview.style.color = '#94a3b8';
+            preview.textContent = 'Enter a $ budget to see exact shares bought & leftover remainder.';
+            return;
+          }
+          const calc = computeMaxSharesForBudget(rt.price, amt);
+          if (calc.shares <= 0) {
+            const one = computeBuyTotal(rt.price, 1).total;
+            preview.style.color = '#ef4444';
+            preview.textContent = `Needs at least $${one.toFixed(2)} for 1 share · Remainder: $${amt.toFixed(2)}`;
+          } else {
+            preview.style.color = '#10b981';
+            preview.textContent = `Buys ${calc.shares} shares ($${calc.totalCost.toFixed(2)} incl. $${calc.fee.toFixed(2)} fee) · Remainder: $${calc.remainder.toFixed(2)}`;
+          }
+        };
+        input.addEventListener('input', updatePreview);
+        updatePreview();
+
+        buyDollarBtn.onclick = () => {
+          const amt = Number(input.value.replace(/[$,\s]/g, ''));
+          const res = this.store.buyStockByBudget(def.ticker, amt);
+          this.lastBudgetMsg = res.message;
+          this.renderPanel();
+        };
+
+        bRow.append(input, buyDollarBtn);
+        budgetWrap.append(bRow, preview);
+        if (this.lastBudgetMsg) {
+          const last = document.createElement('div');
+          last.style.cssText = 'font-size:11px;color:#f5b942;margin-top:4px;font-weight:700;';
+          last.textContent = this.lastBudgetMsg;
+          budgetWrap.appendChild(last);
+        }
+        det.appendChild(budgetWrap);
+
+        // Quick Limit Buy (-5%) & Limit Sell (+5%)
+        const dip = Math.round(rt.price * 0.95 * 100) / 100;
+        const gain = Math.round(rt.price * 1.05 * 100) / 100;
+        const limRow = document.createElement('div');
+        limRow.className = 'card-row';
+        limRow.append(
+          makeBtn(`Limit Buy 5 @ $${dip.toFixed(2)}`, 'dark', () => this.store.placeLimitOrder(def.ticker, 'buy', 5, dip)),
+          makeBtn(`Limit Sell 5 @ $${gain.toFixed(2)}`, 'dark', () => this.store.placeLimitOrder(def.ticker, 'sell', 5, gain))
+        );
+        det.appendChild(limRow);
+        body.appendChild(det);
+
+        // Open Limit Orders for this ticker
+        const openOrds = st.stockPortfolio.limitOrders.filter((o) => o.ticker === def.ticker);
+        for (const ord of openOrds) {
+          const oc = document.createElement('div');
+          oc.className = 'card card-row';
+          oc.innerHTML = `<span style="font-size:12px;font-weight:700;color:${ord.side === 'buy' ? '#10b981' : '#f5b942'}">LIMIT ${ord.side.toUpperCase()} ${ord.shares} ${ord.ticker} @ $${ord.targetPrice.toFixed(2)}</span>`;
+          const cb = document.createElement('button');
+          cb.className = 'btn danger';
+          cb.textContent = 'Cancel';
+          cb.onclick = () => this.store.cancelLimitOrder(ord.id);
+          oc.appendChild(cb);
+          body.appendChild(oc);
+        }
+        return;
+      }
+    }
+
+    // All 10 ASX Stocks List
+    for (const def of STOCKS) {
+      const rt = this.store.stocks[def.ticker];
+      const owned = st.stockPortfolio.positions[def.ticker]?.shares ?? 0;
+      const chgPct = rt.openPrice > 0 ? ((rt.price - rt.openPrice) / rt.openPrice) * 100 : 0;
+
+      const row = document.createElement('div');
+      row.className = 'card card-row';
+      row.innerHTML = `
+        <div>
+          <div style="font-size:13px;font-weight:800">${def.ticker} · <span style="color:#94a3b8;font-weight:600">${def.sector}</span></div>
+          <div style="font-size:11px;color:#94a3b8">${def.name} · Owned: <strong style="color:#fff">${owned}</strong></div>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px">
+          <div style="text-align:right;font-weight:800;font-size:13px;color:${chgPct >= 0 ? '#10b981' : '#ef4444'}">$${rt.price.toFixed(2)} (${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(1)}%)</div>
+        </div>
+      `;
+      const btn = document.createElement('button');
+      btn.className = 'btn';
+      btn.textContent = 'Trade';
+      btn.onclick = () => {
+        this.selectedTicker = def.ticker;
+        this.lastBudgetMsg = '';
+        this.renderPanel();
+      };
+      row.lastElementChild!.appendChild(btn);
+      body.appendChild(row);
+    }
+  }
+
+  private renderBusinesses(body: HTMLElement): void {
+    const metrics = this.store.getMetrics();
+    for (const def of BUSINESSES) {
+      const owned = this.store.state.businesses[def.id];
+      const ev = metrics.businessEvals[def.id];
+      const card = document.createElement('div');
+      card.className = 'card';
+
+      const reqText = def.roleSlots
+        .filter((s) => s.required)
+        .map((s) => `${s.minCount}x ${s.roleId.replace('_', ' ')}`)
+        .join(', ');
+
+      if (!owned) {
+        card.innerHTML = `
+          <div class="card-row">
+            <div>
+              <div style="font-size:14px;font-weight:800">${def.name} <span style="font-size:11px;color:#38bdf8">(${def.industry})</span></div>
+              <div style="font-size:11px;color:#94a3b8;margin-top:2px">${def.description}</div>
+              <div style="font-size:11px;color:#f5b942;margin-top:4px">Required Staff: ${reqText}</div>
+            </div>
+          </div>
+        `;
+        const b = document.createElement('button');
+        b.className = 'btn emerald';
+        b.textContent = `Found ($${def.foundCost.toLocaleString()})`;
+        b.onclick = () => this.store.foundBusiness(def.id);
+        card.firstElementChild!.appendChild(b);
+      } else {
+        const upCost = getUpgradeCost(def, owned.level);
+        const missing = ev?.missingRequiredRoles ?? [];
+        card.innerHTML = `
+          <div class="card-row">
+            <div>
+              <div style="font-size:14px;font-weight:800">${def.name} <span style="color:#f5b942">Lv.${owned.level}</span></div>
+              <div style="font-size:11px;color:#94a3b8">
+                Net: <strong style="color:${(ev?.netProfitPerSec ?? 0) >= 0 ? '#10b981' : '#ef4444'}">${formatRate(ev?.netProfitPerSec ?? 0)}</strong>
+                · Sales: ${(ev?.salesPerMin ?? 0).toFixed(1)}/m · Supply: ${owned.supplyPct.toFixed(0)}% · Morale: ${owned.staffMorale}%
+              </div>
+              ${missing.length > 0 ? `<div style="font-size:11px;color:#ef4444;margin-top:3px">Missing required staff: ${missing.join(', ')} (Assign in Staff tab!)</div>` : `<div style="font-size:11px;color:#10b981;margin-top:3px">Operational staff filled${ev?.managerBonusActive ? ' · Manager +12% active!' : ''}</div>`}
+            </div>
+          </div>
+        `;
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;';
+        const upBtn = document.createElement('button');
+        upBtn.className = 'btn';
+        upBtn.textContent = owned.level >= def.maxLevel ? 'Max Level' : `Upgrade ($${upCost.toLocaleString()})`;
+        upBtn.onclick = () => this.store.upgradeBusiness(def.id);
+        const restockBtn = document.createElement('button');
+        restockBtn.className = 'btn emerald';
+        restockBtn.textContent = `Restock (${owned.supplyPct.toFixed(0)}%)`;
+        restockBtn.onclick = () => this.store.restockBusiness(def.id);
+        const autoBtn = document.createElement('button');
+        autoBtn.className = 'btn dark';
+        autoBtn.textContent = `Auto-Restock: ${owned.autoRestock ? 'ON' : 'OFF'}`;
+        autoBtn.onclick = () => this.store.toggleAutoRestock(def.id);
+        actions.append(upBtn, restockBtn, autoBtn);
+        card.appendChild(actions);
+      }
+      body.appendChild(card);
+    }
+  }
+
+  private renderEmployees(body: HTMLElement): void {
+    const info = document.createElement('div');
+    info.className = 'card';
+    info.innerHTML = `<div style="font-size:12px;color:#94a3b8"><strong style="color:#f5b942">Operational Staffing Rule:</strong> Managers (+12% bonus with &gt;= 2 operational staff) <strong>cannot</strong> replace Cashiers, Chefs, or Engineers. Assign every hired worker to an owned business!</div>`;
+    body.appendChild(info);
+
+    // Current Hired Staff
+    if (this.store.state.employees.length > 0) {
+      const ownedList = Object.keys(this.store.state.businesses);
+      for (const emp of this.store.state.employees) {
+        const sal = getEffectiveSalary(emp.roleId, emp.skillLevel);
+        const row = document.createElement('div');
+        row.className = 'card card-row';
+        row.innerHTML = `<div><div style="font-size:13px;font-weight:700">${emp.name}</div><div style="font-size:11px;color:#94a3b8">Wage: $${sal.toFixed(1)}/s · Assigned: <strong style="color:#38bdf8">${emp.businessId ?? 'Unassigned'}</strong></div></div>`;
+        const ctrl = document.createElement('div');
+        ctrl.style.cssText = 'display:flex;gap:6px;align-items:center;';
+        const sel = document.createElement('select');
+        sel.className = 'text-input';
+        const optNone = document.createElement('option');
+        optNone.value = '';
+        optNone.textContent = 'Unassigned';
+        sel.appendChild(optNone);
+        for (const bId of ownedList) {
+          const bDef = BUSINESSES.find((b) => b.id === bId);
+          const opt = document.createElement('option');
+          opt.value = bId;
+          opt.textContent = bDef?.name ?? bId;
+          if (emp.businessId === bId) opt.selected = true;
+          sel.appendChild(opt);
+        }
+        sel.onchange = () => this.store.assignEmployee(emp.uid, sel.value || null);
+        const fire = document.createElement('button');
+        fire.className = 'btn danger';
+        fire.textContent = 'Release';
+        fire.onclick = () => this.store.fireEmployee(emp.uid);
+        ctrl.append(sel, fire);
+        row.appendChild(ctrl);
+        body.appendChild(row);
+      }
+    }
+
+    // Hireable Roles
+    for (const role of EMPLOYEE_ROLES) {
+      const row = document.createElement('div');
+      row.className = 'card card-row';
+      row.innerHTML = `
+        <div>
+          <div style="font-size:13px;font-weight:800">${role.title}</div>
+          <div style="font-size:11px;color:#94a3b8">${role.description} · Wage: $${role.salaryPerSec.toFixed(1)}/s</div>
+        </div>
+      `;
+      const b = document.createElement('button');
+      b.className = 'btn emerald';
+      b.textContent = `Hire ($${role.hireCost.toLocaleString()})`;
+      b.onclick = () => this.store.hireEmployee(role.id);
+      row.appendChild(b);
+      body.appendChild(row);
+    }
+  }
+
+  private renderCareers(body: HTMLElement): void {
+    const activeId = this.store.state.activeCareerId;
+    if (activeId) {
+      const def = CAREERS.find((c) => c.id === activeId)!;
+      const prog = this.store.state.careerProgress[activeId] ?? { rankIndex: 0, shiftsCompleted: 0 };
+      const rank = def.ranks[prog.rankIndex] ?? def.ranks[0];
+      const top = document.createElement('div');
+      top.className = 'card card-row';
+      top.innerHTML = `<div><div style="font-size:14px;font-weight:800;color:#10b981">Active Career: ${def.title}</div><div style="font-size:12px;color:#cbd5e1">Rank: ${rank.name} · Shifts: ${prog.shiftsCompleted} · Pay: $${rank.payPerShift}/shift</div></div>`;
+      const work = document.createElement('button');
+      work.className = 'btn emerald';
+      work.textContent = `Work Shift (+$${rank.payPerShift})`;
+      work.onclick = () => this.store.workCareerShift();
+      top.appendChild(work);
+      body.appendChild(top);
+    }
+
+    const hTitle = document.createElement('div');
+    hTitle.style.cssText = 'font-size:12px;font-weight:800;color:#f5b942;margin-top:4px;';
+    hTitle.textContent = 'SIDE HUSTLES (INSTANT GIG CASH)';
+    body.appendChild(hTitle);
+
+    for (const h of SIDE_HUSTLES) {
+      const row = document.createElement('div');
+      row.className = 'card card-row';
+      row.innerHTML = `<div><div style="font-size:13px;font-weight:700">${h.title}</div><div style="font-size:11px;color:#94a3b8">${h.description}</div></div>`;
+      const b = document.createElement('button');
+      b.className = 'btn gold';
+      b.textContent = `Complete (+$${h.basePay})`;
+      b.onclick = () => this.store.doSideHustle(h.id);
+      row.appendChild(b);
+      body.appendChild(row);
+    }
+
+    const cTitle = document.createElement('div');
+    cTitle.style.cssText = 'font-size:12px;font-weight:800;color:#38bdf8;margin-top:6px;';
+    cTitle.textContent = '6 PLAYABLE CAREERS (5 RANKS EACH)';
+    body.appendChild(cTitle);
+
+    for (const c of CAREERS) {
+      const row = document.createElement('div');
+      row.className = 'card card-row';
+      row.innerHTML = `<div><div style="font-size:13px;font-weight:700">${c.title}</div><div style="font-size:11px;color:#94a3b8">${c.sector} · Entry: ${c.ranks[0].name} ($${c.ranks[0].payPerShift}/shift) -> Top: $${c.ranks[4].payPerShift}/shift</div></div>`;
+      const b = document.createElement('button');
+      b.className = activeId === c.id ? 'btn dark' : 'btn';
+      b.textContent = activeId === c.id ? 'Current Career' : 'Apply';
+      b.onclick = () => this.store.applyCareer(c.id);
+      row.appendChild(b);
+      body.appendChild(row);
+    }
+  }
+
+  private renderBankHousing(body: HTMLElement): void {
+    const st = this.store.state;
+    const bankCard = document.createElement('div');
+    bankCard.className = 'card';
+    bankCard.innerHTML = `
+      <div style="font-size:14px;font-weight:800;color:#38bdf8;margin-bottom:6px">AVERON Central Bank</div>
+      <div style="font-size:12px;margin-bottom:8px">Cash on Hand: <strong style="color:#10b981">${formatCurrency(st.cash)}</strong> · Bank Account: <strong style="color:#38bdf8">${formatCurrency(st.bankBalance)}</strong></div>
+    `;
+    const bRow = document.createElement('div');
+    bRow.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;';
+    const mk = (t: string, c: string, fn: () => void) => {
+      const b = document.createElement('button');
+      b.className = `btn ${c}`;
+      b.textContent = t;
+      b.onclick = fn;
+      return b;
+    };
+    bRow.append(
+      mk('Deposit $250', 'emerald', () => this.store.depositBank(250)),
+      mk('Deposit All Cash', 'emerald', () => this.store.depositBank(st.cash)),
+      mk('Withdraw $250', 'gold', () => this.store.withdrawBank(250)),
+      mk('Withdraw All Bank', 'gold', () => this.store.withdrawBank(st.bankBalance)),
+      mk('Hardship Grant (+$250)', 'dark', () => this.store.claimHardshipGrant())
+    );
+    bankCard.appendChild(bRow);
+    body.appendChild(bankCard);
+
+    for (const h of HOUSING) {
+      const owned = Boolean(st.housing.ownedHomes[h.id]);
+      const current = st.housing.currentHomeId === h.id;
+      const row = document.createElement('div');
+      row.className = 'card card-row';
+      row.innerHTML = `<div><div style="font-size:13px;font-weight:800">${h.name} ${current ? '<span style="color:#10b981">(Current Home)</span>' : ''}</div><div style="font-size:11px;color:#94a3b8">${h.description}</div></div>`;
+      const btns = document.createElement('div');
+      btns.style.cssText = 'display:flex;gap:6px;';
+      if (!current) {
+        const rb = document.createElement('button');
+        rb.className = 'btn dark';
+        rb.textContent = h.rentPerCycle === 0 ? 'Move In (Free)' : `Rent ($${h.rentPerCycle})`;
+        rb.onclick = () => this.store.rentHousing(h.id);
+        btns.appendChild(rb);
+      }
+      if (h.canBuy && !owned) {
+        const bb = document.createElement('button');
+        bb.className = 'btn gold';
+        bb.textContent = `Buy ($${h.buyPrice.toLocaleString()})`;
+        bb.onclick = () => this.store.buyHousing(h.id);
+        btns.appendChild(bb);
+      } else if (owned) {
+        const tag = document.createElement('span');
+        tag.style.cssText = 'font-size:11px;color:#f5b942;font-weight:800;padding:6px;';
+        tag.textContent = 'OWNED';
+        btns.appendChild(tag);
+      }
+      row.appendChild(btns);
+      body.appendChild(row);
+    }
+  }
+
+  private renderRelationships(body: HTMLElement): void {
+    for (const npc of NPCS) {
+      const rel = this.store.state.relationships[npc.id] ?? { affinity: 15, stage: 'Acquaintance', interactions: 0 };
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `
+        <div class="card-row">
+          <div>
+            <div style="font-size:14px;font-weight:800;color:${npc.accentHex}">${npc.name} <span style="font-size:11px;color:#94a3b8">· ${npc.occupation}</span></div>
+            <div style="font-size:11px;color:#cbd5e1;margin-top:2px">${npc.bio}</div>
+            <div style="font-size:11px;color:#f5b942;margin-top:4px">Stage: <strong>${rel.stage}</strong> · Affinity: ${rel.affinity}/100</div>
+          </div>
+        </div>
+      `;
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;';
+      const mk = (t: string, c: string, fn: () => void) => {
+        const b = document.createElement('button');
+        b.className = `btn ${c}`;
+        b.textContent = t;
+        b.onclick = fn;
+        return b;
+      };
+      row.append(
+        mk('Chat (Free)', 'dark', () => this.store.interactNpc(npc.id, 'chat')),
+        mk('Coffee ($25)', 'emerald', () => this.store.interactNpc(npc.id, 'coffee')),
+        mk('Dinner Date ($120)', '', () => this.store.interactNpc(npc.id, 'date')),
+        mk('Propose ($1,500)', 'gold', () => this.store.interactNpc(npc.id, 'propose'))
+      );
+      card.appendChild(row);
+      body.appendChild(card);
+    }
+  }
+
+  private renderSave(body: HTMLElement): void {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `<div style="font-size:13px;font-weight:700;margin-bottom:6px">Automatic Local Persistence</div><div style="font-size:11px;color:#94a3b8;margin-bottom:10px">AVERON automatically saves your Cash, Bank, Businesses, Staff, Stock Portfolio, and Relationships to your computer. You can also download or restore a JSON backup below.</div>`;
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;';
+
+    const dlBtn = document.createElement('button');
+    dlBtn.className = 'btn emerald';
+    dlBtn.textContent = 'Download Save Backup (.json)';
+    dlBtn.onclick = () => {
+      const blob = new Blob([this.store.exportSaveJson()], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'averon-save-backup.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    const resetBtn = document.createElement('button');
+    resetBtn.className = 'btn danger';
+    resetBtn.textContent = 'Reset to Fresh $1,000 Profile';
+    resetBtn.onclick = () => this.store.resetSave();
+
+    row.append(dlBtn, resetBtn);
+    card.appendChild(row);
+    body.appendChild(card);
+  }
+}
