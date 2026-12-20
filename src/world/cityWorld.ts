@@ -69,11 +69,17 @@ export interface CameraShot {
   clockOverride?: number;
 }
 
+const FOUNTAIN_X = -8;
+const FOUNTAIN_Z = -28;
+const FOUNTAIN_CORE = 420;
+const FOUNTAIN_RING = 640;
+const FOUNTAIN_PARTICLES = 1400;
+
 export const REFERENCE_SHOTS: CameraShot[] = [
-  { id: 'HERO', label: 'HERO (Sunset Plaza)', pos: new THREE.Vector3(-42, 4.8, 22), lookAt: new THREE.Vector3(-10, 5.5, -20), clockOverride: 17.65 },
-  { id: 'PLAZA', label: 'PLAZA (Bench & Fountain)', pos: new THREE.Vector3(-26, 3.2, 16), lookAt: new THREE.Vector3(-8, 3.6, -18), clockOverride: 17.65 },
+  { id: 'HERO', label: 'HERO (Sunset Plaza)', pos: new THREE.Vector3(0, 5.2, 12), lookAt: new THREE.Vector3(-8, 9, -40), clockOverride: 17.65 },
+  { id: 'PLAZA', label: 'PLAZA (Bench & Fountain)', pos: new THREE.Vector3(-14, 3.0, 2), lookAt: new THREE.Vector3(-8, 6.5, -30), clockOverride: 17.65 },
   { id: 'OVERLOOK', label: 'OVERLOOK (360° City)', pos: new THREE.Vector3(-78, 42, 68), lookAt: new THREE.Vector3(0, 8, -28), clockOverride: 17.65 },
-  { id: 'NIGHT', label: 'NIGHT (Neon Skyline)', pos: new THREE.Vector3(-42, 4.8, 22), lookAt: new THREE.Vector3(-10, 5.5, -20), clockOverride: 21.3 },
+  { id: 'NIGHT', label: 'NIGHT (Neon Skyline)', pos: new THREE.Vector3(0, 5.2, 12), lookAt: new THREE.Vector3(-8, 9, -40), clockOverride: 21.3 },
 ];
 
 export class CityWorld {
@@ -585,19 +591,27 @@ export class CityWorld {
   }
 
   private buildFountainAndCafeTerrace(): void {
-    const fx = -8;
-    const fz = -28;
+    const fx = FOUNTAIN_X;
+    const fz = FOUNTAIN_Z;
     const stoneMat = new THREE.MeshStandardMaterial({ color: '#d8dee8', roughness: 0.22, metalness: 0.14 });
+    const darkStoneMat = new THREE.MeshStandardMaterial({ color: '#8b97a8', roughness: 0.3, metalness: 0.18 });
+    const glowRing = new THREE.MeshBasicMaterial({ color: '#7dd3fc' });
 
-    const outerBasin = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 9.2, 1.3, 28), stoneMat);
-    outerBasin.position.set(fx, 0.8, fz);
+    // Tier 1: wide lower basin with a lit rim
+    const outerBasin = new THREE.Mesh(new THREE.CylinderGeometry(9.6, 10.2, 1.6, 40), stoneMat);
+    outerBasin.position.set(fx, 0.9, fz);
     outerBasin.castShadow = true;
     outerBasin.receiveShadow = true;
     this.scene.add(outerBasin);
     this.addSolidBox(outerBasin);
 
+    const rimGlow = new THREE.Mesh(new THREE.TorusGeometry(9.7, 0.12, 8, 64), glowRing);
+    rimGlow.rotation.x = Math.PI / 2;
+    rimGlow.position.set(fx, 1.72, fz);
+    this.scene.add(rimGlow);
+
     const waterDisc = new THREE.Mesh(
-      new THREE.CylinderGeometry(7.8, 7.8, 0.25, 28),
+      new THREE.CylinderGeometry(9.0, 9.0, 0.25, 40),
       new THREE.MeshStandardMaterial({
         color: '#38bdf8',
         emissive: '#0ea5e9',
@@ -606,36 +620,82 @@ export class CityWorld {
         metalness: 0.45,
       })
     );
-    waterDisc.position.set(fx, 1.38, fz);
+    waterDisc.position.set(fx, 1.62, fz);
     this.scene.add(waterDisc);
 
-    const innerTier = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 4.0, 2.2, 20), stoneMat);
-    innerTier.position.set(fx, 2.2, fz);
-    this.scene.add(innerTier);
+    // Tier 2: mid pedestal and bowl
+    const midStem = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.6, 1.8, 24), darkStoneMat);
+    midStem.position.set(fx, 2.5, fz);
+    this.scene.add(midStem);
+    const midBowl = new THREE.Mesh(new THREE.CylinderGeometry(5.4, 3.6, 0.9, 32), stoneMat);
+    midBowl.position.set(fx, 3.5, fz);
+    midBowl.castShadow = true;
+    this.scene.add(midBowl);
+    const midWater = new THREE.Mesh(
+      new THREE.CylinderGeometry(4.9, 4.9, 0.12, 32),
+      new THREE.MeshStandardMaterial({ color: '#7dd3fc', emissive: '#38bdf8', emissiveIntensity: 1.0, roughness: 0.05, metalness: 0.4 })
+    );
+    midWater.position.set(fx, 3.9, fz);
+    this.scene.add(midWater);
 
-    const fLight = new THREE.PointLight('#38bdf8', 24, 34);
-    fLight.position.set(fx, 4.2, fz);
+    // Tier 3: slim top pedestal and bowl (the tall jet fires from here)
+    const topStem = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.1, 1.8, 16), darkStoneMat);
+    topStem.position.set(fx, 4.8, fz);
+    this.scene.add(topStem);
+    const topBowl = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 1.4, 0.55, 24), stoneMat);
+    topBowl.position.set(fx, 5.85, fz);
+    this.scene.add(topBowl);
+
+    // Blue-white underwater / uplights
+    const fLight = new THREE.PointLight('#38bdf8', 34, 46);
+    fLight.position.set(fx, 5.0, fz);
     this.scene.add(fLight);
     this.nightLights.push(fLight);
+    const fLightLow = new THREE.PointLight('#e0f2fe', 14, 30);
+    fLightLow.position.set(fx, 2.4, fz + 3);
+    this.scene.add(fLightLow);
+    this.nightLights.push(fLightLow);
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2;
+      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 8), glowRing);
+      lamp.position.set(fx + Math.cos(ang) * 8.6, 1.9, fz + Math.sin(ang) * 8.6);
+      this.scene.add(lamp);
+    }
 
-    // Fountain Water Particles
-    const count = 280;
+    // Fountain water: soft round droplets (tall central jet, ring of jets, outer arcing spray)
+    const dropCanvas = document.createElement('canvas');
+    dropCanvas.width = dropCanvas.height = 64;
+    const dctx = dropCanvas.getContext('2d')!;
+    const grad = dctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.35, 'rgba(186,230,253,0.75)');
+    grad.addColorStop(1, 'rgba(125,211,252,0)');
+    dctx.fillStyle = grad;
+    dctx.fillRect(0, 0, 64, 64);
+    const dropTex = new THREE.CanvasTexture(dropCanvas);
+
+    const count = FOUNTAIN_PARTICLES;
     const positions = new Float32Array(count * 3);
     this.fountainVelocities = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) this.resetFountainParticle(i, positions);
+    for (let i = 0; i < count; i++) {
+      this.resetFountainParticle(i, positions);
+      positions[i * 3 + 1] = 3 + Math.random() * 10;
+    }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     this.fountainParticles = new THREE.Points(
       geo,
       new THREE.PointsMaterial({
-        color: '#bae6fd',
-        size: 0.44,
+        color: '#e0f2fe',
+        map: dropTex,
+        size: 0.55,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.6,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
+    this.fountainParticles.frustumCulled = false;
     this.scene.add(this.fountainParticles);
 
     // Outdoor Cafe Terrace with Umbrellas, Bistro Tables & Warm Glowing String Bulbs!
@@ -689,15 +749,42 @@ export class CityWorld {
   }
 
   private resetFountainParticle(i: number, pos: Float32Array): void {
-    const isCore = i < 95;
     const angle = Math.random() * Math.PI * 2;
-    const r = isCore ? Math.random() * 0.6 : 2.6 + Math.random() * 0.6;
-    pos[i * 3] = -8 + Math.cos(angle) * r;
-    pos[i * 3 + 1] = isCore ? 3.2 : 1.7;
-    pos[i * 3 + 2] = -28 + Math.sin(angle) * r;
-    this.fountainVelocities[i * 3] = Math.cos(angle) * (isCore ? 1.2 : 2.2);
-    this.fountainVelocities[i * 3 + 1] = isCore ? 8.8 + Math.random() * 3.5 : 5.4 + Math.random() * 2.2;
-    this.fountainVelocities[i * 3 + 2] = Math.sin(angle) * (isCore ? 1.2 : 2.2);
+    const v = this.fountainVelocities;
+    let r = 0;
+    let y = 6.0;
+    let hSpeed = 0;
+    let up = 0;
+    let dirAngle = angle;
+    if (i < FOUNTAIN_CORE) {
+      // Tall central jet
+      r = Math.random() * 0.35;
+      y = 6.1;
+      hSpeed = Math.random() * 0.9;
+      up = 15.5 + Math.random() * 2.5;
+    } else if (i < FOUNTAIN_CORE + FOUNTAIN_RING) {
+      // Ring of 8 medium jets around the mid bowl
+      const jet = i % 8;
+      dirAngle = (jet / 8) * Math.PI * 2 + Math.random() * 0.12;
+      r = 3.4;
+      y = 4.2;
+      hSpeed = 2.4 + Math.random() * 0.8;
+      up = 11 + Math.random() * 2.4;
+    } else {
+      // Outer ring of low arcing jets that land in the lower basin
+      const jet = i % 14;
+      dirAngle = (jet / 14) * Math.PI * 2 + Math.random() * 0.1;
+      r = 6.8;
+      y = 2.0;
+      hSpeed = -1.9 - Math.random() * 0.6;
+      up = 7.5 + Math.random() * 1.6;
+    }
+    pos[i * 3] = FOUNTAIN_X + Math.cos(dirAngle) * r;
+    pos[i * 3 + 1] = y;
+    pos[i * 3 + 2] = FOUNTAIN_Z + Math.sin(dirAngle) * r;
+    v[i * 3] = Math.cos(dirAngle) * hSpeed;
+    v[i * 3 + 1] = up;
+    v[i * 3 + 2] = Math.sin(dirAngle) * hSpeed;
   }
 
   private buildStreetFurnitureAndTrees(): void {
@@ -1563,7 +1650,7 @@ export class CityWorld {
       arr[i * 3] += this.fountainVelocities[i * 3] * clampedDt;
       arr[i * 3 + 1] += this.fountainVelocities[i * 3 + 1] * clampedDt;
       arr[i * 3 + 2] += this.fountainVelocities[i * 3 + 2] * clampedDt;
-      if (arr[i * 3 + 1] < 1.3) this.resetFountainParticle(i, arr);
+      if (arr[i * 3 + 1] < 1.7) this.resetFountainParticle(i, arr);
     }
     posAttr.needsUpdate = true;
 
