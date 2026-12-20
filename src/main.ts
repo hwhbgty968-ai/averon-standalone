@@ -6,9 +6,19 @@ import { AppUI } from './ui/appUI';
 const canvasRoot = document.getElementById('canvas-root')!;
 const uiRoot = document.getElementById('ui-root')!;
 
-const store = new GameStore();
-const world = new CityWorld(canvasRoot);
-const ui = new AppUI(uiRoot, store, world);
+let store: GameStore;
+let world: CityWorld;
+let ui: AppUI;
+
+try {
+  store = new GameStore();
+  world = new CityWorld(canvasRoot);
+  ui = new AppUI(uiRoot, store, world);
+} catch (err) {
+  const msg = err instanceof Error ? err.message : String(err);
+  uiRoot.innerHTML = `<div style="position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#081020;color:#f8fafc;font-family:system-ui,sans-serif;padding:24px;pointer-events:auto;"><div style="max-width:460px;background:#0f172a;border:1px solid #334155;border-radius:14px;padding:20px;"><h2 style="margin:0 0 8px;color:#38bdf8;">AVERON Graphics Startup Issue</h2><p style="margin:0 0 12px;color:#cbd5e1;font-size:14px;">Your browser could not start the 3D WebGL context: ${msg}</p><p style="margin:0;color:#94a3b8;font-size:13px;">Try refreshing the page, closing heavy tabs, or enabling Hardware Acceleration in Safari Settings.</p></div></div>`;
+  throw err;
+}
 
 // Smoothly moving 24-hour day-night cycle (~20 real sec per in-game hour = 8-min full day)
 const CLOCK_SPEED_HRS_PER_SEC = 0.05;

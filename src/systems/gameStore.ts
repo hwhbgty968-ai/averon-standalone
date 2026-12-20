@@ -28,7 +28,8 @@ import type {
 
 const SAVE_KEY = 'averon_standalone_save_v1';
 
-type Listener = () => void;
+export type StoreUpdateReason = 'tick' | 'action' | 'market';
+type Listener = (reason: StoreUpdateReason) => void;
 type ToastListener = (toast: ToastMessage) => void;
 
 function createDefaultState(): PlayerState {
@@ -188,8 +189,8 @@ export class GameStore {
     return () => this.toastListeners.delete(fn);
   }
 
-  private emit(): void {
-    for (const fn of this.listeners) fn();
+  private emit(reason: StoreUpdateReason = 'action'): void {
+    for (const fn of this.listeners) fn(reason);
   }
 
   public toast(title: string, message: string, kind: ToastKind = 'info'): void {
@@ -324,7 +325,7 @@ export class GameStore {
     if (changed || this.wageTickCounter % 10 === 0) {
       this.save();
     }
-    this.emit();
+    this.emit('tick');
   }
 
   /** Called every 15 seconds by main loop */
@@ -402,7 +403,7 @@ export class GameStore {
     }
 
     this.save();
-    this.emit();
+    this.emit('market');
   }
 
   // ---- BUSINESSES & STAFFING ----

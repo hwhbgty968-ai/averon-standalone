@@ -5,7 +5,6 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import type { QualityPreset } from '../systems/types';
 import {
   createEnvironmentEquirectTexture,
-  createLeafClusterTexture,
   createSignTexture,
   createSkyscraperFacadeTextures,
   createStonePavingTexture,
@@ -80,13 +79,13 @@ export class CityWorld {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private composer: EffectComposer;
-  private bloomPass: UnrealBloomPass;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
 
   // Real PMREM Environment Reflection Maps (makes metallic cars & glass towers reflect the sky!)
-  private envGolden: THREE.Texture;
-  private envDay: THREE.Texture;
-  private envNight: THREE.Texture;
+  private envGolden: THREE.Texture | null = null;
+  private envDay: THREE.Texture | null = null;
+  private envNight: THREE.Texture | null = null;
   private activeEnvMode: 'golden' | 'day' | 'night' | null = null;
 
   private sunLight: THREE.DirectionalLight;
@@ -104,16 +103,13 @@ export class CityWorld {
   private fountainParticles!: THREE.Points;
   private fountainVelocities: Float32Array = new Float32Array(0);
 
-  // Leaf cluster textures (cached once)
-  private leafTextures: Record<'oak' | 'maple' | 'blossom' | 'evergreen', THREE.CanvasTexture>;
-
   // Animated Third-Person Player Avatar
   private playerGroup: THREE.Group;
   private playerLA!: THREE.Mesh;
   private playerRA!: THREE.Mesh;
   private playerLL!: THREE.Mesh;
   private playerRL!: THREE.Mesh;
-  private playerPos = new THREE.Vector3(-32, 0.32, 18);
+  private playerPos = new THREE.Vector3(-28, 0.32, 19.5);
   private playerYaw = Math.PI;
   private playerVelY = 0;
 
@@ -139,57 +135,66 @@ export class CityWorld {
   private lastMouseX = 0;
   private lastMouseY = 0;
 
-  private quality: QualityPreset = 'High';
+  private quality: QualityPreset = 'Med';
   private activeShotIdx = -1;
   private simTime = 0;
 
   constructor(container: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default' });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(1);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.24;
     container.appendChild(this.renderer.domElement);
 
+    // Guard against Safari WebGL context loss so the canvas recovers cleanly
+    this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+    });
+
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2('#c47c72', 0.0018);
 
     this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.3, 950);
 
-    // Pre-generate real PMREM environment reflection maps for Golden Hour, Day & Night!
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    pmrem.compileEquirectangularShader();
-    const eqG = createEnvironmentEquirectTexture('golden');
-    const eqD = createEnvironmentEquirectTexture('day');
-    const eqN = createEnvironmentEquirectTexture('night');
-    this.envGolden = pmrem.fromEquirectangular(eqG).texture;
-    this.envDay = pmrem.fromEquirectangular(eqD).texture;
-    this.envNight = pmrem.fromEquirectangular(eqN).texture;
-    eqG.dispose();
-    eqD.dispose();
-    eqN.dispose();
-    pmrem.dispose();
+    // Pre-generate real PMREM environment reflection maps (wrapped in try/catch for Safari GPU safety)
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      pmrem.compileEquirectangularShader();
+      const eqG = createEnvironmentEquirectTexture('golden');
+      const eqD = createEnvironmentEquirectTexture('day');
+      const eqN = createEnvironmentEquirectTexture('night');
+      this.envGolden = pmrem.fromEquirectangular(eqG).texture;
+      this.envDay = pmrem.fromEquirectangular(eqD).texture;
+      this.envNight = pmrem.fromEquirectangular(eqN).texture;
+      eqG.dispose();
+      eqD.dispose();
+      eqN.dispose();
+      pmrem.dispose();
+    } catch {
+      this.envGolden = null;
+      this.envDay = null;
+      this.envNight = null;
+    }
 
-    // Cached alpha-cutout painted leaf textures
-    this.leafTextures = {
-      oak: createLeafClusterTexture(['#265c30', '#387d44', '#54a258']),
-      maple: createLeafClusterTexture(['#b84a20', '#de7a2e', '#f2aa44']),
-      blossom: createLeafClusterTexture(['#d67c96', '#ebabc0', '#fad2de']),
-      evergreen: createLeafClusterTexture(['#1b4628', '#275e36', '#387a46']),
-    };
-
-    // Post-processing with UnrealBloom for crisp neon, headlights & water highlights
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(window.innerWidth, window.innerHeight),
-      0.46,
-      0.42,
-      0.80
-    );
-    this.composer.addPass(this.bloomPass);
+    // Optional Post-processing with UnrealBloom (used only on High quality; safely falls back to direct render)
+    try {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(window.innerWidth, window.innerHeight),
+        0.42,
+        0.38,
+        0.82
+      );
+      this.bloomPass.enabled = false;
+      this.composer.addPass(this.bloomPass);
+    } catch {
+      this.composer = null;
+      this.bloomPass = null;
+    }
 
     // Dynamic Gradient Sky Dome
     this.skyMat = new THREE.ShaderMaterial({
@@ -231,7 +236,7 @@ export class CityWorld {
 
     this.sunLight = new THREE.DirectionalLight('#ffb570', 3.0);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 360;
     const d = 140;
@@ -239,7 +244,7 @@ export class CityWorld {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.bias = -0.0005;
     this.scene.add(this.sunLight);
 
     this.hemiLight = new THREE.HemisphereLight('#9ab8f2', '#3a4660', 1.15);
@@ -539,8 +544,10 @@ export class CityWorld {
     const beaconMat = new THREE.MeshBasicMaterial({ color: '#ef4444' });
     const podiumMat = new THREE.MeshStandardMaterial({ color: '#3b4456', roughness: 0.65 });
 
-    skylineSpecs.forEach((sp, i) => {
-      const { map, emissiveMap } = createSkyscraperFacadeTextures(i + 11, sp.tone, 7, Math.max(10, Math.round(sp.h / 7)));
+    // Cache 4 shared skyscraper facade materials (cuts VRAM by ~80% & prevents Safari WebGL startup freeze!)
+    const sharedFacadeTones = ['#1e3556', '#2d3b4e', '#22454c', '#263448'];
+    const sharedSkylineMats = sharedFacadeTones.map((tone, idx) => {
+      const { map, emissiveMap } = createSkyscraperFacadeTextures(idx + 11, tone, 7, 14);
       const mat = new THREE.MeshStandardMaterial({
         map,
         emissiveMap,
@@ -551,6 +558,11 @@ export class CityWorld {
         envMapIntensity: 1.3,
       });
       this.windowMaterials.push(mat);
+      return mat;
+    });
+
+    skylineSpecs.forEach((sp, i) => {
+      const mat = sharedSkylineMats[i % sharedSkylineMats.length];
 
       const mainH = sp.h * 0.84;
       const shaft = new THREE.Mesh(new THREE.BoxGeometry(sp.w, mainH, sp.d), mat);
@@ -809,24 +821,25 @@ export class CityWorld {
     trunk.castShadow = true;
     grp.add(trunk);
 
-    const leafMat = new THREE.MeshStandardMaterial({
-      map: this.leafTextures[species],
-      alphaTest: 0.35,
-      side: THREE.DoubleSide,
-      roughness: 0.82,
-    });
+    const palettes: Record<typeof species, [string, string]> = {
+      oak: ['#286434', '#3f8c4d'],
+      maple: ['#c45022', '#e88a35'],
+      blossom: ['#de86a2', '#f7c2d4'],
+      evergreen: ['#1b4a2a', '#2c6b3d'],
+    };
+    const [darkHex, lightHex] = palettes[species];
+    const matDark = new THREE.MeshStandardMaterial({ color: darkHex, roughness: 0.84, flatShading: true });
+    const matLight = new THREE.MeshStandardMaterial({ color: lightHex, roughness: 0.78, flatShading: true });
 
     if (species === 'evergreen') {
-      for (let t = 0; t < 6; t++) {
-        const s = 5.4 - t * 0.72;
-        const y = 3.2 + t * 1.25;
-        for (let k = 0; k < 2; k++) {
-          const card = new THREE.Mesh(new THREE.PlaneGeometry(s, s * 0.65), leafMat);
-          card.position.set(0, y, 0);
-          card.rotation.y = t * 0.6 + k * (Math.PI / 2);
-          card.rotation.x = 0.22;
-          grp.add(card);
-        }
+      for (let t = 0; t < 5; t++) {
+        const r = 2.8 - t * 0.44;
+        const h = 2.4 - t * 0.14;
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(r, h, 8), t % 2 === 0 ? matDark : matLight);
+        cone.position.y = 3.2 + t * 1.25;
+        cone.rotation.y = t * 0.45;
+        cone.castShadow = true;
+        grp.add(cone);
       }
     } else {
       // Forked organic bark branches
@@ -841,25 +854,23 @@ export class CityWorld {
         grp.add(br);
       }
 
-      // 14 crossed & tilted painted-leaf clusters for rich, airy, realistic foliage!
+      // Layered sculpted foliage clusters (zero alpha-card flicker on Safari!)
       const spots = [
-        [0, 6.7, 0, 5.2],
-        [1.9, 6.2, 1.1, 4.1],
-        [-1.9, 6.3, -1.0, 4.2],
-        [1.4, 6.1, -1.5, 3.8],
-        [-1.5, 6.0, 1.5, 3.9],
-        [0.4, 7.8, -0.6, 4.0],
-        [-0.6, 7.6, 0.8, 3.8],
+        [0, 6.8, 0, 2.35, 1],
+        [1.75, 6.2, 0.95, 1.75, 0],
+        [-1.75, 6.3, -0.9, 1.8, 0],
+        [1.25, 6.1, -1.35, 1.65, 1],
+        [-1.35, 6.0, 1.35, 1.7, 1],
+        [0.35, 7.9, -0.55, 1.6, 1],
+        [-0.55, 7.7, 0.65, 1.5, 0],
       ];
-      spots.forEach(([ox, oy, oz, sz], idx) => {
-        for (let k = 0; k < 2; k++) {
-          const card = new THREE.Mesh(new THREE.PlaneGeometry(sz, sz * 0.82), leafMat);
-          card.position.set(ox, oy, oz);
-          card.rotation.y = idx * 0.8 + k * (Math.PI / 2);
-          card.rotation.x = (idx % 3 - 1) * 0.28;
-          grp.add(card);
-        }
-      });
+      for (const [ox, oy, oz, rad, tone] of spots) {
+        const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(rad, 1), tone === 1 ? matLight : matDark);
+        puff.position.set(ox, oy, oz);
+        puff.scale.set(1.08, 0.86, 1.05);
+        puff.castShadow = true;
+        grp.add(puff);
+      }
     }
 
     this.scene.add(grp);
@@ -1197,7 +1208,7 @@ export class CityWorld {
 
     const el = this.renderer.domElement;
     el.addEventListener('mousedown', (e) => {
-      if (e.button === 0 || e.button === 2) {
+      if (e.target === el && (e.button === 0 || e.button === 2)) {
         this.isDragging = true;
         this.lastMouseX = e.clientX;
         this.lastMouseY = e.clientY;
@@ -1228,7 +1239,7 @@ export class CityWorld {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
-      this.composer.setSize(window.innerWidth, window.innerHeight);
+      if (this.composer) this.composer.setSize(window.innerWidth, window.innerHeight);
     });
   }
 
@@ -1286,9 +1297,11 @@ export class CityWorld {
   public setQuality(q: QualityPreset): void {
     this.quality = q;
     this.renderer.shadowMap.enabled = q !== 'Low';
-    this.bloomPass.enabled = q !== 'Low';
-    this.bloomPass.strength = q === 'High' ? 0.46 : 0.30;
-    this.renderer.setPixelRatio(q === 'High' ? Math.min(window.devicePixelRatio, 2) : q === 'Med' ? 1.25 : 1);
+    if (this.bloomPass) {
+      this.bloomPass.enabled = q === 'High';
+      this.bloomPass.strength = 0.42;
+    }
+    this.renderer.setPixelRatio(q === 'High' ? Math.min(window.devicePixelRatio, 1.5) : 1);
     for (const l of this.nightLights) l.visible = q !== 'Low';
   }
 
@@ -1567,7 +1580,7 @@ export class CityWorld {
     }
     posAttr.needsUpdate = true;
 
-    if (this.quality === 'Low') this.renderer.render(this.scene, this.camera);
-    else this.composer.render();
+    if (this.quality === 'High' && this.composer) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 }

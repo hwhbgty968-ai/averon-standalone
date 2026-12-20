@@ -10,7 +10,7 @@ import {
   STOCKS,
 } from '../systems/catalogs';
 import { formatCurrency, formatRate, getEffectiveSalary, getUpgradeCost } from '../systems/economy';
-import type { GameStore } from '../systems/gameStore';
+import type { GameStore, StoreUpdateReason } from '../systems/gameStore';
 import type { QualityPreset, ToastMessage } from '../systems/types';
 import type { CityWorld } from '../world/cityWorld';
 
@@ -26,7 +26,7 @@ export class AppUI {
   private savedBudgetText = '500';
   private lastBudgetMsg = '';
   private photoMode = false;
-  private qualityIdx = 0;
+  private qualityIdx = 1;
   private readonly qualityLevels: QualityPreset[] = ['High', 'Med', 'Low'];
 
   private hudCash!: HTMLElement;
@@ -51,10 +51,10 @@ export class AppUI {
     this.world = world;
 
     this.mountBase();
-    this.store.subscribe(() => this.refresh());
+    this.store.subscribe((reason) => this.refresh(reason));
     this.store.onToast((t) => this.showToast(t));
     this.bindHotkeys();
-    this.refresh();
+    this.refresh('action');
   }
 
   private mountBase(): void {
@@ -126,7 +126,7 @@ export class AppUI {
     this.shotBtn.onclick = () => this.cycleShot();
     this.gfxBtn = document.createElement('button');
     this.gfxBtn.className = 'mini-btn';
-    this.gfxBtn.textContent = 'GFX: High';
+    this.gfxBtn.textContent = 'GFX: Med';
     this.gfxBtn.onclick = () => this.cycleQuality();
     br.append(this.shotBtn, this.gfxBtn);
     this.hudWrapper.appendChild(br);
@@ -348,7 +348,7 @@ export class AppUI {
     }
   }
 
-  public refresh(): void {
+  public refresh(reason: StoreUpdateReason = 'action'): void {
     const m = this.store.getMetrics();
     this.hudCash.textContent = formatCurrency(this.store.state.cash);
     this.hudProfit.textContent = formatRate(m.profitPerSec);
@@ -357,7 +357,15 @@ export class AppUI {
     this.hudRank.textContent = m.rankName;
     this.updateClockDisplay();
 
-    // Preserve active input focus in custom budget box when refreshing
+    // Never wipe/rebuild open modals on 1-second economy ticks (stops dropdown snap-shut & scroll reset glitches!)
+    if (reason === 'tick') return;
+    if (reason === 'market') {
+      if (this.activePanel === 'Stocks' && document.activeElement?.id !== 'asx-budget-input') {
+        this.renderPanel();
+      }
+      return;
+    }
+
     const focusedBudget = document.activeElement?.id === 'asx-budget-input';
     if (this.activePanel && !focusedBudget) {
       this.renderPanel();
@@ -373,6 +381,7 @@ export class AppUI {
   }
 
   private renderPanel(): void {
+    const prevScroll = this.modalHost.querySelector('.panel-body')?.scrollTop ?? 0;
     this.modalHost.innerHTML = '';
     if (!this.activePanel) return;
 
@@ -411,6 +420,7 @@ export class AppUI {
 
     modal.append(header, body);
     this.modalHost.appendChild(modal);
+    if (prevScroll > 0) body.scrollTop = prevScroll;
   }
 
   private renderStocks(body: HTMLElement): void {

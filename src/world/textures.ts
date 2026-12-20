@@ -189,30 +189,30 @@ export function createLeafClusterTexture(palette: [string, string, string]): THR
 export function createSkyscraperFacadeTextures(
   seed: number,
   baseHex: string,
-  cols = 8,
-  rows = 18
+  cols = 6,
+  rows = 14
 ): { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture } {
-  const [c, ctx] = makeCanvas(512, 1024);
-  const [ec, ectx] = makeCanvas(512, 1024);
+  const [c, ctx] = makeCanvas(256, 512);
+  const [ec, ectx] = makeCanvas(256, 512);
 
   ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, 512, 1024);
+  ctx.fillRect(0, 0, 256, 512);
   ectx.fillStyle = '#000000';
-  ectx.fillRect(0, 0, 512, 1024);
+  ectx.fillRect(0, 0, 256, 512);
 
-  const padX = 20;
-  const padY = 22;
-  const cellW = (512 - padX * 2) / cols;
-  const cellH = (1024 - padY * 2) / rows;
+  const padX = 10;
+  const padY = 11;
+  const cellW = (256 - padX * 2) / cols;
+  const cellH = (512 - padY * 2) / rows;
 
   // Architectural floor spandrels & vertical mullions
   ctx.fillStyle = 'rgba(18, 26, 40, 0.55)';
   for (let r = 0; r <= rows; r++) {
-    ctx.fillRect(0, padY + r * cellH - 4, 512, 8);
+    ctx.fillRect(0, padY + r * cellH - 2, 256, 4);
   }
   ctx.fillStyle = 'rgba(200, 215, 235, 0.16)';
   for (let col = 0; col <= cols; col++) {
-    ctx.fillRect(padX + col * cellW - 2, 0, 4, 1024);
+    ctx.fillRect(padX + col * cellW - 1, 0, 2, 512);
   }
 
   for (let r = 0; r < rows; r++) {
