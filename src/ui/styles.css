@@ -191,11 +191,12 @@ html, body {
   color: #fff;
 }
 
-/* Controls Hint (top-left compact) */
+/* Controls Hint (bottom-left, above the minimap, so it never covers the HUD stat tiles) */
 .controls-hint {
   position: fixed;
-  top: 12px;
+  bottom: 166px;
   left: 14px;
+  max-width: 260px;
   padding: 5px 10px;
   border-radius: 8px;
   background: rgba(10, 16, 30, 0.68);
