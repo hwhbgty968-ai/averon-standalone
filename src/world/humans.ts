@@ -129,7 +129,14 @@ const SKINS = ['#f0cdb2', '#e0b38f', '#c68e66', '#a8714d', '#7a4c32', '#5a3624']
 const HAIRS = ['#16120f', '#3a2618', '#8a6034', '#241c18', '#b88a52', '#58585c'];
 const SHOES = ['#15171c', '#ececf0', '#5a3a26', '#1f3a5f'];
 
-export function buildHuman(idx: number, isPlayer: boolean): Human {
+export interface Uniform {
+  jacket: string;
+  pants: string;
+  hat?: string;
+  stripe?: string;
+}
+
+export function buildHuman(idx: number, isPlayer: boolean, uniform?: Uniform): Human {
   const outer = new THREE.Group();
   const root = new THREE.Group();
   const widthVar = 0.96 + (idx % 4) * 0.025;
@@ -137,12 +144,12 @@ export function buildHuman(idx: number, isPlayer: boolean): Human {
   outer.add(root);
 
   const fem = !isPlayer && idx % 2 === 1;
-  const jacketC = isPlayer ? '#1f3d66' : JACKETS[idx % JACKETS.length];
-  const pantsC = TROUSERS[(idx * 3 + 1) % TROUSERS.length];
+  const jacketC = uniform?.jacket ?? (isPlayer ? '#1f3d66' : JACKETS[idx % JACKETS.length]);
+  const pantsC = uniform?.pants ?? TROUSERS[(idx * 3 + 1) % TROUSERS.length];
   const skinC = SKINS[(idx * 5 + (idx >> 2)) % SKINS.length];
   const hairC = HAIRS[(idx * 7 + 2) % HAIRS.length];
   const shoeC = SHOES[idx % SHOES.length];
-  const shortSleeve = !isPlayer && idx % 3 === 0;
+  const shortSleeve = !uniform && !isPlayer && idx % 3 === 0;
   const jacketStyle = !shortSleeve;
   const lipC = shade(skinC, 0.78);
   const skinShadow = shade(skinC, 0.9);
@@ -277,6 +284,18 @@ export function buildHuman(idx: number, isPlayer: boolean): Human {
     c.translate(0, 1.68, -0.01);
     body.push(paint(c, capM));
     body.push(ell(capM, 0.085, 0.006, 0.07, 0, 1.688, 0.11, 0.05));
+  }
+  if (uniform?.hat) {
+    const hc = clean(new THREE.SphereGeometry(1, 26, 14, 0, Math.PI * 2, 0, 1.75));
+    hc.scale(R * 1.14 * 0.88, R * 1.12, R * 1.14);
+    hc.rotateX(-0.15);
+    hc.translate(0, 1.685, -0.005);
+    body.push(paint(hc, uniform.hat));
+    body.push(ell(uniform.hat, 0.1, 0.007, 0.075, 0, 1.688, 0.1, 0.06));
+  }
+  if (uniform?.stripe) {
+    body.push(loft([[1.2, 0.152 * 1.05, 0.102 * 1.05], [1.245, 0.152 * 1.05, 0.102 * 1.05]], uniform.stripe));
+    body.push(loft([[1.34, 0.172 * 1.05, 0.112 * 1.05], [1.385, 0.172 * 1.05, 0.112 * 1.05]], uniform.stripe));
   }
   const bodyMesh = mesh(body, root);
 

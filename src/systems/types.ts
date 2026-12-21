@@ -177,6 +177,11 @@ export interface LifeState {
   jailSec?: number; // time left on a prison sentence
   wantedSec?: number; // police chase timer
   arrests?: number;
+  carHealth?: number; // 0-100, default 100
+  insured?: boolean; // AVERON Mutual cover
+  lawsuit?: { amount: number; reason: string; sec: number; lawyer: boolean };
+  crashes?: number;
+  lawyerUsed?: boolean;
 }
 
 export interface VenueItem {

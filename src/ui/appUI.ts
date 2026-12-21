@@ -40,6 +40,28 @@ export class AppUI {
   }
   private vitalsEl!: HTMLDivElement;
   private vitalsKey = '';
+  private hurtEl!: HTMLDivElement;
+  private hurtFlash = 0;
+
+  public isPanelOpen(): boolean {
+    return this.activePanel !== null;
+  }
+
+  /** Red flash on impact. strength 0..1 */
+  public flashHurt(strength: number): void {
+    this.hurtFlash = Math.min(1, Math.max(this.hurtFlash, strength));
+    this.hurtEl.style.opacity = String(Math.min(0.9, this.hurtFlash));
+    window.setTimeout(() => {
+      this.hurtFlash = 0;
+      this.updateHurtBase();
+    }, 650);
+  }
+
+  private updateHurtBase(): void {
+    const h = this.store.life.health;
+    this.hurtEl.classList.toggle('low', h < 25);
+    if (this.hurtFlash <= 0) this.hurtEl.style.opacity = h < 25 ? String(0.25 + (25 - h) / 40) : '0';
+  }
   private selectedTicker: string | null = null;
   private savedBudgetText = '500';
   private lastBudgetMsg = '';
@@ -175,7 +197,15 @@ export class AppUI {
       if (isMuted()) setRainSound(0);
       else playSfx('coin');
     };
-    br.append(this.shotBtn, this.gfxBtn, wxBtn, sndBtn);
+    const emBtn = document.createElement('button');
+    emBtn.className = 'mini-btn';
+    emBtn.textContent = 'Emergency';
+    emBtn.style.color = '#fca5a5';
+    emBtn.onclick = () => this.openDialogue('dispatch');
+    this.hurtEl = document.createElement('div');
+    this.hurtEl.className = 'hurt-overlay';
+    document.body.appendChild(this.hurtEl);
+    br.append(this.shotBtn, this.gfxBtn, wxBtn, sndBtn, emBtn);
     this.hudWrapper.appendChild(br);
 
     // Top-left Controls Hint
@@ -989,6 +1019,12 @@ export class AppUI {
       bail: this.store.getBailCost(),
       points: l.licensePoints,
       hour: this.store.clockTime,
+      health: l.health,
+      carHealth: this.store.getCarHealth(),
+      repairCost: this.store.getRepairCost(),
+      insured: !!l.insured,
+      lawsuit: l.lawsuit?.amount ?? 0,
+      medCost: l.insured ? 180 : 450,
     };
   }
 
@@ -1103,6 +1139,55 @@ export class AppUI {
         this.dlg.tree = getTalkTree(key, this.dialogueCtx()) ?? this.dlg.tree;
         next = 'start';
         break;
+      case 'first_aid':
+        this.store.medicalTreatment('first_aid');
+        this.dlg.tree = getTalkTree(key, this.dialogueCtx()) ?? this.dlg.tree;
+        next = 'start';
+        break;
+      case 'hospital':
+        if (this.store.medicalTreatment('hospital')) {
+          this.closeDialogue();
+          return;
+        }
+        next = 'start';
+        break;
+      case 'lawsuit_lawyer':
+        this.store.hireLawyerForSuit();
+        this.dlg.tree = getTalkTree(key, this.dialogueCtx()) ?? this.dlg.tree;
+        next = 'start';
+        break;
+      case 'lawsuit_pay':
+        this.store.payLawsuitDirect();
+        this.dlg.tree = getTalkTree(key, this.dialogueCtx()) ?? this.dlg.tree;
+        next = 'start';
+        break;
+      case 'lawyer_arrest':
+        this.store.lawyerForArrest();
+        this.dlg.tree = getTalkTree(key, this.dialogueCtx()) ?? this.dlg.tree;
+        next = 'start';
+        break;
+      case 'repair':
+        this.store.repairCar();
+        this.world.setCarHealth(this.store.getCarHealth());
+        this.dlg.tree = getTalkTree(key, this.dialogueCtx()) ?? this.dlg.tree;
+        next = 'start';
+        break;
+      case 'insure':
+        this.store.buyInsurance();
+        this.dlg.tree = getTalkTree(key, this.dialogueCtx()) ?? this.dlg.tree;
+        next = 'start';
+        break;
+      case 'call_ambulance':
+        this.closeDialogue();
+        this.world.startCrashScene({ fire: false, injured: true });
+        this.store.toast('Ambulance', 'An ambulance is on its way to you.', 'info');
+        return;
+      case 'open_mechanic':
+        this.openDialogue('mechanic');
+        return;
+      case 'open_lawyer':
+        this.openDialogue('lawyer');
+        return;
       case 'meal':
         this.store.socialAction({ hunger: 30, mood: -2, label: 'Prison stew' });
         break;
@@ -1166,14 +1251,16 @@ export class AppUI {
 
   private updateVitals(): void {
     const l = this.store.life;
+    this.updateHurtBase();
     const chips = this.store.getStatusChips();
-    const key = [l.hunger, l.energy, l.health, l.mood].map((v) => Math.round(v)).join(',') + chips.map((c) => c.label).join('|');
+    const key = [l.hunger, l.energy, l.health, l.mood, l.carHealth ?? 100].map((v) => Math.round(v)).join(',') + (l.lawsuit ? 'L' + l.lawsuit.sec : '') + chips.map((c) => c.label).join('|');
     if (key === this.vitalsKey) return;
     this.vitalsKey = key;
     const bar = (label: string, v: number, col: string) =>
       `<div class="vbar"><span>${label}</span><i><b style="width:${Math.max(0, Math.min(100, v))}%;background:${col}"></b></i></div>`;
     this.vitalsEl.innerHTML =
-      bar('Food', l.hunger, '#f59e0b') + bar('Energy', l.energy, '#38bdf8') + bar('Health', l.health, '#ef4444') + bar('Mood', l.mood, '#a78bfa') +
+      bar('Food', l.hunger, '#f59e0b') + bar('Energy', l.energy, '#38bdf8') + bar('Health', l.health, '#ef4444') + bar('Mood', l.mood, '#a78bfa') + bar('Car', l.carHealth ?? 100, (l.carHealth ?? 100) < 35 ? '#ef4444' : '#94a3b8') +
+      (l.lawsuit ? `<div class="vchips"><em class="bad">LAWSUIT $${l.lawsuit.amount.toLocaleString()} (${l.lawsuit.sec}s)</em></div>` : '') +
       `<div class="vchips">${chips.map((c) => `<em class="${c.kind}">${c.label}</em>`).join('')}</div>`;
     // Drunk screen effect (blur + hue wobble), reset when sober
     const t = l.tipsy;

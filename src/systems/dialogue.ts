@@ -6,6 +6,12 @@ export interface DialogueCtx {
   bail: number;
   points: number;
   hour: number;
+  health: number;
+  carHealth: number;
+  repairCost: number;
+  insured: boolean;
+  lawsuit: number; // amount, 0 = none
+  medCost: number;
 }
 
 export interface DialogueChoice {
@@ -159,6 +165,11 @@ export function getTalkTree(key: string, ctx: DialogueCtx): DialogueTree | null 
   if (key === 'officer') return officerTree(ctx);
   if (key === 'sergeant') return sergeantTree(ctx);
   if (key === 'guard') return guardTree(ctx);
+  if (key === 'paramedic') return paramedicTree(ctx);
+  if (key === 'firefighter') return firefighterTree(ctx);
+  if (key === 'lawyer') return lawyerTree(ctx);
+  if (key === 'dispatch') return dispatchTree(ctx);
+  if (key === 'mechanic') return mechanicTree(ctx);
   const t = TALKS[key];
   if (!t) return null;
   const tree: DialogueTree = {};
@@ -219,6 +230,98 @@ function sergeantTree(ctx: DialogueCtx): DialogueTree {
   };
 }
 
+function paramedicTree(ctx: DialogueCtx): DialogueTree {
+  return {
+    start: {
+      speaker: 'Paramedic Dana',
+      text: ctx.health < 40 ? "You took a hard knock. Sit down, let me look at you. I'd recommend a full check-up." : "Are you alright? Let me check you over, nothing looks too serious.",
+      choices: [
+        { label: 'Quick first aid (free, +15 health)', action: 'first_aid', next: 'start' },
+        { label: `Full hospital check-up ($${ctx.medCost}, big health boost)`, action: 'hospital', next: 'start' },
+        { label: "I'm fine, thanks.", action: 'close' },
+      ],
+    },
+  };
+}
+
+function firefighterTree(ctx: DialogueCtx): DialogueTree {
+  return {
+    start: {
+      speaker: 'Firefighter Cole',
+      text: 'Fire is out. Nobody else was hurt. Please keep clear of the vehicle until it cools down.',
+      choices: [
+        { label: 'Thank you so much.', next: 'thanks' },
+        { label: 'Is the car salvageable?', next: 'car' },
+      ],
+    },
+    thanks: { speaker: 'Firefighter Cole', text: "All in a day's work. Drive carefully out there.", choices: [bye] },
+    car: {
+      speaker: 'Firefighter Cole',
+      text: ctx.carHealth <= 0 ? "Honestly? That's a write-off. A mechanic can rebuild it, but it will cost." : `It's at ${Math.round(ctx.carHealth)}%. A mechanic can fix it up.`,
+      choices: [{ label: 'Thanks.', action: 'close' }],
+    },
+  };
+}
+
+function lawyerTree(ctx: DialogueCtx): DialogueTree {
+  const choices: DialogueChoice[] = [];
+  if (ctx.lawsuit > 0) {
+    choices.push({ label: `Fight the $${ctx.lawsuit.toLocaleString()} lawsuit ($700 retainer)`, action: 'lawsuit_lawyer', next: 'start' });
+    choices.push({ label: `Just pay it ($${ctx.lawsuit.toLocaleString()})`, action: 'lawsuit_pay', next: 'start' });
+  }
+  if (ctx.jailSec > 0) choices.push({ label: 'Get my sentence cut ($900)', action: 'lawyer_arrest', next: 'start' });
+  choices.push({ label: 'What can you do for me?', next: 'info' });
+  choices.push({ label: 'Goodbye.', action: 'close' });
+  return {
+    start: {
+      speaker: 'Ms. Reyes (Attorney)',
+      text: ctx.lawsuit > 0 ? `I've read the claim. They want $${ctx.lawsuit.toLocaleString()}. Ignore it and the court adds 50%. How do you want to play this?` : ctx.jailSec > 0 ? 'I hear you are in custody. I can speak to the judge.' : 'Reyes and Partners. No active cases against you right now. Keep it that way.',
+      choices,
+    },
+    info: {
+      speaker: 'Ms. Reyes (Attorney)',
+      text: 'Lawsuits: I take a $700 retainer, then I usually settle for about a third, and sometimes get it thrown out. Criminal cases: $900 and I halve your sentence. Insurance helps with crashes too.',
+      choices: [{ label: 'Understood.', next: 'start' }, bye],
+    },
+  };
+}
+
+function mechanicTree(ctx: DialogueCtx): DialogueTree {
+  return {
+    start: {
+      speaker: 'Joe (Mechanic)',
+      text: ctx.carHealth >= 99 ? 'Your ride looks perfect. Come back when you scratch it.' : `Car is at ${Math.round(ctx.carHealth)}%. ${ctx.carHealth <= 0 ? "It's a wreck, but I can rebuild it. " : ''}Repairs will be $${ctx.repairCost.toLocaleString()}${ctx.insured ? ' (insurance covers 80%)' : ''}.`,
+      choices: [
+        { label: `Repair my car ($${ctx.repairCost.toLocaleString()})`, action: 'repair', next: 'start' },
+        { label: ctx.insured ? 'I am insured already.' : 'Tell me about insurance', next: 'ins' },
+        bye,
+      ],
+    },
+    ins: {
+      speaker: 'Joe (Mechanic)',
+      text: ctx.insured ? 'Good. AVERON Mutual pays 80% of repairs and 60% of hospital bills.' : 'AVERON Mutual: $600 once. Then they pay 80% of repairs, 60% of hospital bills. Worth it if you drive like you do.',
+      choices: ctx.insured ? [{ label: 'Back', next: 'start' }, bye] : [{ label: 'Buy insurance ($600)', action: 'insure', next: 'start' }, { label: 'Back', next: 'start' }, bye],
+    },
+  };
+}
+
+function dispatchTree(ctx: DialogueCtx): DialogueTree {
+  return {
+    start: {
+      speaker: 'Emergency Dispatch',
+      text: 'AVERON emergency services. What do you need?',
+      choices: [
+        { label: 'Ambulance (a medic comes to you)', action: 'call_ambulance' },
+        { label: 'Mechanic: repair or insure my car', next: 'mech' },
+        { label: ctx.lawsuit > 0 ? `Lawyer: I have a $${ctx.lawsuit.toLocaleString()} lawsuit` : 'Lawyer', next: 'law' },
+        { label: 'Never mind.', action: 'close' },
+      ],
+    },
+    mech: { speaker: 'Emergency Dispatch', text: 'Putting you through to Joe.', choices: [{ label: 'Talk to Joe', action: 'open_mechanic' }] },
+    law: { speaker: 'Emergency Dispatch', text: 'Putting you through to Reyes and Partners.', choices: [{ label: 'Talk to Ms. Reyes', action: 'open_lawyer' }] },
+  };
+}
+
 function guardTree(ctx: DialogueCtx): DialogueTree {
   const inCell = ctx.jailSec > 0;
   if (!inCell) {
@@ -232,6 +335,7 @@ function guardTree(ctx: DialogueCtx): DialogueTree {
       text: `You've got ${ctx.jailSec} seconds left on your sentence. Behave and nothing else will be added.`,
       choices: [
         { label: `Pay bail ($${ctx.bail})`, action: 'bail' },
+        { label: 'Call my lawyer ($900, halves the sentence)', action: 'lawyer_arrest', next: 'start' },
         { label: 'Can I get something to eat?', action: 'meal', next: 'meal' },
         { label: "I'll serve my time.", action: 'close' },
       ],

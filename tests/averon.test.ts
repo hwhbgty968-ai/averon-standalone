@@ -186,4 +186,55 @@ describe('AVERON city life: venues & consequences', () => {
     expect(s.socialAction({ cost: 60, tipsy: 8, label: 'Round' })).toBe(false);
     expect(s.state.cash).toBe(4940);
   });
+
+  it('crashes damage the car and hurt you, bumps do not', () => {
+    const s = fresh();
+    expect(s.applyImpact(15).severity).toBe('none');
+    expect(s.getCarHealth()).toBe(100);
+    const r = s.applyImpact(90);
+    expect(r.severity).not.toBe('none');
+    expect(s.getCarHealth()).toBeLessThan(70);
+    expect(s.life.health).toBeLessThan(100);
+    expect(s.life.crashes).toBe(1);
+  });
+
+  it('repairs cost money and insurance cuts the bill; wrecks need a rebuild', () => {
+    const s = fresh();
+    s.life.carHealth = 50;
+    const full = s.getRepairCost();
+    s.life.insured = true;
+    expect(s.getRepairCost()).toBeLessThan(full);
+    const before = s.state.cash;
+    expect(s.repairCar()).toBe(true);
+    expect(s.getCarHealth()).toBe(100);
+    expect(s.state.cash).toBeLessThan(before);
+    s.life.carHealth = 0;
+    expect(s.isCarWrecked()).toBe(true);
+  });
+
+  it('paramedics heal, lawyers settle lawsuits, ignored lawsuits end in a court judgement', () => {
+    const s = fresh();
+    s.life.health = 20;
+    s.medicalTreatment('first_aid');
+    expect(s.life.health).toBe(35);
+    expect(s.medicalTreatment('hospital')).toBe(true);
+    expect(s.life.health).toBeGreaterThanOrEqual(75);
+    s.life.lawsuit = { amount: 1000, reason: 'test', sec: 150, lawyer: false };
+    expect(s.hireLawyerForSuit()).toBe(true);
+    expect(s.life.lawsuit).toBeUndefined();
+    s.life.lawsuit = { amount: 1000, reason: 'test', sec: 2, lawyer: false };
+    const cash = s.state.cash;
+    s.tickLife({ driving: false, speedKmh: 0 });
+    const ev = s.tickLife({ driving: false, speedKmh: 0 });
+    expect(ev.some((e) => e.type === 'lawsuit_judgement')).toBe(true);
+    expect(s.state.cash).toBeLessThan(cash);
+  });
+
+  it('a lawyer halves a prison sentence', () => {
+    const s = fresh();
+    s.arrest('test');
+    const before = s.life.jailSec ?? 0;
+    expect(s.lawyerForArrest()).toBe(true);
+    expect(s.life.jailSec).toBe(Math.ceil(before / 2));
+  });
 });

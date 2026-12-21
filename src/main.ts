@@ -2,7 +2,7 @@ import './ui/styles.css';
 import { GameStore } from './systems/gameStore';
 import { CityWorld } from './world/cityWorld';
 import { AppUI } from './ui/appUI';
-import { setEngine, unlockAudio } from './systems/audio';
+import { playSfx, setEngine, unlockAudio } from './systems/audio';
 
 for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, () => unlockAudio(), { passive: true });
 
@@ -32,6 +32,34 @@ world.onBusted = () => {
   world.sendToJail();
 };
 store.life.wantedSec = 0;
+world.setCarHealth(store.getCarHealth());
+
+let lawsuitShown = false;
+world.onSceneEvent = (e) => {
+  if (e === 'paramedic_ready') ui.openDialogue('paramedic');
+  else if (e === 'fire_out') {
+    store.fireCalloutFee();
+    if (!ui.isPanelOpen()) ui.openDialogue('firefighter');
+  } else if (e === 'cleared') {
+    if (store.life.lawsuit && !lawsuitShown && !ui.isPanelOpen()) {
+      lawsuitShown = true;
+      ui.openDialogue('lawyer');
+    }
+  }
+};
+
+function handleCrash(kmh: number, preset?: { severity: 'none' | 'minor' | 'major' | 'severe'; fire: boolean; injured: boolean; wrecked: boolean }): void {
+  const r = preset ?? store.applyImpact(kmh);
+  if (r.severity === 'none') return;
+  playSfx('crash');
+  ui.flashHurt(r.severity === 'minor' ? 0.35 : r.severity === 'major' ? 0.65 : 0.9);
+  world.setCarHealth(store.getCarHealth());
+  if (r.severity !== 'minor') {
+    world.haltCar(true);
+    world.startCrashScene({ fire: r.fire, injured: r.injured });
+    lawsuitShown = false;
+  } else world.haltCar(false);
+}
 if ((store.life.jailSec ?? 0) > 0) world.sendToJail();
 
 let lastTime = performance.now();
@@ -67,10 +95,15 @@ function animate(now: number): void {
       }
       if (e.type === 'chase_escaped') world.endChase();
       if (e.type === 'released') world.releaseFromJail();
-      if (e.type === 'crash') world.haltCar();
+      if (e.type === 'crash') handleCrash(0, e.impact);
       if (e.type === 'impound' || e.type === 'blackout') world.haltCar(e.type === 'impound');
     }
     if (store.life.tipsy >= 100 || evs.some((e) => e.type === 'blackout')) blackoutLockSec = 8;
+  }
+
+  {
+    const hit = world.consumeImpact();
+    if (hit > 0) handleCrash(hit);
   }
 
   stockAccum += dt;

@@ -10,6 +10,7 @@ import type { QualityPreset } from '../systems/types';
 import { VENUES } from '../systems/catalogs';
 import { playSfx, setRainSound, setIndoors, startMusic, stopMusic, startSiren, stopSiren, playMurmur } from '../systems/audio';
 import { buildHuman } from './humans';
+import { CrashScene, type SceneEvent } from './crashScene';
 import { buildInterior, type InteriorDef } from './interiors';
 import {
   createEnvironmentEquirectTexture,
@@ -379,6 +380,7 @@ export class CityWorld {
     this.buildTrafficLights();
     this.buildStreetLife();
     this.buildRain();
+    this.crashScene = new CrashScene(this.scene, (e, k) => this.onSceneEvent?.(e, k));
     this.buildAmbientTrafficAndCrowd();
 
     // Animated Player Avatar
@@ -1425,6 +1427,43 @@ export class CityWorld {
 
   public isCarImpounded(): boolean {
     return this.impImpounded;
+  }
+
+  // ---------- Crash scene: impacts, smoke, fire, fire brigade, ambulance ----------
+  private crashScene!: CrashScene;
+  private pendingImpactKmh = 0;
+  private impactCooldown = 0;
+  private carWrecked = false;
+  private carHealthPct = 100;
+  public onSceneEvent: ((e: SceneEvent, kind?: string) => void) | null = null;
+
+  /** Speed (km/h) of a collision since last call, or 0. */
+  public consumeImpact(): number {
+    const v = this.pendingImpactKmh;
+    this.pendingImpactKmh = 0;
+    return v;
+  }
+
+  public setCarHealth(pct: number): void {
+    this.carHealthPct = pct;
+    this.carWrecked = pct <= 0;
+  }
+
+  public isCarWrecked(): boolean {
+    return this.carWrecked;
+  }
+
+  /** Emergency crews arrive at the car (or at the player if on foot). */
+  public startCrashScene(opts: { fire: boolean; injured: boolean }): void {
+    if (!this.crashScene) return;
+    const atCar = this.isDriving || this.playerPos.distanceTo(this.heroCarPos) < 25;
+    const pos = (atCar ? this.heroCarPos : this.playerPos).clone();
+    pos.y = 0;
+    this.crashScene.start({ pos, yaw: atCar ? this.heroCarYaw : this.playerYaw, fire: opts.fire && atCar, injured: opts.injured });
+  }
+
+  public isCrashSceneActive(): boolean {
+    return !!this.crashScene?.active;
   }
 
   public haltCar(forceExit = false): void {
@@ -3148,6 +3187,9 @@ export class CityWorld {
     this.simTime += clampedDt;
     this.updateLightingForClockTime(clockTime);
     this.updateWeather(clampedDt);
+    this.crashScene.setSmoke(this.heroCarPos, this.carHealthPct < 60 ? Math.min(1, (60 - this.carHealthPct) / 50) : 0);
+    this.crashScene.setFirePos(this.heroCarPos);
+    this.crashScene.update(clampedDt, this.simTime);
     this.updateChase(clampedDt);
     if (this.interiorId) {
       this.updateInterior(clampedDt);
@@ -3175,7 +3217,7 @@ export class CityWorld {
         this.updateCine(clampedDt);
       } else if (this.isDriving) {
         // Arcade-smooth supercar driving physics!
-        const lockedDrive = this.impLocked || this.frozen ? 0 : 1;
+        const lockedDrive = this.impLocked || this.frozen || this.carWrecked ? 0 : 1;
         const throttle = lockedDrive * (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
         const steer = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) - (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) + (this.impTipsy > 20 && Math.abs(this.heroCarSpeed) > 3 ? Math.sin(this.simTime * 1.9) * this.impTipsy * 0.012 : 0);
         const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 1.45 : 1.0;
@@ -3200,10 +3242,23 @@ export class CityWorld {
         const dz = Math.cos(this.heroCarYaw) * this.heroCarSpeed * clampedDt;
         const nx = Math.max(-390, Math.min(390, this.heroCarPos.x + dx));
         const nz = Math.max(-240, Math.min(168, this.heroCarPos.z + dz));
+        const spd0 = Math.abs(this.heroCarSpeed);
+        let hit = false;
         if (!this.collidesAt(nx, 0.02, this.heroCarPos.z, 1.35)) this.heroCarPos.x = nx;
-        else this.heroCarSpeed *= -0.2;
+        else {
+          this.heroCarSpeed *= -0.2;
+          hit = true;
+        }
         if (!this.collidesAt(this.heroCarPos.x, 0.02, nz, 1.35)) this.heroCarPos.z = nz;
-        else this.heroCarSpeed *= -0.2;
+        else {
+          this.heroCarSpeed *= -0.2;
+          hit = true;
+        }
+        if (this.impactCooldown > 0) this.impactCooldown -= clampedDt;
+        if (hit && spd0 * 3.8 >= 30 && this.impactCooldown <= 0) {
+          this.pendingImpactKmh = Math.max(this.pendingImpactKmh, spd0 * 3.8);
+          this.impactCooldown = 1.5;
+        }
 
         this.heroCarGroup.position.copy(this.heroCarPos);
         this.heroCarGroup.rotation.y = this.heroCarYaw;

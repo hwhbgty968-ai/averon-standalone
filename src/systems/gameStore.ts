@@ -52,11 +52,22 @@ function createDefaultLife(): LifeState {
     drinksTotal: 0,
     mealsTotal: 0,
     blackouts: 0,
+    carHealth: 100,
+    insured: false,
+    crashes: 0,
   };
 }
 
+export interface CrashImpact {
+  severity: 'none' | 'minor' | 'major' | 'severe';
+  fire: boolean;
+  injured: boolean;
+  wrecked: boolean;
+}
+
 export interface LifeEvent {
-  type: 'police_stop' | 'crash' | 'impound' | 'blackout' | 'released' | 'chase_escaped';
+  impact?: CrashImpact;
+  type: 'police_stop' | 'crash' | 'impound' | 'blackout' | 'released' | 'chase_escaped' | 'lawsuit_judgement';
 }
 
 const clamp = (v: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
@@ -316,6 +327,16 @@ export class GameStore {
     if (l.hangoverSec > 0) l.hangoverSec = Math.max(0, l.hangoverSec - 1);
     if (l.impoundSec > 0) l.impoundSec = Math.max(0, l.impoundSec - 1);
     if (l.policeCooldownSec > 0) l.policeCooldownSec -= 1;
+    if (l.lawsuit) {
+      l.lawsuit.sec -= 1;
+      if (l.lawsuit.sec <= 0) {
+        const owed = Math.round(l.lawsuit.amount * 1.5);
+        const paid = this.chargeUpTo(owed);
+        this.toast('Court judgement', `You ignored the lawsuit. The court ordered you to pay $${owed.toLocaleString()} (took $${paid.toFixed(0)}).`, 'error');
+        l.lawsuit = undefined;
+        events.push({ type: 'lawsuit_judgement' });
+      }
+    }
     if (l.junkCount > 0 && this.wageTickCounter % 60 === 0) l.junkCount -= 1;
 
     // Neglect has consequences
@@ -372,11 +393,8 @@ export class GameStore {
         events.push({ type: 'police_stop' });
         playSfx('siren');
       } else if (l.tipsy >= 60 && ctx.speedKmh > 60 && Math.random() < 0.015) {
-        const cost = this.chargeUpTo(350);
-        l.health = clamp(l.health - 8);
-        l.mood = clamp(l.mood - 6);
-        this.toast('Crash!', `You lost control and hit a barrier. Repairs -$${cost.toFixed(0)}, health -8.`, 'error');
-        events.push({ type: 'crash' });
+        const impact = this.applyImpact(Math.max(ctx.speedKmh, 62));
+        events.push({ type: 'crash', impact });
         playSfx('crash');
       }
     }
@@ -497,6 +515,179 @@ export class GameStore {
     this.pushNews('Crime', 'Tycoon arrested', 'AVERON police arrested a local business owner this evening.');
     this.save();
     this.emit();
+  }
+
+  // ------------- Crashes, car damage, emergency services, insurance and lawyers -------------
+
+  public getCarHealth(): number {
+    return this.life.carHealth ?? 100;
+  }
+
+  public isCarWrecked(): boolean {
+    return this.getCarHealth() <= 0;
+  }
+
+  /** Real collision. Below ~30 km/h it is just a bump. Returns what the world should show. */
+  public applyImpact(speedKmh: number): CrashImpact {
+    const l = this.life;
+    if (speedKmh < 30) return { severity: 'none', fire: false, injured: false, wrecked: false };
+    const dmg = clamp((speedKmh - 22) * 0.75, 4, 90);
+    l.carHealth = clamp(this.getCarHealth() - dmg);
+    const hurt = clamp(dmg * 0.32 + (l.tipsy > 40 ? 4 : 0), 2, 35);
+    l.health = clamp(l.health - hurt);
+    l.mood = clamp(l.mood - 5 - dmg * 0.05);
+    l.crashes = (l.crashes ?? 0) + 1;
+    const severity = dmg >= 55 ? 'severe' : dmg >= 28 ? 'major' : 'minor';
+    const fire = severity !== 'minor' && (this.getCarHealth() <= 25 || (severity === 'severe' && Math.random() < 0.5));
+    const injured = severity !== 'minor' || l.health < 50;
+    this.toast(
+      severity === 'minor' ? 'Fender bender' : severity === 'major' ? 'Serious crash!' : 'SEVERE CRASH!',
+      `Car health ${Math.round(this.getCarHealth())}%, your health -${Math.round(hurt)}.${fire ? ' The car is on fire!' : ''}`,
+      'error'
+    );
+    // Property-damage claim after a big crash
+    if (severity !== 'minor' && !l.lawsuit && Math.random() < (severity === 'severe' ? 0.75 : 0.4)) {
+      l.lawsuit = { amount: Math.round(600 + Math.random() * 1800 + (l.tipsy > 40 ? 800 : 0)), reason: 'property damage and injury claim', sec: 150, lawyer: false };
+      this.toast('Lawsuit!', `A claim for $${l.lawsuit.amount.toLocaleString()} has been filed against you. A lawyer can cut it down.`, 'error');
+    }
+    if (l.tipsy >= 25 && severity !== 'minor') {
+      const fine = this.chargeUpTo(250);
+      l.totalFines += fine;
+      l.licensePoints += 1;
+      this.toast('Drink-driving crash', `Police report filed. Fine -$${fine.toFixed(0)} and 1 license point.`, 'error');
+    }
+    this.pushNews('City', severity === 'severe' ? 'Major crash on the boulevard' : 'Traffic collision reported', 'Emergency services were called to the scene.');
+    this.save();
+    this.emit();
+    return { severity, fire, injured, wrecked: this.isCarWrecked(), };
+  }
+
+  public getRepairCost(): number {
+    const missing = 100 - this.getCarHealth();
+    const base = this.isCarWrecked() ? 2500 : Math.round(missing * 9);
+    return this.life.insured ? Math.round(base * 0.2) : base;
+  }
+
+  public repairCar(): boolean {
+    if (this.getCarHealth() >= 99) {
+      this.toast('Mechanic', 'Your car is fine.', 'info');
+      return false;
+    }
+    const cost = this.getRepairCost();
+    if (!this.spendCashOrBank(cost)) {
+      this.toast('Mechanic', `Repairs cost $${cost.toLocaleString()}.`, 'warning');
+      return false;
+    }
+    this.life.carHealth = 100;
+    this.toast('Car repaired', `Good as new (-$${cost.toLocaleString()}${this.life.insured ? ', insurance covered 80%' : ''}).`, 'success');
+    this.save();
+    this.emit();
+    return true;
+  }
+
+  public buyInsurance(): boolean {
+    if (this.life.insured) {
+      this.toast('AVERON Mutual', 'You are already insured.', 'info');
+      return false;
+    }
+    if (!this.spendCashOrBank(600)) {
+      this.toast('AVERON Mutual', 'Cover costs $600.', 'warning');
+      return false;
+    }
+    this.life.insured = true;
+    this.toast('Insured', 'AVERON Mutual covers 80% of car repairs and 60% of medical bills.', 'success');
+    this.save();
+    this.emit();
+    return true;
+  }
+
+  /** Paramedic treatment. 'first_aid' is free and small, 'hospital' is a full check-up. */
+  public medicalTreatment(kind: 'first_aid' | 'hospital'): boolean {
+    const l = this.life;
+    if (kind === 'first_aid') {
+      l.health = clamp(l.health + 15);
+      this.toast('First aid', 'The paramedic patches you up. Health +15.', 'success');
+    } else {
+      const cost = Math.round((l.insured ? 0.4 : 1) * 450);
+      if (!this.spendCashOrBank(cost)) {
+        this.toast('Hospital', `The check-up costs $${cost}.`, 'warning');
+        return false;
+      }
+      l.health = clamp(Math.max(l.health + 45, 75));
+      l.energy = clamp(l.energy - 8);
+      this.toast('Treated', `You are checked over and patched up. Health restored (-$${cost}${l.insured ? ', insurance paid 60%' : ''}).`, 'success');
+    }
+    this.save();
+    this.emit();
+    return true;
+  }
+
+  /** Fire brigade callout fee after a vehicle fire. */
+  public fireCalloutFee(): void {
+    const fee = this.chargeUpTo(this.life.insured ? 80 : 400);
+    this.toast('Fire brigade', `The fire is out. Callout fee -$${fee.toFixed(0)}.`, 'info');
+    this.emit();
+  }
+
+  /** Lawyers. */
+  public hireLawyerForSuit(): boolean {
+    const l = this.life;
+    if (!l.lawsuit) {
+      this.toast('Lawyer', 'There is no lawsuit against you right now.', 'info');
+      return false;
+    }
+    if (l.lawsuit.lawyer) return false;
+    if (!this.spendCashOrBank(700)) {
+      this.toast('Lawyer', 'Her retainer is $700.', 'warning');
+      return false;
+    }
+    l.lawsuit.lawyer = true;
+    const win = Math.random() < 0.3;
+    const settle = win ? 0 : Math.round(l.lawsuit.amount * 0.35);
+    const paid = this.chargeUpTo(settle);
+    this.toast(win ? 'Case dismissed!' : 'Settled', win ? 'Your lawyer got the claim thrown out. You pay nothing more.' : `Your lawyer negotiated the claim down to $${settle.toLocaleString()} (paid $${paid.toFixed(0)}).`, win ? 'success' : 'info');
+    l.lawsuit = undefined;
+    l.lawyerUsed = true;
+    this.save();
+    this.emit();
+    return true;
+  }
+
+  public payLawsuitDirect(): boolean {
+    const l = this.life;
+    if (!l.lawsuit) return false;
+    if (!this.spendCashOrBank(l.lawsuit.amount)) {
+      this.toast('Lawsuit', `You need $${l.lawsuit.amount.toLocaleString()} to settle.`, 'warning');
+      return false;
+    }
+    this.toast('Settled', `You paid the claim (-$${l.lawsuit.amount.toLocaleString()}).`, 'info');
+    l.lawsuit = undefined;
+    this.save();
+    this.emit();
+    return true;
+  }
+
+  /** Lawyer for an arrest: halves the remaining sentence and waives the fine. */
+  public lawyerForArrest(): boolean {
+    const l = this.life;
+    if ((l.jailSec ?? 0) <= 0) {
+      this.toast('Lawyer', 'You are not being held right now.', 'info');
+      return false;
+    }
+    if (!this.spendCashOrBank(900)) {
+      this.toast('Lawyer', 'Her fee for criminal cases is $900.', 'warning');
+      return false;
+    }
+    l.jailSec = Math.ceil((l.jailSec ?? 0) / 2);
+    l.lawyerUsed = true;
+    this.toast('Lawyer', `Your lawyer argued the sentence down. ${l.jailSec}s left.`, 'success');
+    this.save();
+    this.emit();
+    return true;
+  }
+
+  public getLawsuit(): LifeState['lawsuit'] {
+    return this.life.lawsuit;
   }
 
   public getBailCost(): number {

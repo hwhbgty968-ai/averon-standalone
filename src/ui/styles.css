@@ -414,3 +414,8 @@ html, body {
 .dlg-choice{display:block;width:100%;text-align:left;margin-top:6px}
 .dlg-choice.danger{background:#7f1d1d}
 .dlg-choice{background:#1e293b!important;color:#e2e8f0!important;border:1px solid #334155!important}.dlg-choice:hover{background:#334155!important}.dlg-choice.danger{background:#7f1d1d!important}
+
+.hurt-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 5; opacity: 0; transition: opacity 0.35s ease;
+  background: radial-gradient(ellipse at center, rgba(0,0,0,0) 42%, rgba(190,10,20,0.55) 100%); }
+.hurt-overlay.low { animation: hurtpulse 1.6s ease-in-out infinite; }
+@keyframes hurtpulse { 0%,100% { filter: brightness(0.8); } 50% { filter: brightness(1.35); } }
