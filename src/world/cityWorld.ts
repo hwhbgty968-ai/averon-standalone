@@ -1876,6 +1876,23 @@ export class CityWorld {
         p.leftArm.rotation.x = Math.sin(t * 0.8) * 0.06;
         p.rightArm.rotation.x = -Math.sin(t * 0.8) * 0.06;
       }
+      // Life: breathing, relaxed elbows, weight shift, and hand gestures when the player is close
+      p.group.scale.y = (p.group.userData.baseY ??= p.group.scale.y) * (1 + Math.sin(t * 1.9) * 0.008);
+      const near = n.anim !== 'play' && n.anim !== 'bartender' && Math.hypot(this.playerPos.x - d.origin.x - p.group.position.x, this.playerPos.z - p.group.position.z) < 4.5;
+      const lowerR = p.rightArm.userData.lower as THREE.Object3D | undefined;
+      const lowerL = p.leftArm.userData.lower as THREE.Object3D | undefined;
+      if (near) {
+        p.rightArm.rotation.x = -0.5 + Math.sin(t * 2.6) * 0.22;
+        if (lowerR) lowerR.rotation.x = -1.0 + Math.sin(t * 3.3) * 0.35;
+        if (lowerL) lowerL.rotation.x = -0.35;
+      } else {
+        if (lowerR) lowerR.rotation.x = -0.25 + Math.sin(t * 0.9) * 0.05;
+        if (lowerL) lowerL.rotation.x = -0.25;
+      }
+      for (const leg of [p.leftLeg, p.rightLeg]) {
+        const kn = leg.userData.lower as THREE.Object3D | undefined;
+        if (kn) kn.rotation.x = 0.04;
+      }
       const dx = this.playerPos.x - (d.origin.x + 0) - (p.group.position.x);
       const dz = this.playerPos.z - p.group.position.z;
       const dist = Math.hypot(this.playerPos.x - d.origin.x - p.group.position.x, dz);
