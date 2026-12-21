@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -429,6 +430,8 @@ export class CityWorld {
     const roadMat = new THREE.MeshStandardMaterial({
       map: roadMap,
       roughnessMap: roadRough,
+      bumpMap: roadRough,
+      bumpScale: 1.4,
       roughness: 0.16,
       metalness: 0.5,
       envMapIntensity: 2.4,
@@ -482,6 +485,8 @@ export class CityWorld {
     stoneTex.repeat.set(18, 8);
     const plazaMat = new THREE.MeshStandardMaterial({
       map: stoneTex,
+      bumpMap: stoneTex,
+      bumpScale: 1.2,
       roughness: 0.26,
       metalness: 0.16,
       envMapIntensity: 1.2,
@@ -785,7 +790,7 @@ export class CityWorld {
 
     const TREES = 130;
     const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.6, 3.2, 6), new THREE.MeshStandardMaterial({ color: '#5a3b24', roughness: 0.9 }), TREES);
-    const crowns = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(3.1, 0), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, flatShading: true }), TREES);
+    const crowns = new THREE.InstancedMesh(this.foliageGeo(3.1, 2.2, 2), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.85, vertexColors: true }), TREES);
     crowns.castShadow = true;
     const palette = ['#2f6b34', '#3c8040', '#4d9448', '#6aa34a', '#c97b3a', '#d9a13c'];
     let placed = 0;
@@ -1127,7 +1132,7 @@ export class CityWorld {
     // Palm trees (instanced trunk + 3 leaf clumps)
     const PALMS = 26;
     const pTrunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.45, 8, 6), new THREE.MeshStandardMaterial({ color: '#8b6a45', roughness: 0.9 }), PALMS);
-    const pLeaf = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(2.8, 0), new THREE.MeshStandardMaterial({ color: '#2f8f4a', roughness: 0.8, flatShading: true }), PALMS * 3);
+    const pLeaf = new THREE.InstancedMesh(this.foliageGeo(2.8, 5.5, 2), new THREE.MeshStandardMaterial({ color: '#2f8f4a', roughness: 0.8, vertexColors: true }), PALMS * 3);
     for (let i = 0; i < PALMS; i++) {
       const px = bx - 66 + rnd() * 132;
       const pz = bz - 30 + rnd() * 18;
@@ -2390,8 +2395,8 @@ export class CityWorld {
       evergreen: ['#1b4a2a', '#2c6b3d'],
     };
     const [darkHex, lightHex] = palettes[species];
-    const matDark = new THREE.MeshStandardMaterial({ color: darkHex, roughness: 0.84, flatShading: true });
-    const matLight = new THREE.MeshStandardMaterial({ color: lightHex, roughness: 0.78, flatShading: true });
+    const matDark = new THREE.MeshStandardMaterial({ color: darkHex, roughness: 0.86, vertexColors: true });
+    const matLight = new THREE.MeshStandardMaterial({ color: lightHex, roughness: 0.8, vertexColors: true });
 
     if (species === 'evergreen') {
       for (let t = 0; t < 5; t++) {
@@ -2427,7 +2432,7 @@ export class CityWorld {
         [-0.55, 7.7, 0.65, 1.5, 0],
       ];
       for (const [ox, oy, oz, rad, tone] of spots) {
-        const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(rad, 1), tone === 1 ? matLight : matDark);
+        const puff = new THREE.Mesh(this.foliageGeo(rad, ox * 3.1 + oz * 1.3 + rad), tone === 1 ? matLight : matDark);
         puff.position.set(ox, oy, oz);
         puff.scale.set(1.08, 0.86, 1.05);
         puff.castShadow = true;
@@ -2437,6 +2442,33 @@ export class CityWorld {
 
     this.scene.add(grp);
     this.addSolidBox(trunk);
+  }
+
+
+  /** Organic, lumpy foliage blob with a light-top / dark-bottom vertex gradient (replaces faceted low-poly balls). */
+  private foliageGeo(radius: number, seed: number, detail = 3): THREE.BufferGeometry {
+    let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(radius, detail);
+    g.deleteAttribute('normal');
+    g.deleteAttribute('uv');
+    g = mergeVertices(g, 1e-4);
+    const pos = g.getAttribute('position') as THREE.BufferAttribute;
+    const col = new Float32Array(pos.count * 3);
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      const n = v.clone().normalize();
+      const bump =
+        Math.sin(n.x * 5.1 + seed) * Math.cos(n.y * 4.3 + seed * 1.7) * 0.5 +
+        Math.sin(n.z * 7.3 + seed * 2.3) * Math.sin(n.x * 9.7 + seed) * 0.28 +
+        Math.sin(n.y * 13.1 + n.z * 11.3 + seed) * 0.12;
+      v.multiplyScalar(1 + bump * 0.16);
+      pos.setXYZ(i, v.x, v.y, v.z);
+      const shade = 0.58 + 0.5 * (n.y * 0.5 + 0.5) + bump * 0.18;
+      col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = Math.max(0.35, Math.min(1.1, shade));
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.computeVertexNormals();
+    return g;
   }
 
   /**
@@ -2760,8 +2792,9 @@ export class CityWorld {
     const skinMat = new THREE.MeshStandardMaterial({ color: skins[idx % skins.length], roughness: 0.62 });
     const hairMat = new THREE.MeshStandardMaterial({ color: hairs[idx % hairs.length], roughness: 0.68 });
 
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.94, 0.38), jacketMat);
-    torso.position.y = 1.48;
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.28, 0.56, 6, 16), jacketMat);
+    torso.scale.set(1.28, 1, 0.7);
+    torso.position.y = 1.5;
     torso.castShadow = true;
     grp.add(torso);
 
@@ -2774,13 +2807,62 @@ export class CityWorld {
       grp.add(trim);
     }
 
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 12, 10), skinMat);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.27, 20, 16), skinMat);
+    head.scale.set(0.92, 1.1, 0.98);
     head.position.y = 2.24;
     grp.add(head);
+    // face: eyes, brows, nose, ears
+    const eyeMat = new THREE.MeshStandardMaterial({ color: '#10151d', roughness: 0.3 });
+    for (const ex of [-0.095, 0.095]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), eyeMat);
+      eye.position.set(ex, 2.27, 0.245);
+      grp.add(eye);
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.018, 0.02), new THREE.MeshStandardMaterial({ color: hairs[idx % hairs.length], roughness: 0.7 }));
+      brow.position.set(ex, 2.32, 0.25);
+      grp.add(brow);
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), skinMat);
+      ear.scale.set(0.5, 1, 0.8);
+      ear.position.set(ex * 2.55, 2.24, 0);
+      grp.add(ear);
+    }
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 6), skinMat);
+    nose.scale.set(0.8, 1, 1.2);
+    nose.position.set(0, 2.22, 0.265);
+    grp.add(nose);
+    const mouth = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.012, 0.02), new THREE.MeshStandardMaterial({ color: '#8a4a42', roughness: 0.6 }));
+    mouth.position.set(0, 2.14, 0.25);
+    grp.add(mouth);
+    // shoulders + collar so the torso reads as a jacket
+    for (const sx of [-1, 1]) {
+      const sh = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 10), jacketMat);
+      sh.position.set(sx * 0.46, 1.9, 0);
+      grp.add(sh);
+    }
+    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.04, 8, 16), jacketMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0, 1.98, 0);
+    grp.add(collar);
+    // belt
+    const belt = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.07, 18), new THREE.MeshStandardMaterial({ color: '#15171c', roughness: 0.5 }));
+    belt.scale.set(1.28, 1, 0.72);
+    belt.position.y = 1.06;
+    grp.add(belt);
 
     const hair = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), hairMat);
     hair.position.set(0, 2.28, -0.02);
     grp.add(hair);
+    if (idx % 2 === 1) {
+      const back = new THREE.Mesh(new THREE.SphereGeometry(0.27, 12, 10), hairMat);
+      back.scale.set(0.95, 1.15, 0.8);
+      back.position.set(0, 2.18, -0.1);
+      grp.add(back);
+    }
+    if (idx % 4 === 1) {
+      const tail = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.34, 4, 8), hairMat);
+      tail.position.set(0, 2.05, -0.3);
+      tail.rotation.x = 0.35;
+      grp.add(tail);
+    }
 
     if (idx % 3 === 0 || isPlayer) {
       const shades = new THREE.Mesh(
@@ -2791,19 +2873,19 @@ export class CityWorld {
       grp.add(shades);
     }
 
-    const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.84, 0.2), jacketMat);
+    const leftArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.66, 5, 12), jacketMat);
     leftArm.position.set(-0.48, 1.45, 0);
     grp.add(leftArm);
 
-    const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.84, 0.2), jacketMat);
+    const rightArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.66, 5, 12), jacketMat);
     rightArm.position.set(0.48, 1.45, 0);
     grp.add(rightArm);
 
-    const leftLeg = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.96, 0.28), pantsMat);
+    const leftLeg = new THREE.Mesh(new THREE.CapsuleGeometry(0.125, 0.72, 5, 12), pantsMat);
     leftLeg.position.set(-0.18, 0.5, 0);
     grp.add(leftLeg);
 
-    const rightLeg = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.96, 0.28), pantsMat);
+    const rightLeg = new THREE.Mesh(new THREE.CapsuleGeometry(0.125, 0.72, 5, 12), pantsMat);
     rightLeg.position.set(0.18, 0.5, 0);
     grp.add(rightLeg);
 
@@ -2813,8 +2895,10 @@ export class CityWorld {
     grp.add(neck);
     const shoeMat = new THREE.MeshStandardMaterial({ color: idx % 2 ? '#15171c' : '#e8e8ec', roughness: 0.6 });
     for (const leg of [leftLeg, rightLeg]) {
-      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.12, 0.44), shoeMat);
-      shoe.position.set(0, -0.46, 0.08);
+      const shoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.26, 4, 8), shoeMat);
+      shoe.rotation.x = Math.PI / 2;
+      shoe.scale.set(1.25, 1, 0.8);
+      shoe.position.set(0, -0.5, 0.1);
       leg.add(shoe);
     }
     for (const arm of [leftArm, rightArm]) {

@@ -45,6 +45,13 @@ export class AppUI {
   private lastBudgetMsg = '';
   private photoMode = false;
   private qualityIdx = 1;
+  /** Phones and Safari stay on Med (stability); other desktop browsers start on High. */
+  private static wantsHighByDefault(): boolean {
+    const ua = navigator.userAgent;
+    const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+    const safari = /Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(ua);
+    return !mobile && !safari;
+  }
   private readonly qualityLevels: QualityPreset[] = ['High', 'Med', 'Low'];
 
   private hudCash!: HTMLElement;
@@ -145,6 +152,11 @@ export class AppUI {
     this.gfxBtn = document.createElement('button');
     this.gfxBtn.className = 'mini-btn';
     this.gfxBtn.textContent = 'GFX: Med';
+    if (AppUI.wantsHighByDefault()) {
+      this.qualityIdx = 0;
+      this.gfxBtn.textContent = 'GFX: High';
+      this.world.setQuality('High');
+    }
     this.gfxBtn.onclick = () => this.cycleQuality();
     const wxBtn = document.createElement('button');
     wxBtn.className = 'mini-btn';
