@@ -66,7 +66,7 @@ export function evaluateBusiness(
 
   for (const slot of def.roleSlots) {
     const have = roleCounts[slot.roleId] ?? 0;
-    const effective = Math.min(have, slot.maxCount);
+    const effective = have; // unlimited staff: every hire adds capacity
     if (effective > 0) {
       const avgSkill = (roleSkillSum[slot.roleId] ?? have) / have;
       const skillMult = 1 + (avgSkill - 1) * 0.15;

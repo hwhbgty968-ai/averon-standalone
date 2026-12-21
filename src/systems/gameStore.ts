@@ -832,10 +832,6 @@ export class GameStore {
   public hireEmployee(roleId: string): { success: boolean; message: string } {
     const def = EMPLOYEE_ROLES.find((r) => r.id === roleId);
     if (!def) return { success: false, message: 'Unknown role.' };
-    if (this.state.employees.length >= 24) {
-      this.toast('Staff Cap Reached', 'Maximum 24 employees.', 'warning');
-      return { success: false, message: 'Staff cap reached.' };
-    }
     if (!this.spendCashOrBank(def.hireCost)) {
       const msg = `Need $${def.hireCost.toLocaleString()} to hire a ${def.title}.`;
       this.toast('Insufficient Funds', msg, 'warning');
