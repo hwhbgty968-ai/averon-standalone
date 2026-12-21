@@ -1,4 +1,5 @@
 import { CONTACTS, has, isNo, isYes, matchHome, matchUpgradeLevel, wantsBuy, wantsInsuranceTalk, wantsList, wantsRent, wantsRepair, wantsUpgrade, greeting } from './phone';
+import { CITY_CELLS, DISTRICT_NAME } from './cityPlan';
 import { HOME_SITES, HOME_UPGRADES, STATIC_PLACES, findPlaceByText, homeDoor, type Place } from './places';
 import {
   BUSINESSES,
@@ -598,6 +599,7 @@ export class GameStore {
       if (h.id === 'community_shelter') continue;
       out.push({ id: `h_${h.id}`, name: h.name, kind: 'Homes', x: d.x, z: d.z });
     }
+    for (const c of CITY_CELLS) out.push({ id: `c_${c.id}`, name: `${c.name} (${DISTRICT_NAME[c.district]})`, kind: 'Districts', x: c.cx, z: c.z1 + 6 });
     return out;
   }
 

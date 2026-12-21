@@ -57,7 +57,9 @@ export function buildInterior(
   accent: string,
   origin: THREE.Vector3,
   mk: MkPerson,
-  sign: THREE.Texture | null
+  sign: THREE.Texture | null,
+  level = 0,
+  tier = ''
 ): InteriorDef {
   const group = new THREE.Group();
   group.position.copy(origin);
@@ -132,7 +134,7 @@ export function buildInterior(
   );
   floor.rotation.x = -Math.PI / 2;
   group.add(floor);
-  const wallColor = kind === 'pub' ? '#7a3b2e' : kind === 'restaurant' ? '#8a5a3c' : kind === 'fastfood' ? '#c9892f' : kind === 'clinic' ? '#e6eef2' : kind === 'store' ? '#e9e5da' : kind === 'hotel' ? '#4b3a5a' : '#8d939c';
+  const wallColor = kind === 'pub' ? '#7a3b2e' : kind === 'restaurant' ? '#8a5a3c' : kind === 'fastfood' ? '#c9892f' : kind === 'clinic' ? '#e6eef2' : kind === 'store' ? '#e9e5da' : kind === 'hotel' ? '#4b3a5a' : kind === 'home' ? '#d9d2c4' : '#8d939c';
   const wallMat = std(wallColor, 0.9);
   box(W + 0.8, H, 0.4, wallMat, 0, H / 2, D / 2 + 0.2); // back
   box(0.4, H, D, wallMat, -W / 2 - 0.2, H / 2, 0); // left
@@ -148,7 +150,7 @@ export function buildInterior(
   for (const sx of [-1.45, 1.45]) box(0.18, 3.3, 0.5, std('#2a1a10', 0.5), sx, 1.65, -D / 2);
   box(3.1, 0.18, 0.5, std('#2a1a10', 0.5), 0, 3.3, -D / 2);
   // wainscot + skirting for warmth
-  if (kind !== 'jail' && kind !== 'clinic' && kind !== 'store') {
+  if (kind !== 'jail' && kind !== 'clinic' && kind !== 'store' && kind !== 'home') {
     const panel = std('#2d1a12', 0.6);
     box(W, 1.1, 0.12, panel, 0, 0.55, D / 2 - 0.06);
     box(0.12, 1.1, D, panel, -W / 2 + 0.06, 0.55, 0);
@@ -377,6 +379,80 @@ export function buildInterior(
     light(0, 3.4, 5, '#ffd080', 14, 10);
     person('concierge', 'Henri', 'Concierge', 'concierge', 0, 6.9, Math.PI, 61, 'bartender', ['Welcome to the Grand.', 'Your suite is ready, sir.', 'Breakfast is until ten.'], '#2a1a30');
     spot('order', 'Press E — Reception', 0, 4.0, 3.6);
+  } else if (kind === 'home') {
+    music = 'calm';
+    hemi = 0.62;
+    const rich = /Villa|Estate|House/.test(tier);
+    const glass = new THREE.MeshBasicMaterial({ color: '#a9d4f0' });
+    // windows on the back wall
+    for (const wx of [-6.5, 0, 6.5]) {
+      box(3.2, 2.2, 0.1, glass, wx, 2.5, D / 2 - 0.05);
+      box(3.4, 0.12, 0.2, std('#f1ece0'), wx, 1.35, D / 2 - 0.1);
+    }
+    // kitchen along the back-left
+    counter(8.4, -6.4, 6.3, '#e8e4dc', '#4a4a4a');
+    box(1.3, 2.3, 1.2, std('#f4f4f4', 0.3, 0.3), -11.0 + 1.0, 1.15, 6.2, true); // fridge
+    box(0.06, 0.8, 0.06, std('#999999'), -9.65, 1.3, 5.55);
+    spot('fridge', 'Press E — Open the fridge (free meal)', -9.8, 4.9, 2.2);
+    box(2.2, 0.1, 0.9, new THREE.MeshBasicMaterial({ color: '#2a2f38' }), -6.4, 1.2, 6.3); // hob
+    // dining set
+    table(-5.5, 1.8, 1.15, 4, '#cdb88f');
+    // living area: rug, sofa, coffee table, TV
+    box(9.5, 0.04, 6.4, std(level >= 3 ? '#7a1f3a' : '#3a4a6a', 0.9), 6, 0.03, 0.8);
+    box(4.6, 0.55, 1.5, std('#6a7aa0', 0.8), 6, 0.3, 0.9, true);
+    box(4.6, 0.95, 0.35, std('#5a6a90', 0.8), 6, 0.78, 0.15);
+    box(0.4, 0.8, 1.5, std('#5a6a90', 0.8), 3.9, 0.4, 0.9);
+    box(0.4, 0.8, 1.5, std('#5a6a90', 0.8), 8.1, 0.4, 0.9);
+    box(2.2, 0.4, 1.0, std('#5a4330', 0.5), 6, 0.2, 3.1, true);
+    box(5.0, 2.6, 0.18, std('#111111', 0.3), 6, 2.1, D / 2 - 0.15);
+    box(4.6, 2.2, 0.05, new THREE.MeshBasicMaterial({ color: '#2a4a7a' }), 6, 2.1, D / 2 - 0.27);
+    box(5.4, 0.5, 0.5, std('#4a3a2a', 0.6), 6, 0.45, D / 2 - 0.4, true);
+    spot('sofa', 'Press E — Relax on the sofa', 6, -0.7, 2.4);
+    // bedroom corner
+    box(2.6, 0.55, 3.6, std('#e8e4f0', 0.8), -9, 0.3, -2.4, true);
+    box(0.25, 1.4, 3.8, std('#6a4a2a', 0.6), -10.4, 0.7, -2.4);
+    box(0.9, 0.2, 0.7, std('#ffffff', 0.9), -9.7, 0.7, -3.2);
+    box(0.9, 0.2, 0.7, std('#ffffff', 0.9), -9.7, 0.7, -1.6);
+    box(0.7, 0.6, 0.7, std('#5a4330', 0.6), -10.2, 0.3, -4.5);
+    box(3.0, 3.2, 0.9, std('#7a5a3a', 0.6), -9, 1.6, -7.0, true); // wardrobe
+    spot('bed', 'Press E — Sleep in your bed', -7.3, -2.4, 2.2);
+    plant(10, -6);
+    plant(-10.4, 4.0);
+    lamp(-4, 0.4);
+    lamp(6, 3.0);
+    light(-4, 3.9, 1, '#ffe8c0', 18, 14);
+    light(6, 3.9, 2.5, '#ffe2b0', 20, 14);
+    light(-8, 3.5, 5, '#fff0d0', 12, 10);
+    if (rich || level >= 1) {
+      const art = ['#c0392b', '#2471a3', '#d4ac0d', '#1e8449'];
+      for (let i = 0; i < 3; i++) {
+        box(1.6, 1.2, 0.08, std('#2a1a10', 0.5), -4 + i * 3.4, 3.3, D / 2 - 0.1);
+        box(1.35, 0.95, 0.06, std(art[(i + level) % 4], 0.7), -4 + i * 3.4, 3.3, D / 2 - 0.16);
+      }
+      plant(10.2, 3.0);
+    }
+    if (level >= 2) {
+      // bar + bookshelf
+      counter(5, 8.6, -6.1, '#2a1a10', '#b08a4a');
+      for (let i = 0; i < 3; i++) cyl(0.26, 0.2, 0.08, std('#a02323', 0.5), 6.9 + i * 1.7, 0.82, -5.0);
+      box(0.4, 3.4, 5.4, std('#4a3320', 0.7), W / 2 - 0.4, 1.8, 2.6, true);
+      const books = ['#c0392b', '#2471a3', '#d4ac0d', '#1e8449', '#8e44ad', '#e67e22'];
+      for (let i = 0; i < 18; i++) box(0.3, 0.5, 0.18, std(books[i % 6], 0.8), W / 2 - 0.7, 0.9 + (i % 4) * 0.7, 0.2 + (i % 9) * 0.55);
+    }
+    if (level >= 3 || /Estate/.test(tier)) {
+      // grand piano + fireplace + chandelier
+      box(2.6, 0.9, 1.8, std('#0d0d0d', 0.25, 0.3), 1.6, 0.9, 4.4, true);
+      box(2.6, 0.1, 1.8, std('#0d0d0d', 0.25, 0.3), 1.6, 1.4, 4.4);
+      for (const lx of [-0.9, 0.9]) cyl(0.06, 0.06, 0.9, std('#0d0d0d'), 1.6 + lx, 0.45, 5.1, 6);
+      box(3.4, 2.6, 0.7, std('#cfc7b8', 0.7), 0.6, 1.3, -D / 2 + 0.6, false);
+      box(2.2, 1.2, 0.2, new THREE.MeshBasicMaterial({ color: '#ff7a1a' }), 0.6, 0.9, -D / 2 + 0.98);
+      light(0.6, 1.2, -6.2, '#ff8a3a', 10, 8);
+      const ch = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 10), new THREE.MeshBasicMaterial({ color: '#ffe9b0' }));
+      ch.position.set(0, H - 1.0, 0);
+      group.add(ch);
+      light(0, H - 1.2, 0, '#ffe2a0', 22, 16);
+    }
+    spot('deal', 'Press E — Homes: buy, rent or move in', 0, -2.0, 1.6);
   } else {
     // jail / police station
     hemi = 0.55;

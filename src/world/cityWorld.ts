@@ -12,6 +12,8 @@ import { playSfx, setRainSound, setIndoors, startMusic, stopMusic, startSiren, s
 import { buildHuman } from './humans';
 import { HomesDistrict } from './homes';
 import { Beacon } from './beacon';
+import { buildMegaCity } from './megacity';
+import { WORLD_BOUNDS, cellAt, type Cell } from '../systems/cityPlan';
 import { CrashScene, type SceneEvent } from './crashScene';
 import { buildInterior, type InteriorDef } from './interiors';
 import {
@@ -196,9 +198,9 @@ export class CityWorld {
     });
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2('#c47c72', 0.0018);
+    this.scene.fog = new THREE.FogExp2('#c47c72', 0.0011);
 
-    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.3, 1800);
+    this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.3, 4200);
 
     // Pre-generate real PMREM environment reflection maps (wrapped in try/catch for Safari GPU safety)
     try {
@@ -350,7 +352,9 @@ export class CityWorld {
         }
       `,
     });
-    this.scene.add(new THREE.Mesh(new THREE.SphereGeometry(1100, 32, 20), this.skyMat));
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(1100, 32, 20), this.skyMat);
+    this.skyDome.frustumCulled = false;
+    this.scene.add(this.skyDome);
 
     this.sunMesh = new THREE.Mesh(
       new THREE.SphereGeometry(15, 24, 24),
@@ -370,6 +374,7 @@ export class CityWorld {
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.bias = -0.0005;
     this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
 
     this.hemiLight = new THREE.HemisphereLight('#9ab8f2', '#3a4660', 1.15);
     this.scene.add(this.hemiLight);
@@ -386,6 +391,15 @@ export class CityWorld {
     this.homes = new HomesDistrict(this.scene, this.windowMaterials, this.colliders, this.blockRects);
     this.homes.build();
     this.gpsBeacon = new Beacon(this.scene, '#facc15');
+    const mega = buildMegaCity(this.scene, this.windowMaterials, this.colliders);
+    this.megaRects = mega.rects;
+    this.megaUpdate = mega.update;
+    {
+      const sea = new THREE.Mesh(new THREE.PlaneGeometry(8000, 3000), new THREE.MeshStandardMaterial({ color: '#1f6a9c', roughness: 0.1, metalness: 0.5 }));
+      sea.rotation.x = -Math.PI / 2;
+      sea.position.set(0, 0.02, 316 + 1500);
+      this.scene.add(sea);
+    }
     this.buildTrafficLights();
     this.buildStreetLife();
     this.buildRain();
@@ -413,7 +427,7 @@ export class CityWorld {
 
   private buildGroundRoadsAndPlaza(): void {
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(2400, 2400),
+      new THREE.PlaneGeometry(8000, 8000),
       new THREE.MeshStandardMaterial({ color: '#2b4730', roughness: 0.9, metalness: 0.02 })
     );
     ground.rotation.x = -Math.PI / 2;
@@ -424,11 +438,14 @@ export class CityWorld {
     // Rolling perimeter hills
     const hillMat = new THREE.MeshStandardMaterial({ color: '#2b4238', roughness: 0.94 });
     for (const hl of [
-      { x: -560, z: -520, r: 170, h: 90 },
-      { x: -170, z: -600, r: 210, h: 110 },
-      { x: 330, z: -580, r: 190, h: 96 },
-      { x: 640, z: -380, r: 160, h: 80 },
-      { x: -640, z: 360, r: 175, h: 80 },
+      { x: -1750, z: -400, r: 380, h: 190 },
+      { x: -1700, z: -1300, r: 420, h: 220 },
+      { x: -900, z: -2250, r: 460, h: 240 },
+      { x: 300, z: -2300, r: 500, h: 260 },
+      { x: 1300, z: -2200, r: 440, h: 230 },
+      { x: 1750, z: -1200, r: 400, h: 200 },
+      { x: 1780, z: -150, r: 360, h: 170 },
+      { x: -1800, z: 300, r: 340, h: 150 },
     ]) {
       const hm = new THREE.Mesh(new THREE.ConeGeometry(hl.r, hl.h, 14), hillMat);
       hm.position.set(hl.x, hl.h * 0.42, hl.z);
@@ -887,7 +904,7 @@ export class CityWorld {
     this.waterTex.wrapS = this.waterTex.wrapT = THREE.RepeatWrapping;
     this.waterTex.repeat.set(50, 8);
     const river = new THREE.Mesh(
-      new THREE.PlaneGeometry(2000, 140),
+      new THREE.PlaneGeometry(8000, 140),
       new THREE.MeshStandardMaterial({ color: '#1f6a9c', roughness: 0.06, metalness: 0.62, envMapIntensity: 2.6, bumpMap: this.waterTex, bumpScale: 1.4 })
     );
     river.rotation.x = -Math.PI / 2;
@@ -1189,7 +1206,7 @@ export class CityWorld {
   }
 
   // ---------- Venue strip: pub, restaurant, burger bar, mart, clinic, hotel (interactive Press-E) ----------
-  private venueInfo = new Map<string, { kind: string; name: string; accent: string; cx: number }>();
+  private venueInfo = new Map<string, { kind: string; name: string; accent: string; cx: number; outPos?: THREE.Vector3; level?: number; tier?: string }>();
   private staff: { group: THREE.Group; arm: THREE.Mesh; phase: number }[] = [];
   private venueZones: { venueId: string; label: string; pos: THREE.Vector3; radius: number }[] = [];
   private signalLamps: { r: THREE.MeshBasicMaterial; a: THREE.MeshBasicMaterial; g: THREE.MeshBasicMaterial }[] = [];
@@ -1440,6 +1457,20 @@ export class CityWorld {
 
   // ---------- Homes + GPS ----------
   private homes!: HomesDistrict;
+  private skyDome!: THREE.Mesh;
+  private focusX = 0;
+  private focusZ = 0;
+  private megaRects: { x: number; z: number; w: number; d: number; district: string }[] = [];
+  private megaUpdate: ((dt: number, px: number, pz: number) => void) | null = null;
+
+  public getMegaRects(): { x: number; z: number; w: number; d: number; district: string }[] {
+    return this.megaRects;
+  }
+
+  public getBlockAt(x: number, z: number): Cell | null {
+    return cellAt(x, z);
+  }
+
   private gpsBeacon!: Beacon;
 
   public setGps(t: { x: number; z: number; label: string } | null): void {
@@ -1753,7 +1784,7 @@ export class CityWorld {
     if (!info) return null;
     const sub = info.kind === 'pub' ? 'PINTS · COCKTAILS' : info.kind === 'jail' ? 'PROTECT & SERVE' : 'WELCOME';
     const tex = createSignTexture(info.name.toUpperCase(), sub, '#0f172a', '#ffffff', info.accent);
-    d = buildInterior(venueId, info.kind, info.name, info.accent, new THREE.Vector3(2000 + this.interiors.size * 40, 0, 0), (i) => this.createPedestrian(i), tex);
+    d = buildInterior(venueId, info.kind, info.name, info.accent, new THREE.Vector3(2000 + this.interiors.size * 40, 0, 0), (i) => this.createPedestrian(i), tex, info.level ?? 0, info.tier ?? '');
     this.scene.add(d.group);
     for (const c of d.colliders) this.colliders.push(c);
     this.interiors.set(venueId, d);
@@ -1763,7 +1794,7 @@ export class CityWorld {
   private walkBounds(): { minX: number; maxX: number; minZ: number; maxZ: number } {
     const d = this.interiorId ? this.interiors.get(this.interiorId) : null;
     if (d) return this.jailed && d.cell ? d.cell : d.bounds;
-    return { minX: -395, maxX: 395, minZ: -245, maxZ: 173 };
+    return { minX: WORLD_BOUNDS.minX, maxX: WORLD_BOUNDS.maxX, minZ: WORLD_BOUNDS.minZ, maxZ: WORLD_BOUNDS.maxZ };
   }
 
   private activateInterior(venueId: string, spawn?: THREE.Vector3): void {
@@ -1869,7 +1900,29 @@ export class CityWorld {
       postDir: new THREE.Vector3(0, 0, -1),
       title: '',
       mid: () => {
-        this.leaveInterior(new THREE.Vector3(info.cx, 0.32, 27.4), Math.PI);
+        this.leaveInterior(info.outPos ? info.outPos.clone() : new THREE.Vector3(info.cx, 0.32, 27.4), Math.PI);
+        this.placeCameraBehind();
+      },
+    });
+  }
+
+  /** Walk into one of the houses or apartments. Each home is furnished to match its tier and renovation level. */
+  public beginEnterHome(homeId: string, name: string, tier: string, level: number, doorX: number, doorZ: number): void {
+    if (this.cine || this.isDriving) return;
+    const key = `home:${homeId}:${level}`;
+    if (!this.venueInfo.has(key)) {
+      this.venueInfo.set(key, { kind: 'home', name, accent: '#f5b942', cx: doorX, outPos: new THREE.Vector3(doorX, 0.32, doorZ + 2.6), level, tier });
+    }
+    this.startCine({
+      walkTo: new THREE.Vector3(doorX, 0.32, doorZ),
+      camPos: new THREE.Vector3(doorX - 3.5, 2.7, doorZ + 8.2),
+      camLook: new THREE.Vector3(doorX, 3.0, doorZ - 0.8),
+      postDir: new THREE.Vector3(0, 0, 1),
+      title: name,
+      mid: () => {
+        this.activateInterior(key);
+        this.interiorVenueId = key;
+        this.playerYaw = 0;
         this.placeCameraBehind();
       },
     });
@@ -3134,7 +3187,7 @@ export class CityWorld {
     }
     for (const hz of this.homes.zones) {
       if (Math.hypot(this.playerPos.x - hz.pos.x, this.playerPos.z - hz.pos.z) < 6) {
-        return { id: 'homes', label: `Press E — ${hz.name} (homes & estate agent)`, target: hz.id };
+        return { id: 'homes', label: `Press E — Enter ${hz.name}`, target: hz.id };
       }
     }
     for (const z of this.landmarkZones) {
@@ -3216,10 +3269,15 @@ export class CityWorld {
     const sunAngle = ((t - 6) / 12) * Math.PI;
     const sunY = Math.sin(sunAngle);
     const sunX = -Math.cos(sunAngle) * 260;
-    this.sunLight.position.set(sunX, Math.max(14, sunY * 220), -180);
-    this.sunMesh.position.set(sunX * 1.5, sunY * 260, -350);
+    const fx = this.focusX;
+    const fz = this.focusZ;
+    this.sunLight.position.set(sunX + fx, Math.max(14, sunY * 220), -180 + fz);
+    this.sunLight.target.position.set(fx, 0, fz);
+    this.sunLight.target.updateMatrixWorld();
+    this.skyDome.position.set(fx, 0, fz);
+    this.sunMesh.position.set(sunX * 1.5 + fx, sunY * 260, -350 + fz);
     this.sunMesh.visible = sunY > -0.06;
-    this.skyMat.uniforms.uSunDir.value.copy(this.sunMesh.position).normalize();
+    this.skyMat.uniforms.uSunDir.value.set(sunX * 1.5, sunY * 260, -350).normalize();
     {
       const nightC = t >= 19.2 || t < 5.6;
       const goldC = (t >= 16.5 && t < 19.2) || (t >= 5.6 && t < 7.5);
@@ -3295,12 +3353,15 @@ export class CityWorld {
   public update(dt: number, clockTime: number): void {
     const clampedDt = Math.min(0.05, dt);
     this.simTime += clampedDt;
+    this.focusX = this.isDriving ? this.heroCarPos.x : this.playerPos.x;
+    this.focusZ = this.isDriving ? this.heroCarPos.z : this.playerPos.z;
     this.updateLightingForClockTime(clockTime);
     this.updateWeather(clampedDt);
     this.crashScene.setSmoke(this.heroCarPos, this.carHealthPct < 60 ? Math.min(1, (60 - this.carHealthPct) / 50) : 0);
     this.crashScene.setFirePos(this.heroCarPos);
     this.crashScene.update(clampedDt, this.simTime);
     this.updateObjective(this.simTime);
+    this.megaUpdate?.(clampedDt, this.playerPos.x, this.playerPos.z);
     this.gpsBeacon.update(this.simTime, this.isDriving ? this.heroCarPos.x : this.playerPos.x, this.isDriving ? this.heroCarPos.z : this.playerPos.z);
     this.updateChase(clampedDt);
     if (this.interiorId) {
@@ -3352,8 +3413,8 @@ export class CityWorld {
 
         const dx = Math.sin(this.heroCarYaw) * this.heroCarSpeed * clampedDt;
         const dz = Math.cos(this.heroCarYaw) * this.heroCarSpeed * clampedDt;
-        const nx = Math.max(-390, Math.min(390, this.heroCarPos.x + dx));
-        const nz = Math.max(-240, Math.min(168, this.heroCarPos.z + dz));
+        const nx = Math.max(WORLD_BOUNDS.minX + 5, Math.min(WORLD_BOUNDS.maxX - 5, this.heroCarPos.x + dx));
+        const nz = Math.max(WORLD_BOUNDS.minZ + 5, Math.min(WORLD_BOUNDS.maxZ - 5, this.heroCarPos.z + dz));
         const spd0 = Math.abs(this.heroCarSpeed);
         let hit = false;
         if (!this.collidesAt(nx, 0.02, this.heroCarPos.z, 1.35)) this.heroCarPos.x = nx;

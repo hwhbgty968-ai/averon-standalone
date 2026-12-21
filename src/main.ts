@@ -1,3 +1,4 @@
+import { DISTRICT_NAME } from './systems/cityPlan';
 import './ui/styles.css';
 import { GameStore } from './systems/gameStore';
 import { CityWorld } from './world/cityWorld';
@@ -73,6 +74,8 @@ let stockAccum = 0;
 let clockUiAccum = 0;
 let blackoutLockSec = 0;
 let jobObjectiveOn = false;
+let lastBlockId = '';
+let lastBlockAt = 0;
 let jobLegKey = '';
 
 function animate(now: number): void {
@@ -94,6 +97,14 @@ function animate(now: number): void {
     const ms = world.getMinimapState();
     store.lastPlayerPos = { x: ms.playerX, z: ms.playerZ };
     store.tickPhone();
+    {
+      const cell = world.getBlockAt(ms.playerX, ms.playerZ);
+      if (cell && cell.id !== lastBlockId && Date.now() - lastBlockAt > 5000) {
+        lastBlockId = cell.id;
+        lastBlockAt = Date.now();
+        store.toast(cell.name, DISTRICT_NAME[cell.district], 'info');
+      } else if (!cell) lastBlockId = '';
+    }
     world.setHomeInfo(store.state.housing.currentHomeId, store.state.housing.ownedHomes, store.life.homeUpgrades ?? {});
     ui.updateMessageBadge();
     const evs = store.tickLife({ driving: ms.driving, speedKmh: ms.speedKmh });

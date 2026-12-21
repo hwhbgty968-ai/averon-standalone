@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { computeBuyTotal, computeMaxSharesForBudget, computeSellProceeds } from '../src/systems/catalogs';
+import { CITY_CELLS, CORE, cellAt } from '../src/systems/cityPlan';
 import { GameStore } from '../src/systems/gameStore';
 
 describe('AVERON Standalone Core Economy, Staffing & ASX', () => {
@@ -362,5 +363,19 @@ describe('AVERON city life: venues & consequences', () => {
     s.tickPhone();
     expect(moved).not.toBeNull();
     vi.useRealTimers();
+  });
+
+  it('the big city has hundreds of unique named blocks clear of the old core', () => {
+    expect(CITY_CELLS.length).toBeGreaterThan(400);
+    expect(new Set(CITY_CELLS.map((c) => c.name)).size).toBe(CITY_CELLS.length);
+    for (const c of CITY_CELLS) {
+      const overlapsCore = c.x1 > CORE.x0 && c.x0 < CORE.x1 && c.z1 > CORE.z0;
+      expect(overlapsCore).toBe(false);
+    }
+    const area = CITY_CELLS.reduce((a, c) => a + c.w * c.d, 0);
+    expect(area).toBeGreaterThan(3_000_000); // original city is about 0.5M m2 of blocks
+    expect(new Set(CITY_CELLS.map((c) => c.arch)).size).toBeGreaterThanOrEqual(30);
+    const first = CITY_CELLS[10];
+    expect(cellAt(first.cx, first.cz)?.id).toBe(first.id);
   });
 });

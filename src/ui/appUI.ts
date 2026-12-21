@@ -17,7 +17,8 @@ import type { GameStore, StoreUpdateReason } from '../systems/gameStore';
 import type { QualityPreset, ToastMessage } from '../systems/types';
 import type { CityWorld } from '../world/cityWorld';
 import { CONTACTS } from '../systems/phone';
-import { HOME_UPGRADES } from '../systems/places';
+import { DISTRICT_COLOR } from '../systems/cityPlan';
+import { HOME_UPGRADES, homeEntrance } from '../systems/places';
 
 type PanelTab = 'Phone' | 'GPS' | 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | 'Dialogue' | null;
 
@@ -361,8 +362,13 @@ export class AppUI {
       this.togglePanel('Stocks');
     } else if (prompt.id === 'relationships') {
       this.togglePanel('Relationships');
-    } else if (prompt.id === 'homes') {
-      this.togglePanel('BankHousing');
+    } else if (prompt.id === 'homes' && prompt.target) {
+      const def = HOUSING.find((h) => h.id === prompt.target);
+      if (def) {
+        const e = homeEntrance(def.id);
+        playSfx('click');
+        this.world.beginEnterHome(def.id, def.name, def.tier, this.store.life.homeUpgrades?.[def.id] ?? 0, e.x, e.z);
+      }
     } else if (prompt.id === 'venue' && prompt.venueId) {
       playSfx('click');
       this.world.beginEnter(prompt.venueId);
@@ -433,6 +439,13 @@ export class AppUI {
       const bx = toX(b.x - b.w / 2);
       const by = toY(b.z - b.d / 2);
       if (bx > -40 && bx < 184 && by > -40 && by < 184) ctx.fillRect(bx, by, b.w * scale, b.d * scale);
+    }
+    for (const b of this.world.getMegaRects()) {
+      const bx = toX(b.x - b.w / 2);
+      const by = toY(b.z - b.d / 2);
+      if (bx < -90 || bx > 234 || by < -90 || by > 234) continue;
+      ctx.fillStyle = DISTRICT_COLOR[b.district as keyof typeof DISTRICT_COLOR] ?? '#1a2538';
+      ctx.fillRect(bx, by, b.w * scale, b.d * scale);
     }
     ctx.fillStyle = '#243044';
     // Draw Central Plaza & Fountain
@@ -776,14 +789,15 @@ export class AppUI {
     }
     body.appendChild(top);
     const q = this.gpsQuery.trim().toLowerCase();
-    const kinds = ['Homes', 'Venues', 'Landmarks', 'Work', 'People'] as const;
+    const kinds = ['Homes', 'Venues', 'Landmarks', 'Work', 'People', 'Districts'] as const;
     for (const k of kinds) {
       const rows = places.filter((p) => p.kind === k && (!q || p.name.toLowerCase().includes(q)));
       if (!rows.length) continue;
       rows.sort((a, b) => Math.hypot(a.x - ms.playerX, a.z - ms.playerZ) - Math.hypot(b.x - ms.playerX, b.z - ms.playerZ));
+      if (k === 'Districts' && rows.length > 30) rows.length = 30;
       const card = document.createElement('div');
       card.className = 'card';
-      card.innerHTML = `<div style="font-size:12px;font-weight:800;color:#38bdf8;margin-bottom:6px">${k.toUpperCase()}</div>`;
+      card.innerHTML = `<div style="font-size:12px;font-weight:800;color:#38bdf8;margin-bottom:6px">${k === 'Districts' ? (q ? 'CITY BLOCKS' : 'NEAREST CITY BLOCKS (search for any of 540+)') : k.toUpperCase()}</div>`;
       for (const p of rows) {
         const dist = Math.round(Math.hypot(p.x - ms.playerX, p.z - ms.playerZ));
         const row = document.createElement('div');
@@ -1550,6 +1564,32 @@ export class AppUI {
         break;
       case 'desk':
         this.openDialogue('sergeant');
+        break;
+      case 'deal':
+        this.togglePanel('BankHousing');
+        break;
+      case 'sofa':
+        this.store.socialAction({ energy: 4, mood: 5, label: 'Relax' });
+        this.store.toast('Sofa', 'You put your feet up and watch some TV.', 'info');
+        this.spotCooldown = 6;
+        break;
+      case 'fridge':
+        if (this.store.life.hunger > 80) this.store.toast('Fridge', 'You are not hungry.', 'info');
+        else {
+          this.store.socialAction({ hunger: 28, mood: 2, label: 'Home cooking' });
+          this.store.toast('Home cooking', 'A quick meal from the fridge. Free, and it fills you up.', 'success');
+        }
+        this.spotCooldown = 20;
+        break;
+      case 'bed':
+        if (this.store.life.energy > 85) this.store.toast('Bed', 'You are not tired enough to sleep.', 'info');
+        else {
+          this.store.socialAction({ energy: 60, mood: 6, hunger: -10, label: 'Sleep' });
+          this.store.life.health = Math.min(100, this.store.life.health + 12);
+          this.store.clockTime = (this.store.clockTime + 7) % 24;
+          this.store.toast('Slept well', 'You sleep for 7 hours. Energy and health restored.', 'success');
+        }
+        this.spotCooldown = 10;
         break;
     }
   }

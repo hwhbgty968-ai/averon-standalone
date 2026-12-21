@@ -218,18 +218,19 @@ export class HomesDistrict {
       for (const px of [-4.8, -0.2]) this.box(g, 0.25, 3, 0.25, px, 0, site.d / 2 + 2.2, M('#f1f5f9', 0.6));
       this.box(g, 5, 0.3, 2.6, -2.5, 0, site.d / 2 + 1.3, M('#b8b4a8', 0.9));
     } else if (site.style === 'villa') {
-      this.box(g, site.w + 6, 1.1, site.d + 6, 0, 0, 0, M('#c9c4ba', 0.9)); // podium
-      this.box(g, site.w, fh, site.d, 0, 1.1, 0, wallMat);
-      this.box(g, site.w * 0.62, fh, site.d * 0.8, -site.w * 0.12, 1.1 + fh, -1, wallMat);
-      this.box(g, site.w + 1.2, 0.35, site.d + 1.2, 0, 1.1 + fh - 0.05, 0, roofMat);
-      this.box(g, site.w * 0.62 + 1.2, 0.35, site.d * 0.8 + 1.2, -site.w * 0.12, 1.1 + fh * 2, -1, roofMat);
+      const POD = 0.3;
+      this.box(g, site.w + 6, 0.3, site.d + 6, 0, 0, 0, M('#c9c4ba', 0.9)); // podium
+      this.box(g, site.w, fh, site.d, 0, POD, 0, wallMat);
+      this.box(g, site.w * 0.62, fh, site.d * 0.8, -site.w * 0.12, POD + fh, -1, wallMat);
+      this.box(g, site.w + 1.2, 0.35, site.d + 1.2, 0, POD + fh - 0.05, 0, roofMat);
+      this.box(g, site.w * 0.62 + 1.2, 0.35, site.d * 0.8 + 1.2, -site.w * 0.12, POD + fh * 2, -1, roofMat);
       this.box(g, site.w - 4, fh - 0.8, 0.14, 0, 1.4, site.d / 2 + 0.05, this.glass);
-      this.box(g, site.w * 0.62 - 3, fh - 1, 0.14, -site.w * 0.12, 1.1 + fh + 0.4, site.d * 0.4 - 0.9, this.glass);
-      this.box(g, site.w + 4, 0.15, 3.2, 0, 1.1 + fh + 0.05, site.d / 2 + 1.6, M('#d6d3cd', 0.8)); // balcony slab
-      this.box(g, site.w + 4, 0.9, 0.08, 0, 1.1 + fh + 0.2, site.d / 2 + 3.1, this.glass);
-      for (let i = 0; i < 4; i++) this.box(g, site.w * 0.6, 0.28, 3 - i * 0.25, 0, i * 0.28, site.d / 2 + 4.2 + i * 0.0, M('#b9b4a8', 0.9)); // steps
-      height = 1.1 + fh * 2;
-      this.box(g, 2.2, 2.7, 0.14, 0, 1.1, site.d / 2 + 0.07, M('#3b2f2a', 0.5));
+      this.box(g, site.w * 0.62 - 3, fh - 1, 0.14, -site.w * 0.12, POD + fh + 0.4, site.d * 0.4 - 0.9, this.glass);
+      this.box(g, site.w + 4, 0.15, 3.2, 0, POD + fh + 0.05, site.d / 2 + 1.6, M('#d6d3cd', 0.8)); // balcony slab
+      this.box(g, site.w + 4, 0.9, 0.08, 0, POD + fh + 0.2, site.d / 2 + 3.1, this.glass);
+      for (let i = 0; i < 2; i++) this.box(g, site.w * 0.4, 0.1, 3 - i * 0.6, 0, i * 0.1, site.d / 2 + 2.4, M('#b9b4a8', 0.9)); // steps
+      height = POD + fh * 2;
+      this.box(g, 2.2, 2.7, 0.14, 0, POD, site.d / 2 + 0.07, M('#3b2f2a', 0.5));
     } else if (site.style === 'beach') {
       this.box(g, site.w, fh, site.d, 0, 0.5, 0, wallMat);
       this.box(g, site.w * 0.55, fh - 0.2, site.d * 0.75, site.w * 0.12, 0.5 + fh, -1, wallMat);
@@ -272,7 +273,7 @@ export class HomesDistrict {
       }
       this.box(g, hall, 0.5, 4.6, 0, fh * 2.2, site.d / 2 + 1.6, M('#f5f1e6', 0.7));
       this.box(g, 3, 3.6, 0.2, 0, 0, site.d / 2 + 0.1, M('#3b2a22', 0.5));
-      for (let i = 0; i < 4; i++) this.box(g, 9 - i * 0.7, 0.3, 4 - i * 0.4, 0, i * 0.3, site.d / 2 + 5.2, M('#cfc9ba', 0.9));
+      for (let i = 0; i < 3; i++) this.box(g, 9 - i * 0.7, 0.08, 4 - i * 0.4, 0, i * 0.08, site.d / 2 + 3.0, M('#cfc9ba', 0.9));
       // Fountain
       const basin = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.8, 0.7, 20), M('#cbd5e1', 0.6));
       basin.position.set(0, 0.35, site.d / 2 + 11);
