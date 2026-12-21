@@ -202,8 +202,12 @@ export const HOUSING: HousingDef[] = [
   { id: 'community_shelter', name: 'AVERON Community Shelter', tier: 'Shelter', description: 'Free transitional accommodation with $250 Hardship Recovery Grant if cash runs dry.', rentPerCycle: 0, buyPrice: 0, canBuy: false, valuation: 0 },
   { id: 'starter_apartment', name: 'Oakview Starter Apartment', tier: 'Apartment', description: 'Modern studio apartment overlooking Starter Boulevard.', rentPerCycle: 120, buyPrice: 2_400, canBuy: true, valuation: 2_400 },
   { id: 'midtown_loft', name: 'Midtown Executive Loft', tier: 'Loft', description: 'Bright open-plan loft near Commercial Avenue with skyline views.', rentPerCycle: 450, buyPrice: 9_500, canBuy: true, valuation: 9_500 },
+  { id: 'willow_townhouse', name: 'Willow Heights Townhouse', tier: 'Townhouse', description: 'Brick townhouse with a small front garden on Willow Heights Drive.', rentPerCycle: 700, buyPrice: 16_000, canBuy: true, valuation: 16_000 },
   { id: 'waterfront_condo', name: 'Emerald Waterfront Condo', tier: 'Condo', description: 'Panoramic glass residence overlooking the Luxury Waterfront.', rentPerCycle: 1_200, buyPrice: 28_000, canBuy: true, valuation: 28_000 },
+  { id: 'family_house', name: 'Maple Family House', tier: 'House', description: 'Detached family home with a garage, porch and a proper garden.', rentPerCycle: 1_700, buyPrice: 42_000, canBuy: true, valuation: 42_000 },
   { id: 'hillside_villa', name: 'AVERON Sovereign Villa', tier: 'Villa', description: 'Architectural hillside estate with private terrace & skyline panorama.', rentPerCycle: 3_200, buyPrice: 95_000, canBuy: true, valuation: 95_000 },
+  { id: 'beach_villa', name: 'Coral Bay Beach Villa', tier: 'Villa', description: 'White modern villa with a sun deck, palms and room for a pool.', rentPerCycle: 5_200, buyPrice: 160_000, canBuy: true, valuation: 160_000 },
+  { id: 'grand_estate', name: 'Ashworth Grand Estate', tier: 'Estate', description: 'A manor with columns, two wings, gates and grounds. The top address in AVERON.', rentPerCycle: 11_000, buyPrice: 450_000, canBuy: true, valuation: 450_000 },
 ];
 
 export const CAREERS: CareerDef[] = [

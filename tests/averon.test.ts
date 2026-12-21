@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { computeBuyTotal, computeMaxSharesForBudget, computeSellProceeds } from '../src/systems/catalogs';
 import { GameStore } from '../src/systems/gameStore';
 
@@ -293,5 +293,74 @@ describe('AVERON city life: venues & consequences', () => {
     s.payTaxDay();
     expect(s.state.cash).toBeLessThan(before);
     expect(s.life.taxOwed).toBe(0);
+  });
+
+  it('texting the mechanic gets a quote, then pays and repairs after the wait', () => {
+    vi.useFakeTimers();
+    const s = fresh();
+    s.state.cash = 5000;
+    s.life.carHealth = 40;
+    s.sendText('mechanic', 'hey can you fix my car?');
+    vi.advanceTimersByTime(4000);
+    s.tickPhone();
+    const thread = s.getThread('mechanic');
+    expect(thread[thread.length - 1].text).toMatch(/Repair is \$/);
+    const cash0 = s.state.cash;
+    s.sendText('mechanic', 'yes please');
+    vi.advanceTimersByTime(4000);
+    s.tickPhone();
+    expect(s.state.cash).toBeLessThan(cash0);
+    expect(s.life.carHealth).toBe(40); // not done yet
+    vi.advanceTimersByTime(100_000);
+    s.tickPhone();
+    expect(s.life.carHealth).toBe(100);
+    vi.useRealTimers();
+  });
+
+  it('architect only renovates owned homes and upgrades them in stages', () => {
+    vi.useFakeTimers();
+    const s = fresh();
+    s.state.cash = 100000;
+    s.sendText('architect', 'make my house nicer');
+    vi.advanceTimersByTime(4000);
+    s.tickPhone();
+    expect(s.getThread('architect').pop()!.text).toMatch(/unit in a block|only renting|renovate homes you own/);
+    s.buyHousing('family_house');
+    s.sendText('architect', 'make my house nicer');
+    vi.advanceTimersByTime(4000);
+    s.tickPhone();
+    expect(s.getThread('architect').pop()!.text).toMatch(/Stage 1/);
+    s.sendText('architect', 'yes');
+    vi.advanceTimersByTime(4000);
+    s.tickPhone();
+    vi.advanceTimersByTime(60_000);
+    s.tickPhone();
+    expect(s.life.homeUpgrades?.family_house).toBe(1);
+    vi.useRealTimers();
+  });
+
+  it('estate agent sells a villa over text and the cab takes you to a place', () => {
+    vi.useFakeTimers();
+    const s = fresh();
+    s.state.cash = 200000;
+    s.sendText('agent', 'I want the beach villa');
+    vi.advanceTimersByTime(4000);
+    s.tickPhone();
+    s.sendText('agent', 'yes');
+    vi.advanceTimersByTime(4000);
+    s.tickPhone();
+    expect(s.state.housing.ownedHomes.beach_villa).toBe(true);
+    let moved: number[] | null = null;
+    s.hooks.cab = (x, z) => (moved = [x, z]);
+    s.sendText('cab', 'take me to the pub');
+    vi.advanceTimersByTime(4000);
+    s.tickPhone();
+    s.sendText('cab', 'yes');
+    vi.advanceTimersByTime(4000);
+    s.tickPhone();
+    vi.advanceTimersByTime(8000);
+    s.tickPhone();
+    expect(moved).not.toBeNull();
+    vi.useRealTimers();
   });
 });

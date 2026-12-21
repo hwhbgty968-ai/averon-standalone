@@ -62,6 +62,11 @@ function handleCrash(kmh: number, preset?: { severity: 'none' | 'minor' | 'major
 }
 if ((store.life.jailSec ?? 0) > 0) world.sendToJail();
 
+store.hooks.gps = (x, z, label) => world.setGps({ x, z, label });
+store.hooks.cab = (x, z) => world.teleportPlayer(x, z);
+store.hooks.carFixed = () => world.setCarHealth(100);
+world.setHomeInfo(store.state.housing.currentHomeId, store.state.housing.ownedHomes, store.life.homeUpgrades ?? {});
+
 let lastTime = performance.now();
 let econAccum = 0;
 let stockAccum = 0;
@@ -87,6 +92,10 @@ function animate(now: number): void {
     econAccum -= 1.0;
     store.tickEconomySecond();
     const ms = world.getMinimapState();
+    store.lastPlayerPos = { x: ms.playerX, z: ms.playerZ };
+    store.tickPhone();
+    world.setHomeInfo(store.state.housing.currentHomeId, store.state.housing.ownedHomes, store.life.homeUpgrades ?? {});
+    ui.updateMessageBadge();
     const evs = store.tickLife({ driving: ms.driving, speedKmh: ms.speedKmh });
     world.setJailed((store.life.jailSec ?? 0) > 0);
     for (const e of evs) {
@@ -155,6 +164,7 @@ function animate(now: number): void {
   if (blackoutLockSec > 0) blackoutLockSec -= dt;
   world.setImpairment(store.life.tipsy, blackoutLockSec > 0, store.life.impoundSec > 0);
   world.update(dt, store.clockTime);
+  ui.updateGpsHud();
   {
     const m = world.getMinimapState();
     setEngine(m.driving ? Math.min(1, m.speedKmh / 130) : null);

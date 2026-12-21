@@ -1,3 +1,4 @@
+import { HOME_UPGRADES } from './places';
 import { BUSINESSES, EMPLOYEE_ROLES, HOUSING, RANKS, roundCent } from './catalogs';
 import type {
   BusinessDef,
@@ -218,7 +219,11 @@ export function computeMetrics(
   for (const [homeId, owned] of Object.entries(state.housing.ownedHomes)) {
     if (!owned) continue;
     const hDef = HOUSING.find((h) => h.id === homeId);
-    if (hDef) assetValuation += hDef.valuation;
+    if (hDef) {
+      assetValuation += hDef.valuation;
+      const lvl = state.life?.homeUpgrades?.[homeId] ?? 0;
+      for (let i = 0; i < lvl; i++) assetValuation += Math.round(hDef.valuation * HOME_UPGRADES[i].pct * 0.7);
+    }
   }
 
   // Exact calculated Net Worth: Cash + Bank + Live Stock Portfolio + Business Valuations + Owned Homes

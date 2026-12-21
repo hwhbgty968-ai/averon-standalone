@@ -10,6 +10,8 @@ import type { QualityPreset } from '../systems/types';
 import { VENUES } from '../systems/catalogs';
 import { playSfx, setRainSound, setIndoors, startMusic, stopMusic, startSiren, stopSiren, playMurmur } from '../systems/audio';
 import { buildHuman } from './humans';
+import { HomesDistrict } from './homes';
+import { Beacon } from './beacon';
 import { CrashScene, type SceneEvent } from './crashScene';
 import { buildInterior, type InteriorDef } from './interiors';
 import {
@@ -55,7 +57,7 @@ interface DroneAgent {
 }
 
 export interface WorldPrompt {
-  id: 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot';
+  id: 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes';
   label: string;
   venueId?: string;
   target?: string;
@@ -71,6 +73,8 @@ export interface MinimapState {
   speedKmh: number;
   objX?: number;
   objZ?: number;
+  gpsX?: number;
+  gpsZ?: number;
 }
 
 export interface CameraShot {
@@ -379,6 +383,9 @@ export class CityWorld {
     this.buildParkAndWaterfront();
     this.buildOuterDistricts();
     this.buildVenueStrip();
+    this.homes = new HomesDistrict(this.scene, this.windowMaterials, this.colliders, this.blockRects);
+    this.homes.build();
+    this.gpsBeacon = new Beacon(this.scene, '#facc15');
     this.buildTrafficLights();
     this.buildStreetLife();
     this.buildRain();
@@ -1429,6 +1436,29 @@ export class CityWorld {
 
   public isCarImpounded(): boolean {
     return this.impImpounded;
+  }
+
+  // ---------- Homes + GPS ----------
+  private homes!: HomesDistrict;
+  private gpsBeacon!: Beacon;
+
+  public setGps(t: { x: number; z: number; label: string } | null): void {
+    this.gpsBeacon.set(t);
+  }
+
+  public getGps(): { x: number; z: number; label: string } | null {
+    return this.gpsBeacon.target;
+  }
+
+  public setHomeInfo(currentId: string, owned: Record<string, boolean>, levels: Record<string, number>): void {
+    this.homes.setUpgrades(levels);
+    this.homes.setStatus(currentId, owned, levels);
+  }
+
+  public teleportPlayer(x: number, z: number): void {
+    if (this.interiorId) this.leaveInterior(new THREE.Vector3(x, 0.32, z), 0);
+    if (this.isDriving) this.toggleDriveCar();
+    this.playerPos.set(x, 0.32, z);
   }
 
   // ---------- Job objective: beacon, ground ring, route line ----------
@@ -3102,6 +3132,11 @@ export class CityWorld {
         return { id: 'venue', label: vz.label, venueId: vz.venueId };
       }
     }
+    for (const hz of this.homes.zones) {
+      if (Math.hypot(this.playerPos.x - hz.pos.x, this.playerPos.z - hz.pos.z) < 6) {
+        return { id: 'homes', label: `Press E — ${hz.name} (homes & estate agent)`, target: hz.id };
+      }
+    }
     for (const z of this.landmarkZones) {
       const dist = Math.hypot(this.playerPos.x - z.pos.x, this.playerPos.z - z.pos.z);
       if (dist < z.radius) {
@@ -3145,6 +3180,8 @@ export class CityWorld {
       speedKmh: Math.round(Math.abs(this.heroCarSpeed) * 3.8),
       objX: this.objective?.x,
       objZ: this.objective?.z,
+      gpsX: this.gpsBeacon.target?.x,
+      gpsZ: this.gpsBeacon.target?.z,
     };
   }
 
@@ -3264,6 +3301,7 @@ export class CityWorld {
     this.crashScene.setFirePos(this.heroCarPos);
     this.crashScene.update(clampedDt, this.simTime);
     this.updateObjective(this.simTime);
+    this.gpsBeacon.update(this.simTime, this.isDriving ? this.heroCarPos.x : this.playerPos.x, this.isDriving ? this.heroCarPos.z : this.playerPos.z);
     this.updateChase(clampedDt);
     if (this.interiorId) {
       this.updateInterior(clampedDt);

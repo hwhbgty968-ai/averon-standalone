@@ -158,6 +158,22 @@ export interface LimitOrder {
   createdAt: number;
 }
 
+export interface TextMsg {
+  from: 'me' | 'them';
+  text: string;
+  at: number; // epoch ms
+}
+
+export interface PendingWork {
+  kind: 'repair' | 'reno' | 'cab';
+  contact: string;
+  endsAt: number; // epoch ms
+  homeId?: string;
+  level?: number;
+  x?: number;
+  z?: number;
+}
+
 export interface LifeState {
   hunger: number; // 0-100 (100 = full)
   energy: number; // 0-100
@@ -184,7 +200,12 @@ export interface LifeState {
   lawyerUsed?: boolean;
   shiftTimes?: number[]; // timestamps of recent completed career shifts
   hustleTimes?: number[]; // timestamps of recent completed gigs
-  taxOwed?: number; // company tax accrued, paid every tax day
+  taxOwed?: number;
+  homeUpgrades?: Record<string, number>;
+  texts?: Record<string, TextMsg[]>;
+  textUnread?: Record<string, number>;
+  textState?: Record<string, { await: string; [k: string]: string | number }>;
+  pendingWork?: PendingWork[]; // company tax accrued, paid every tax day
   taxClock?: number; // seconds until the next tax day
   bizInsured?: boolean; // business insurance
   taxPaidTotal?: number;

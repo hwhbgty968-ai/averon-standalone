@@ -16,8 +16,10 @@ import { getTalkGift, getTalkTree, GOSSIP, type DialogueTree } from '../systems/
 import type { GameStore, StoreUpdateReason } from '../systems/gameStore';
 import type { QualityPreset, ToastMessage } from '../systems/types';
 import type { CityWorld } from '../world/cityWorld';
+import { CONTACTS } from '../systems/phone';
+import { HOME_UPGRADES } from '../systems/places';
 
-type PanelTab = 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | 'Dialogue' | null;
+type PanelTab = 'Phone' | 'GPS' | 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | 'Dialogue' | null;
 
 export class AppUI {
   private root: HTMLElement;
@@ -42,6 +44,12 @@ export class AppUI {
   private vitalsKey = '';
   private hurtEl!: HTMLDivElement;
   private jobEl!: HTMLDivElement;
+  private msgBtn!: HTMLButtonElement;
+  private gpsEl!: HTMLDivElement;
+  private gpsKey = '';
+  private chatWith = 'mechanic';
+  private msgDraft = '';
+  private gpsQuery = '';
   private jobKey = '';
   private hurtFlash = 0;
 
@@ -166,13 +174,23 @@ export class AppUI {
     photoBtn.className = 'hud-btn';
     photoBtn.textContent = 'Photo (P)';
     photoBtn.onclick = () => this.togglePhotoMode();
-    tr.append(phoneBtn, photoBtn);
+    this.msgBtn = document.createElement('button');
+    this.msgBtn.className = 'hud-btn';
+    this.msgBtn.textContent = 'Messages (M)';
+    this.msgBtn.onclick = () => this.togglePanel('Phone');
+    const gpsBtn = document.createElement('button');
+    gpsBtn.className = 'hud-btn';
+    gpsBtn.textContent = 'GPS (G)';
+    gpsBtn.onclick = () => this.togglePanel('GPS');
+    tr.append(phoneBtn, this.msgBtn, gpsBtn, photoBtn);
     this.hudWrapper.appendChild(tr);
 
     // Bottom Navigation Dock
     const dock = document.createElement('div');
     dock.className = 'bottom-dock interactive';
     const tabs: { id: PanelTab; label: string }[] = [
+      { id: 'Phone', label: 'Messages' },
+      { id: 'GPS', label: 'GPS' },
       { id: 'Businesses', label: 'Businesses' },
       { id: 'Employees', label: 'Staff' },
       { id: 'Stocks', label: 'Stocks (ASX)' },
@@ -229,6 +247,10 @@ export class AppUI {
     emBtn.textContent = 'Emergency';
     emBtn.style.color = '#fca5a5';
     emBtn.onclick = () => this.openDialogue('dispatch');
+    this.gpsEl = document.createElement('div');
+    this.gpsEl.className = 'gps-hud';
+    this.gpsEl.style.display = 'none';
+    document.body.appendChild(this.gpsEl);
     this.jobEl = document.createElement('div');
     this.jobEl.className = 'job-hud';
     this.jobEl.style.display = 'none';
@@ -339,6 +361,8 @@ export class AppUI {
       this.togglePanel('Stocks');
     } else if (prompt.id === 'relationships') {
       this.togglePanel('Relationships');
+    } else if (prompt.id === 'homes') {
+      this.togglePanel('BankHousing');
     } else if (prompt.id === 'venue' && prompt.venueId) {
       playSfx('click');
       this.world.beginEnter(prompt.venueId);
@@ -426,6 +450,17 @@ export class AppUI {
     }
 
     // Draw Player Arrow at center
+    if (ms.gpsX !== undefined && ms.gpsZ !== undefined) {
+      const gx = Math.max(6, Math.min(138, toX(ms.gpsX)));
+      const gy = Math.max(6, Math.min(138, toY(ms.gpsZ)));
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(gx, gy, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
     if (ms.objX !== undefined && ms.objZ !== undefined) {
       const ox = Math.max(6, Math.min(138, toX(ms.objX)));
       const oy = Math.max(6, Math.min(138, toY(ms.objZ)));
@@ -456,6 +491,10 @@ export class AppUI {
       if (e.code === 'Tab') {
         e.preventDefault();
         this.togglePanel('Stocks');
+      } else if (e.code === 'KeyM') {
+        this.togglePanel('Phone');
+      } else if (e.code === 'KeyG') {
+        this.togglePanel('GPS');
       } else if (e.code === 'KeyE') {
         this.triggerWorldInteract();
       } else if (e.code === 'KeyP') {
@@ -500,6 +539,7 @@ export class AppUI {
     if (this.activePanel !== 'Dialogue') this.dlg = null;
     this.world.setFrozen(this.activePanel === 'Dialogue' || this.activePanel === 'Venue');
     if (this.activePanel !== 'Stocks') this.selectedTicker = null;
+    if (this.activePanel === 'Phone') this.store.openThread(this.chatWith);
     this.updateDockHighlight();
     this.renderPanel();
   }
@@ -546,7 +586,7 @@ export class AppUI {
       return;
     }
 
-    const focusedBudget = document.activeElement?.id === 'asx-budget-input';
+    const focusedBudget = document.activeElement?.id === 'asx-budget-input' || document.activeElement?.id === 'gps-search';
     if (this.activePanel && !focusedBudget) {
       this.renderPanel();
     }
@@ -569,6 +609,8 @@ export class AppUI {
     modal.className = 'panel-modal interactive';
 
     const titles: Record<Exclude<PanelTab, null>, string> = {
+      Phone: 'Messages',
+      GPS: 'GPS Navigation',
       Stocks: 'AVERON Stock Exchange (ASX)',
       Businesses: 'AVERON Enterprises & Operations',
       Employees: 'Workforce & Operational Staffing',
@@ -593,7 +635,9 @@ export class AppUI {
     const body = document.createElement('div');
     body.className = 'panel-body';
 
-    if (this.activePanel === 'Stocks') this.renderStocks(body);
+    if (this.activePanel === 'Phone') this.renderPhone(body);
+    else if (this.activePanel === 'GPS') this.renderGps(body);
+    else if (this.activePanel === 'Stocks') this.renderStocks(body);
     else if (this.activePanel === 'Businesses') this.renderBusinesses(body);
     else if (this.activePanel === 'Employees') this.renderEmployees(body);
     else if (this.activePanel === 'Careers') this.renderCareers(body);
@@ -606,6 +650,192 @@ export class AppUI {
     modal.append(header, body);
     this.modalHost.appendChild(modal);
     if (prevScroll > 0) body.scrollTop = prevScroll;
+  }
+
+  private renderPhone(body: HTMLElement): void {
+    const wrap = document.createElement('div');
+    wrap.className = 'chat-wrap';
+    const list = document.createElement('div');
+    list.className = 'chat-contacts';
+    for (const c of CONTACTS) {
+      const b = document.createElement('button');
+      b.className = `chat-contact${c.id === this.chatWith ? ' active' : ''}`;
+      const unread = this.store.getUnread(c.id);
+      b.innerHTML = `<span class="chat-dot" style="background:${c.color}"></span><span><b>${c.name}</b><br/><small>${c.role}</small></span>${unread ? `<i class="chat-badge">${unread}</i>` : ''}`;
+      b.onclick = () => {
+        this.chatWith = c.id;
+        this.store.openThread(c.id);
+        this.renderPanel();
+      };
+      list.appendChild(b);
+    }
+    const contact = CONTACTS.find((c) => c.id === this.chatWith) ?? CONTACTS[0];
+    this.store.openThread(contact.id);
+    const pane = document.createElement('div');
+    pane.className = 'chat-pane';
+    const head = document.createElement('div');
+    head.className = 'chat-head';
+    head.innerHTML = `<b style="color:${contact.color}">${contact.name}</b> <small>${contact.role} · ${contact.hint}</small>`;
+    const thread = document.createElement('div');
+    thread.className = 'chat-thread';
+    thread.id = 'chat-thread';
+    for (const m of this.store.getThread(contact.id)) {
+      const row = document.createElement('div');
+      row.className = `chat-msg ${m.from}`;
+      row.textContent = m.text;
+      thread.appendChild(row);
+    }
+    const work = (this.store.life.pendingWork ?? []).filter((w) => w.contact === contact.id);
+    for (const w of work) {
+      const row = document.createElement('div');
+      row.className = 'chat-status';
+      const left = Math.max(0, Math.ceil((w.endsAt - Date.now()) / 1000));
+      row.textContent = w.kind === 'repair' ? `Dave is repairing your car... ${left}s` : w.kind === 'reno' ? `Renovation under way... ${left}s` : `Cab arriving... ${left}s`;
+      thread.appendChild(row);
+    }
+    const chips = document.createElement('div');
+    chips.className = 'chat-chips';
+    const send = (text: string) => {
+      this.msgDraft = '';
+      this.store.sendText(contact.id, text);
+    };
+    const st = this.store.life.textState?.[contact.id];
+    const quick = st ? ['Yes', 'No', ...contact.chips.slice(0, 1)] : contact.chips;
+    for (const q of quick) {
+      const b = document.createElement('button');
+      b.className = 'chat-chip';
+      b.textContent = q;
+      b.onclick = () => send(q);
+      chips.appendChild(b);
+    }
+    const form = document.createElement('form');
+    form.className = 'chat-form';
+    const input = document.createElement('input');
+    input.id = 'msg-input';
+    input.placeholder = `Text ${contact.name.split(' ')[0]}...`;
+    input.maxLength = 240;
+    input.value = this.msgDraft;
+    input.autocomplete = 'off';
+    input.oninput = () => (this.msgDraft = input.value);
+    input.onkeydown = (ev) => {
+      if (ev.key === 'Escape') {
+        input.blur();
+        this.togglePanel(null);
+      }
+    };
+    const go = document.createElement('button');
+    go.className = 'btn emerald';
+    go.type = 'submit';
+    go.textContent = 'Send';
+    form.append(input, go);
+    form.onsubmit = (ev) => {
+      ev.preventDefault();
+      if (input.value.trim()) send(input.value);
+    };
+    pane.append(head, thread, chips, form);
+    wrap.append(list, pane);
+    body.appendChild(wrap);
+    const wasFocused = this.msgFocus;
+    requestAnimationFrame(() => {
+      thread.scrollTop = thread.scrollHeight;
+      if (wasFocused) input.focus();
+    });
+    input.onfocus = () => (this.msgFocus = true);
+    input.onblur = () => (this.msgFocus = false);
+    void HOME_UPGRADES;
+  }
+  private msgFocus = true;
+
+  private renderGps(body: HTMLElement): void {
+    const places = this.store.getPlaces();
+    const ms = this.world.getMinimapState();
+    const cur = this.world.getGps();
+    const top = document.createElement('div');
+    top.className = 'card';
+    top.innerHTML = `<div style="font-size:14px;font-weight:800;color:#facc15;margin-bottom:6px">GPS Navigation</div><div style="font-size:12px;color:#94a3b8">${cur ? `Heading to <b style="color:#facc15">${cur.label}</b>.` : 'Pick a place. A yellow beam, a route line and a compass arrow will guide you.'} The line goes in a straight path, so use the roads when you drive.</div>`;
+    const search = document.createElement('input');
+    search.id = 'gps-search';
+    search.placeholder = 'Search places...';
+    search.value = this.gpsQuery;
+    search.style.cssText = 'width:100%;margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid #334155;background:#0b1220;color:#e2e8f0;';
+    search.oninput = () => {
+      this.gpsQuery = search.value;
+      this.renderPanel();
+    };
+    top.appendChild(search);
+    if (cur) {
+      const clr = document.createElement('button');
+      clr.className = 'btn dark';
+      clr.style.marginTop = '8px';
+      clr.textContent = 'Cancel navigation';
+      clr.onclick = () => {
+        this.world.setGps(null);
+        this.renderPanel();
+      };
+      top.appendChild(clr);
+    }
+    body.appendChild(top);
+    const q = this.gpsQuery.trim().toLowerCase();
+    const kinds = ['Homes', 'Venues', 'Landmarks', 'Work', 'People'] as const;
+    for (const k of kinds) {
+      const rows = places.filter((p) => p.kind === k && (!q || p.name.toLowerCase().includes(q)));
+      if (!rows.length) continue;
+      rows.sort((a, b) => Math.hypot(a.x - ms.playerX, a.z - ms.playerZ) - Math.hypot(b.x - ms.playerX, b.z - ms.playerZ));
+      const card = document.createElement('div');
+      card.className = 'card';
+      card.innerHTML = `<div style="font-size:12px;font-weight:800;color:#38bdf8;margin-bottom:6px">${k.toUpperCase()}</div>`;
+      for (const p of rows) {
+        const dist = Math.round(Math.hypot(p.x - ms.playerX, p.z - ms.playerZ));
+        const row = document.createElement('div');
+        row.className = 'card-row';
+        row.style.marginBottom = '4px';
+        row.innerHTML = `<div style="font-size:12.5px">${p.name}<br/><small style="color:#94a3b8">${dist} m away</small></div>`;
+        const b = document.createElement('button');
+        b.className = 'btn gold';
+        b.textContent = 'Navigate';
+        b.onclick = () => {
+          this.world.setGps({ x: p.x, z: p.z, label: p.name });
+          this.store.toast('GPS', `Navigating to ${p.name}.`, 'info');
+          this.togglePanel(null);
+        };
+        row.appendChild(b);
+        card.appendChild(row);
+      }
+      body.appendChild(card);
+    }
+  }
+
+  /** GPS chip: destination, distance, compass arrow. Auto-clears on arrival. */
+  public updateGpsHud(): void {
+    const g = this.world.getGps();
+    if (!g) {
+      if (this.gpsEl.style.display !== 'none') this.gpsEl.style.display = 'none';
+      return;
+    }
+    const ms = this.world.getMinimapState();
+    const dx = g.x - ms.playerX;
+    const dz = g.z - ms.playerZ;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 7) {
+      this.world.setGps(null);
+      this.store.toast('GPS', `You have arrived at ${g.label}.`, 'success');
+      this.gpsEl.style.display = 'none';
+      return;
+    }
+    const v = this.world.getViewDir();
+    const arrow = -(Math.atan2(dx, dz) - Math.atan2(v.x, v.z)) - Math.PI / 2;
+    const key = `${g.label}${Math.round(dist / 3)}${Math.round(arrow * 8)}`;
+    if (key === this.gpsKey) return;
+    this.gpsKey = key;
+    this.gpsEl.style.display = 'flex';
+    this.gpsEl.innerHTML = `<div class="gps-arrow" style="transform:rotate(${arrow}rad)">&#10148;</div><div><div class="gps-name">${g.label}</div><div class="gps-sub">${Math.round(dist)} m</div></div><button class="gps-x">x</button>`;
+    (this.gpsEl.querySelector('.gps-x') as HTMLButtonElement).onclick = () => this.world.setGps(null);
+  }
+
+  public updateMessageBadge(): void {
+    const n = this.store.getUnreadTotal();
+    this.msgBtn.textContent = n > 0 ? `Messages (M) · ${n} new` : 'Messages (M)';
+    this.msgBtn.classList.toggle('primary', n > 0);
   }
 
   private renderStocks(body: HTMLElement): void {

@@ -1,3 +1,5 @@
+import { CONTACTS, has, isNo, isYes, matchHome, matchUpgradeLevel, wantsBuy, wantsInsuranceTalk, wantsList, wantsRent, wantsRepair, wantsUpgrade, greeting } from './phone';
+import { HOME_SITES, HOME_UPGRADES, STATIC_PLACES, findPlaceByText, homeDoor, type Place } from './places';
 import {
   BUSINESSES,
   CAREERS,
@@ -578,6 +580,365 @@ export class GameStore {
     this.save();
     this.emit();
     return { severity, fire, injured, wrecked: this.isCarWrecked(), };
+  }
+
+  // ---------------------------------------------------------------- PHONE: texting, GPS places
+  public hooks: {
+    gps?: (x: number, z: number, label: string) => void;
+    cab?: (x: number, z: number) => void;
+    carFixed?: () => void;
+  } = {};
+  private outbox: { contact: string; text: string; at: number }[] = [];
+
+  public getPlaces(): Place[] {
+    const out: Place[] = [...STATIC_PLACES];
+    for (const h of HOUSING) {
+      const d = homeDoor(h.id);
+      if (!d) continue;
+      if (h.id === 'community_shelter') continue;
+      out.push({ id: `h_${h.id}`, name: h.name, kind: 'Homes', x: d.x, z: d.z });
+    }
+    return out;
+  }
+
+  public getThread(contact: string): { from: 'me' | 'them'; text: string; at: number }[] {
+    return this.life.texts?.[contact] ?? [];
+  }
+
+  public getUnreadTotal(): number {
+    return Object.values(this.life.textUnread ?? {}).reduce((a, b) => a + b, 0);
+  }
+
+  public getUnread(contact: string): number {
+    return this.life.textUnread?.[contact] ?? 0;
+  }
+
+  public openThread(contact: string): void {
+    const c = CONTACTS.find((x) => x.id === contact);
+    if (!c) return;
+    const l = this.life;
+    l.texts = l.texts ?? {};
+    if (!l.texts[contact] || l.texts[contact].length === 0) {
+      const intro: Record<string, string> = {
+        mechanic: "Dave here. Text me if the car's hurt and I'll sort a quote.",
+        architect: "Maya Lin. I renovate homes you own. Tell me what you'd like improved.",
+        agent: 'Ruth Hale, AVERON Homes. Ask me what is on the market.',
+        cab: 'AVERON Cabs. Tell us where you want to go.',
+      };
+      l.texts[contact] = [{ from: 'them', text: intro[contact], at: Date.now() }];
+    }
+    if (l.textUnread?.[contact]) {
+      l.textUnread[contact] = 0;
+      this.save();
+    }
+  }
+
+  private queueReply(contact: string, text: string, delayMs = 1300): void {
+    this.outbox.push({ contact, text, at: Date.now() + delayMs + Math.random() * 900 });
+  }
+
+  private pushText(contact: string, from: 'me' | 'them', text: string, unread = false): void {
+    const l = this.life;
+    l.texts = l.texts ?? {};
+    (l.texts[contact] = l.texts[contact] ?? []).push({ from, text, at: Date.now() });
+    if (l.texts[contact].length > 80) l.texts[contact].splice(0, l.texts[contact].length - 80);
+    if (unread) {
+      l.textUnread = l.textUnread ?? {};
+      l.textUnread[contact] = (l.textUnread[contact] ?? 0) + 1;
+    }
+  }
+
+  private setAwait(contact: string, v: { await: string; [k: string]: string | number } | null): void {
+    const l = this.life;
+    l.textState = l.textState ?? {};
+    if (v) l.textState[contact] = v;
+    else delete l.textState[contact];
+  }
+
+  public sendText(contact: string, raw: string): void {
+    const text = raw.trim().slice(0, 240);
+    if (!text) return;
+    this.pushText(contact, 'me', text);
+    if (contact === 'mechanic') this.textMechanic(text);
+    else if (contact === 'architect') this.textArchitect(text);
+    else if (contact === 'agent') this.textAgent(text);
+    else if (contact === 'cab') this.textCab(text);
+    this.save();
+    this.emit('action');
+  }
+
+  private workLeft(kind: 'repair' | 'reno' | 'cab', contact: string): number {
+    const w = (this.life.pendingWork ?? []).find((x) => x.kind === kind && x.contact === contact);
+    return w ? Math.max(1, Math.ceil((w.endsAt - Date.now()) / 1000)) : 0;
+  }
+
+  private textMechanic(t: string): void {
+    const st = this.life.textState?.mechanic;
+    const left = this.workLeft('repair', 'mechanic');
+    if (left) {
+      this.queueReply('mechanic', `Still on it. About ${left}s left. I'll text when she's done.`);
+      return;
+    }
+    if (st?.await === 'repair') {
+      if (isYes(t)) {
+        const cost = this.getRepairCost();
+        if (!this.spendCashOrBank(cost)) {
+          this.queueReply('mechanic', `You're short. It's $${cost.toLocaleString()} and I can't start without payment.`);
+          return;
+        }
+        const secs = this.isCarWrecked() ? 90 : Math.min(60, 20 + Math.round((100 - this.getCarHealth()) * 0.5));
+        this.life.pendingWork = [...(this.life.pendingWork ?? []), { kind: 'repair', contact: 'mechanic', endsAt: Date.now() + secs * 1000 }];
+        this.setAwait('mechanic', null);
+        this.queueReply('mechanic', `Paid $${cost.toLocaleString()}. I'm on it, about ${secs}s. Keep clear of the car.`);
+        return;
+      }
+      if (isNo(t)) {
+        this.setAwait('mechanic', null);
+        this.queueReply('mechanic', 'No worries. Text me when you want it done.');
+        return;
+      }
+    }
+    if (st?.await === 'insure' && isYes(t)) {
+      this.setAwait('mechanic', null);
+      const ok = this.buyInsurance();
+      this.queueReply('mechanic', ok ? 'Done, you are covered. Future repairs cost you 20%.' : "Couldn't take the $600. Check your balance.");
+      return;
+    }
+    if (wantsInsuranceTalk(t)) {
+      if (this.life.insured) {
+        this.queueReply('mechanic', "You're already insured, so repairs cost you 20% and medical bills 40%.");
+      } else {
+        this.setAwait('mechanic', { await: 'insure' });
+        this.queueReply('mechanic', 'Car insurance is $600. It covers 80% of repairs and 60% of medical bills. Want it? (yes/no)');
+      }
+      return;
+    }
+    if (wantsRepair(t)) {
+      const hp = Math.round(this.getCarHealth());
+      if (hp >= 99) {
+        this.queueReply('mechanic', "She's running perfect, nothing to fix. Come back after a bump.");
+        return;
+      }
+      const cost = this.getRepairCost();
+      const secs = this.isCarWrecked() ? 90 : Math.min(60, 20 + Math.round((100 - hp) * 0.5));
+      this.setAwait('mechanic', { await: 'repair' });
+      this.queueReply(
+        'mechanic',
+        `Car's at ${hp}%${this.isCarWrecked() ? ', that is a wreck' : ''}. Repair is $${cost.toLocaleString()}${this.life.insured ? ' (insurance already applied)' : ''} and takes about ${secs}s. Shall I do it? (yes/no)`
+      );
+      return;
+    }
+    this.queueReply('mechanic', greeting(t) ? "Hey. Car trouble? Say 'fix my car' for a quote." : "Not sure what you mean. Ask me to fix the car, or about insurance.");
+  }
+
+  private textArchitect(t: string): void {
+    const st = this.life.textState?.architect;
+    const left = this.workLeft('reno', 'architect');
+    if (left) {
+      this.queueReply('architect', `The crew is on site. About ${left}s to go.`);
+      return;
+    }
+    const homeId = this.state.housing.currentHomeId;
+    const site = HOME_SITES.find((s) => s.id === homeId);
+    const def = HOUSING.find((h) => h.id === homeId);
+    const level = this.life.homeUpgrades?.[homeId] ?? 0;
+    const next = HOME_UPGRADES[level];
+    if (st?.await === 'reno') {
+      if (isYes(t)) {
+        const cost = Number(st.cost);
+        const lvl = Number(st.level);
+        const hid = String(st.home);
+        if (!this.spendCashOrBank(cost)) {
+          this.queueReply('architect', `The deposit is $${cost.toLocaleString()} and you're short. Come back when you have it.`);
+          return;
+        }
+        const secs = HOME_UPGRADES[lvl - 1].secs;
+        this.life.pendingWork = [...(this.life.pendingWork ?? []), { kind: 'reno', contact: 'architect', endsAt: Date.now() + secs * 1000, homeId: hid, level: lvl }];
+        this.setAwait('architect', null);
+        this.queueReply('architect', `Booked and paid ($${cost.toLocaleString()}). My crew starts now, about ${secs}s. Go and look at it when I text.`);
+        return;
+      }
+      if (isNo(t)) {
+        this.setAwait('architect', null);
+        this.queueReply('architect', 'Fine, the quote stands if you change your mind.');
+        return;
+      }
+    }
+    if (wantsUpgrade(t) || has(t, /(quote|how much|what.*(do you|can you)|options)/)) {
+      if (!site || !def) {
+        this.queueReply('architect', `${def?.name ?? 'Where you live'} is a unit in a block, there's no plot for me to build on. Buy a house or villa first and ask Ruth for options.`);
+        return;
+      }
+      if (!this.state.housing.ownedHomes[homeId]) {
+        this.queueReply('architect', `You're only renting ${def.name}. I can only renovate homes you own.`);
+        return;
+      }
+      if (!next) {
+        this.queueReply('architect', `${def.name} is finished: garden, extension, solar, pool and gate. Nothing left to add.`);
+        return;
+      }
+      const asked = matchUpgradeLevel(t);
+      const cost = Math.round((def.valuation * next.pct) / 50) * 50;
+      this.setAwait('architect', { await: 'reno', level: next.level, cost, home: homeId });
+      const stage = asked > next.level ? `We do it in stages, so first comes stage ${next.level}. ` : '';
+      this.queueReply(
+        'architect',
+        `${stage}Stage ${next.level} for ${def.name}: ${next.name} (${next.adds}). $${cost.toLocaleString()}, about ${next.secs}s. It adds roughly $${Math.round(cost * 0.7).toLocaleString()} to its value. Go ahead? (yes/no)`
+      );
+      return;
+    }
+    this.queueReply('architect', greeting(t) ? "Hi! Tell me you'd like the house made nicer and I'll send a quote." : "I do renovations. Try 'make my house nicer' or 'add a pool'.");
+  }
+
+  private textAgent(t: string): void {
+    const st = this.life.textState?.agent;
+    if (st && (st.await === 'buy' || st.await === 'rent')) {
+      const hid = String(st.home);
+      const def = HOUSING.find((h) => h.id === hid);
+      if (isYes(t) && def) {
+        const before = this.state.housing.currentHomeId;
+        if (st.await === 'buy') this.buyHousing(hid);
+        else this.rentHousing(hid);
+        this.setAwait('agent', null);
+        if (this.state.housing.currentHomeId === hid && (before !== hid || st.await === 'buy')) {
+          const d = homeDoor(hid);
+          this.queueReply('agent', `Congratulations, ${def.name} is yours${st.await === 'rent' ? ' to rent' : ''}. I've put it on your GPS.`);
+          if (d) this.hooks.gps?.(d.x, d.z, def.name);
+        } else {
+          this.queueReply('agent', "That didn't go through, probably the funds. Check your cash and bank balance.");
+        }
+        return;
+      }
+      if (isNo(t)) {
+        this.setAwait('agent', null);
+        this.queueReply('agent', 'No problem. Ask me again any time.');
+        return;
+      }
+    }
+    const hid = matchHome(t);
+    if (hid) {
+      const def = HOUSING.find((h) => h.id === hid);
+      if (def) {
+        if (has(t, /(where|directions|gps|show me|view|viewing|visit|find)/)) {
+          const d = homeDoor(hid);
+          if (d) {
+            this.hooks.gps?.(d.x, d.z, def.name);
+            this.queueReply('agent', `I've put ${def.name} on your GPS. It's worth a look from the outside.`);
+            return;
+          }
+        }
+        const owned = !!this.state.housing.ownedHomes[hid];
+        if (owned) {
+          this.setAwait('agent', { await: 'buy', home: hid });
+          this.queueReply('agent', `You already own ${def.name}. Want me to move you back in? (yes/no)`);
+        } else if (wantsRent(t) || !def.canBuy) {
+          this.setAwait('agent', { await: 'rent', home: hid });
+          this.queueReply('agent', `${def.name}: $${def.rentPerCycle.toLocaleString()} rent per cycle, paid now, move in today. Shall I book it? (yes/no)`);
+        } else {
+          this.setAwait('agent', { await: 'buy', home: hid });
+          this.queueReply('agent', `${def.name}: $${def.buyPrice.toLocaleString()} to buy outright, or $${def.rentPerCycle.toLocaleString()} per cycle to rent. Say 'rent it' for renting, or yes to buy. (yes/no)`);
+        }
+        return;
+      }
+    }
+    if (wantsList(t) || wantsBuy(t) || wantsRent(t)) {
+      const rows = HOUSING.filter((h) => h.id !== 'community_shelter')
+        .map((h) => `${h.name}: $${h.buyPrice.toLocaleString()} (rent $${h.rentPerCycle.toLocaleString()})${this.state.housing.ownedHomes[h.id] ? ' [owned]' : ''}`)
+        .join('\n');
+      this.queueReply('agent', `On my books:\n${rows}\nTell me which one you want, or ask where it is.`, 1500);
+      return;
+    }
+    this.queueReply('agent', greeting(t) ? "Hello! Looking to buy or rent? Ask me what's available." : "Ask what homes are on the market, or name one, like 'the beach villa'.");
+  }
+
+  private textCab(t: string): void {
+    const st = this.life.textState?.cab;
+    if (this.workLeft('cab', 'cab')) {
+      this.queueReply('cab', 'Your driver is already on the way.');
+      return;
+    }
+    if (st?.await === 'cab') {
+      if (isYes(t)) {
+        const fare = Number(st.fare);
+        if (!this.spendCashOrBank(fare)) {
+          this.queueReply('cab', `The fare is $${fare}. You don't have it.`);
+          return;
+        }
+        this.life.pendingWork = [...(this.life.pendingWork ?? []), { kind: 'cab', contact: 'cab', endsAt: Date.now() + 6000, x: Number(st.x), z: Number(st.z) }];
+        this.setAwait('cab', null);
+        this.queueReply('cab', `Paid $${fare}. Pick-up in 6 seconds, stay where you are.`);
+        return;
+      }
+      if (isNo(t)) {
+        this.setAwait('cab', null);
+        this.queueReply('cab', 'Cancelled.');
+        return;
+      }
+    }
+    let place: Place | null = null;
+    if (has(t, /\b(home|house|my place)\b/)) {
+      const d = homeDoor(this.state.housing.currentHomeId);
+      if (d) place = { id: 'home', name: HOUSING.find((h) => h.id === this.state.housing.currentHomeId)?.name ?? 'Home', kind: 'Homes', x: d.x, z: d.z };
+    }
+    if (!place) {
+      const hid = matchHome(t);
+      const hd = hid ? homeDoor(hid) : null;
+      if (hid && hd) place = { id: hid, name: HOUSING.find((h) => h.id === hid)?.name ?? hid, kind: 'Homes', x: hd.x, z: hd.z };
+    }
+    if (!place) place = findPlaceByText(t, this.getPlaces());
+    if (!place) {
+      this.queueReply('cab', "Where to? Say a place, like 'take me to the Business Centre' or 'take me home'.");
+      return;
+    }
+    const from = this.lastPlayerPos;
+    const dist = Math.hypot(place.x - from.x, place.z - from.z);
+    const fare = Math.max(5, Math.round(5 + dist * 0.1));
+    this.setAwait('cab', { await: 'cab', fare, x: place.x, z: place.z });
+    this.queueReply('cab', `${place.name} is about ${Math.round(dist)} m away. The fare is $${fare}. Book it? (yes/no)`);
+  }
+
+  public lastPlayerPos = { x: 0, z: 0 };
+
+  /** Called once per second: delivers queued replies and finishes repair, renovation and cab jobs. */
+  public tickPhone(): void {
+    const now = Date.now();
+    let changed = false;
+    const due = this.outbox.filter((m) => m.at <= now);
+    if (due.length) {
+      this.outbox = this.outbox.filter((m) => m.at > now);
+      for (const m of due) {
+        this.pushText(m.contact, 'them', m.text, true);
+        const c = CONTACTS.find((x) => x.id === m.contact);
+        this.toast(c?.name ?? 'Message', m.text.split('\n')[0].slice(0, 90), 'info');
+        changed = true;
+      }
+    }
+    const work = this.life.pendingWork ?? [];
+    if (work.some((w) => w.endsAt <= now)) {
+      const finished = work.filter((w) => w.endsAt <= now);
+      this.life.pendingWork = work.filter((w) => w.endsAt > now);
+      for (const w of finished) {
+        if (w.kind === 'repair') {
+          this.life.carHealth = 100;
+          this.hooks.carFixed?.();
+          this.pushText('mechanic', 'them', 'All done. Brakes, panels and engine checked, she is good as new.', true);
+          this.toast('Dave Kowalski', 'Your car has been repaired.', 'success');
+        } else if (w.kind === 'reno' && w.homeId && w.level) {
+          this.life.homeUpgrades = { ...(this.life.homeUpgrades ?? {}), [w.homeId]: w.level };
+          const up = HOME_UPGRADES[w.level - 1];
+          this.pushText('architect', 'them', `Finished! ${up.name} is complete. Go and take a look.`, true);
+          this.toast('Maya Lin', `${up.name} finished.`, 'success');
+        } else if (w.kind === 'cab' && w.x !== undefined && w.z !== undefined) {
+          this.hooks.cab?.(w.x, w.z);
+          this.pushText('cab', 'them', 'You have arrived. Thanks for riding with AVERON Cabs.', true);
+        }
+      }
+      changed = true;
+    }
+    if (changed) {
+      this.save();
+      this.emit('action');
+    }
   }
 
   public getRepairCost(): number {
