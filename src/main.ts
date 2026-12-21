@@ -67,6 +67,8 @@ let econAccum = 0;
 let stockAccum = 0;
 let clockUiAccum = 0;
 let blackoutLockSec = 0;
+let jobObjectiveOn = false;
+let jobLegKey = '';
 
 function animate(now: number): void {
   requestAnimationFrame(animate);
@@ -104,6 +106,44 @@ function animate(now: number): void {
   {
     const hit = world.consumeImpact();
     if (hit > 0) handleCrash(hit);
+  }
+
+  {
+    const j = store.job;
+    if (j && ((store.life.jailSec ?? 0) > 0 || store.life.tipsy >= 70)) store.abandonJob();
+    const leg = store.currentLeg();
+    if (j && leg) {
+      const ms = world.getMinimapState();
+      const dx = leg.x - ms.playerX;
+      const dz = leg.z - ms.playerZ;
+      const dist = Math.hypot(dx, dz);
+      if (!jobObjectiveOn || jobLegKey !== `${j.id}${j.legIdx}`) {
+        world.setObjective({ x: leg.x, z: leg.z, label: leg.label });
+        jobObjectiveOn = true;
+        jobLegKey = `${j.id}${j.legIdx}`;
+      }
+      store.jobTick(dt);
+      let near = false;
+      if (leg.hold === 0) {
+        if (dist < 7) store.jobLegDone();
+      } else {
+        near = dist < 3.4 && !ms.driving;
+        if (near && world.isKeyDown('KeyF') && !ui.isPanelOpen()) store.jobHold(dt);
+        else store.jobDecay(dt);
+      }
+      const cur = store.job;
+      const holdP = cur && leg.hold > 0 ? Math.min(1, cur.holdProg / leg.hold) : 0;
+      world.setObjectiveProgress(holdP);
+      const v = world.getViewDir();
+      const arrow = -(Math.atan2(dx, dz) - Math.atan2(v.x, v.z)) - Math.PI / 2;
+      ui.updateJobHud(cur ? { dist, arrowRad: arrow, holdP, near } : null);
+    } else {
+      if (jobObjectiveOn) {
+        world.setObjective(null);
+        jobObjectiveOn = false;
+      }
+      ui.updateJobHud(null);
+    }
   }
 
   stockAccum += dt;

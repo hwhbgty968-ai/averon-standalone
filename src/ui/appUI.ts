@@ -41,7 +41,34 @@ export class AppUI {
   private vitalsEl!: HTMLDivElement;
   private vitalsKey = '';
   private hurtEl!: HTMLDivElement;
+  private jobEl!: HTMLDivElement;
+  private jobKey = '';
   private hurtFlash = 0;
+
+  /** Job tracker: what to do next, distance, timer, hold progress and a compass arrow. */
+  public updateJobHud(info: { dist: number; arrowRad: number; holdP: number; near: boolean } | null): void {
+    const j = this.store.job;
+    if (!j || !info) {
+      if (this.jobEl.style.display !== 'none') this.jobEl.style.display = 'none';
+      return;
+    }
+    const leg = j.legs[j.legIdx];
+    if (!leg) return;
+    const tasks = j.kind === 'career' ? `${Math.max(0, j.doneLegs - 1)}/${j.legs.length - 1} stations` : `${j.doneLegs}/${j.legs.length} stops`;
+    const mm = Math.floor(Math.max(0, j.timeLeft) / 60);
+    const ss = String(Math.floor(Math.max(0, j.timeLeft) % 60)).padStart(2, '0');
+    const action = leg.hold > 0 ? (info.near ? 'Hold F to work' : 'Walk into the ring, then hold F') : 'Go there';
+    const key = `${j.id}${j.legIdx}${Math.round(info.dist)}${Math.round(j.timeLeft)}${Math.round(info.holdP * 20)}${Math.round(info.arrowRad * 10)}`;
+    if (key === this.jobKey) return;
+    this.jobKey = key;
+    this.jobEl.style.display = 'block';
+    this.jobEl.innerHTML = `<div class="job-top"><b>${j.title}</b><span>${mm}:${ss}</span></div>
+      <div class="job-row"><div class="job-arrow" style="transform:rotate(${info.arrowRad}rad)">&#10148;</div><div><div class="job-leg">${leg.label}</div><div class="job-sub">${Math.round(info.dist)} m · ${tasks} · ${action}</div></div></div>
+      ${leg.hold > 0 ? `<div class="job-bar"><i style="width:${Math.round(info.holdP * 100)}%"></i></div>` : ''}
+      <button class="job-abandon">Abandon job</button>`;
+    const btn = this.jobEl.querySelector('.job-abandon') as HTMLButtonElement | null;
+    if (btn) btn.onclick = () => this.store.abandonJob();
+  }
 
   public isPanelOpen(): boolean {
     return this.activePanel !== null;
@@ -202,6 +229,10 @@ export class AppUI {
     emBtn.textContent = 'Emergency';
     emBtn.style.color = '#fca5a5';
     emBtn.onclick = () => this.openDialogue('dispatch');
+    this.jobEl = document.createElement('div');
+    this.jobEl.className = 'job-hud';
+    this.jobEl.style.display = 'none';
+    document.body.appendChild(this.jobEl);
     this.hurtEl = document.createElement('div');
     this.hurtEl.className = 'hurt-overlay';
     document.body.appendChild(this.hurtEl);
@@ -395,6 +426,17 @@ export class AppUI {
     }
 
     // Draw Player Arrow at center
+    if (ms.objX !== undefined && ms.objZ !== undefined) {
+      const ox = Math.max(6, Math.min(138, toX(ms.objX)));
+      const oy = Math.max(6, Math.min(138, toY(ms.objZ)));
+      ctx.fillStyle = '#38e8ff';
+      ctx.beginPath();
+      ctx.arc(ox, oy, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
     ctx.save();
     ctx.translate(72, 72);
     ctx.rotate(-ms.playerYaw + Math.PI);
@@ -909,15 +951,17 @@ export class AppUI {
       top.innerHTML = `<div><div style="font-size:14px;font-weight:800;color:#10b981">Active Career: ${def.title}</div><div style="font-size:12px;color:#cbd5e1">Rank: ${rank.name} · Shifts: ${prog.shiftsCompleted} · Pay: $${rank.payPerShift}/shift</div></div>`;
       const work = document.createElement('button');
       work.className = 'btn emerald';
-      work.textContent = `Work Shift (+$${rank.payPerShift})`;
-      work.onclick = () => this.store.workCareerShift();
+      work.textContent = this.store.job ? 'On a job...' : `Start Shift (up to $${rank.payPerShift} gross)`;
+      work.onclick = () => {
+        if (this.store.startCareerShift()) this.togglePanel(null);
+      };
       top.appendChild(work);
       body.appendChild(top);
     }
 
     const hTitle = document.createElement('div');
     hTitle.style.cssText = 'font-size:12px;font-weight:800;color:#f5b942;margin-top:4px;';
-    hTitle.textContent = 'SIDE HUSTLES (INSTANT GIG CASH)';
+    hTitle.textContent = 'SIDE GIGS (travel there, do the work, get paid after tax)';
     body.appendChild(hTitle);
 
     for (const h of SIDE_HUSTLES) {
@@ -926,8 +970,10 @@ export class AppUI {
       row.innerHTML = `<div><div style="font-size:13px;font-weight:700">${h.title}</div><div style="font-size:11px;color:#94a3b8">${h.description}</div></div>`;
       const b = document.createElement('button');
       b.className = 'btn gold';
-      b.textContent = `Complete (+$${h.basePay})`;
-      b.onclick = () => this.store.doSideHustle(h.id);
+      b.textContent = `Start gig (~$${h.basePay})`;
+      b.onclick = () => {
+        if (this.store.startHustle(h.id)) this.togglePanel(null);
+      };
       row.appendChild(b);
       body.appendChild(row);
     }
@@ -952,6 +998,35 @@ export class AppUI {
 
   private renderBankHousing(body: HTMLElement): void {
     const st = this.store.state;
+    if (Object.keys(st.businesses).length > 0) {
+      const ti = this.store.getTaxInfo();
+      const taxCard = document.createElement('div');
+      taxCard.className = 'card';
+      taxCard.innerHTML = `
+        <div style="font-size:14px;font-weight:800;color:#f5b942;margin-bottom:6px">Taxes &amp; Insurance</div>
+        <div style="font-size:12px;line-height:1.6">Company tax (20% of profit) owed: <strong style="color:#ef4444">${formatCurrency(ti.owed)}</strong> · due in ${Math.max(0, Math.round(ti.nextInSec))}s<br/>
+        Wages are taxed at source (10-30% income tax + 2% health levy). Unpaid tax gets a 10% penalty.<br/>
+        Business insurance: <strong>${ti.insured ? 'ON' : 'OFF'}</strong>${ti.insured ? ` (costs about ${formatCurrency(ti.premiumPerSec)}/s, covers 85% of fires, thefts and inspections)` : ' (fires, thefts and fines hit you for 100%)'}</div>`;
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;';
+      const pay = document.createElement('button');
+      pay.className = 'btn gold';
+      pay.textContent = 'Pay tax now';
+      pay.onclick = () => {
+        this.store.payTaxDay();
+        this.renderPanel();
+      };
+      const ins = document.createElement('button');
+      ins.className = 'btn emerald';
+      ins.textContent = ti.insured ? 'Cancel business insurance' : 'Buy business insurance';
+      ins.onclick = () => {
+        this.store.toggleBusinessInsurance();
+        this.renderPanel();
+      };
+      row.append(pay, ins);
+      taxCard.appendChild(row);
+      body.appendChild(taxCard);
+    }
     const bankCard = document.createElement('div');
     bankCard.className = 'card';
     bankCard.innerHTML = `

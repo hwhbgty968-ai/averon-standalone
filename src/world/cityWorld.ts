@@ -69,6 +69,8 @@ export interface MinimapState {
   carZ: number;
   driving: boolean;
   speedKmh: number;
+  objX?: number;
+  objZ?: number;
 }
 
 export interface CameraShot {
@@ -1427,6 +1429,75 @@ export class CityWorld {
 
   public isCarImpounded(): boolean {
     return this.impImpounded;
+  }
+
+  // ---------- Job objective: beacon, ground ring, route line ----------
+  private objective: { x: number; z: number; label: string } | null = null;
+  private objGroup: THREE.Group | null = null;
+  private objRing!: THREE.Mesh;
+  private objFill!: THREE.Mesh;
+  private objLine!: THREE.Line;
+  private objProgress = 0;
+
+  private buildObjective(): void {
+    const g = new THREE.Group();
+    const add = new THREE.MeshBasicMaterial({ color: '#38e8ff', transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 60, 20, 1, true), add);
+    beam.position.y = 30;
+    g.add(beam);
+    this.objRing = new THREE.Mesh(new THREE.RingGeometry(2.3, 2.9, 40), new THREE.MeshBasicMaterial({ color: '#38e8ff', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+    this.objRing.rotation.x = -Math.PI / 2;
+    this.objRing.position.y = 0.45;
+    g.add(this.objRing);
+    this.objFill = new THREE.Mesh(new THREE.CircleGeometry(2.3, 40), new THREE.MeshBasicMaterial({ color: '#34d399', transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.objFill.rotation.x = -Math.PI / 2;
+    this.objFill.position.y = 0.43;
+    this.objFill.scale.setScalar(0.001);
+    g.add(this.objFill);
+    g.visible = false;
+    this.scene.add(g);
+    this.objGroup = g;
+    const lg = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+    this.objLine = new THREE.Line(lg, new THREE.LineBasicMaterial({ color: '#38e8ff', transparent: true, opacity: 0.7, depthTest: false }));
+    this.objLine.frustumCulled = false;
+    this.objLine.visible = false;
+    this.scene.add(this.objLine);
+  }
+
+  public setObjective(o: { x: number; z: number; label: string } | null): void {
+    if (!this.objGroup) this.buildObjective();
+    this.objective = o;
+    this.objGroup!.visible = !!o;
+    this.objLine.visible = !!o;
+    if (o) this.objGroup!.position.set(o.x, 0, o.z);
+  }
+
+  public setObjectiveProgress(p: number): void {
+    this.objProgress = p;
+  }
+
+  public isKeyDown(code: string): boolean {
+    return this.keys.has(code);
+  }
+
+  /** Horizontal direction the camera is looking. */
+  public getViewDir(): { x: number; z: number } {
+    const d = new THREE.Vector3();
+    this.camera.getWorldDirection(d);
+    return { x: d.x, z: d.z };
+  }
+
+  private updateObjective(simTime: number): void {
+    if (!this.objective || !this.objGroup) return;
+    const s = 1 + Math.sin(simTime * 4) * 0.06;
+    this.objRing.scale.setScalar(s);
+    this.objFill.scale.setScalar(Math.max(0.001, this.objProgress));
+    const px = this.isDriving ? this.heroCarPos.x : this.playerPos.x;
+    const pz = this.isDriving ? this.heroCarPos.z : this.playerPos.z;
+    const pos = this.objLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+    pos.setXYZ(0, px, 0.5, pz);
+    pos.setXYZ(1, this.objective.x, 0.5, this.objective.z);
+    pos.needsUpdate = true;
   }
 
   // ---------- Crash scene: impacts, smoke, fire, fire brigade, ambulance ----------
@@ -3072,6 +3143,8 @@ export class CityWorld {
       carZ: this.heroCarPos.z,
       driving: this.isDriving,
       speedKmh: Math.round(Math.abs(this.heroCarSpeed) * 3.8),
+      objX: this.objective?.x,
+      objZ: this.objective?.z,
     };
   }
 
@@ -3190,6 +3263,7 @@ export class CityWorld {
     this.crashScene.setSmoke(this.heroCarPos, this.carHealthPct < 60 ? Math.min(1, (60 - this.carHealthPct) / 50) : 0);
     this.crashScene.setFirePos(this.heroCarPos);
     this.crashScene.update(clampedDt, this.simTime);
+    this.updateObjective(this.simTime);
     this.updateChase(clampedDt);
     if (this.interiorId) {
       this.updateInterior(clampedDt);

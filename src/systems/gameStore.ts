@@ -18,6 +18,7 @@ import {
 } from './catalogs';
 import { computeMetrics, getUpgradeCost } from './economy';
 import { playSfx } from './audio';
+import { WORKSITES, HUSTLE_ROUTES, incomeTax, type JobLegSpec } from './jobs';
 import type {
   EconomyMetrics,
   LifeState,
@@ -56,6 +57,23 @@ function createDefaultLife(): LifeState {
     insured: false,
     crashes: 0,
   };
+}
+
+export interface ActiveJob {
+  kind: 'career' | 'hustle';
+  id: string;
+  title: string;
+  site: string;
+  legs: JobLegSpec[];
+  legIdx: number;
+  doneLegs: number;
+  timeLeft: number;
+  timeTotal: number;
+  base: number;
+  fatigue: number;
+  holdProg: number;
+  energy: number;
+  hunger: number;
 }
 
 export interface CrashImpact {
@@ -690,6 +708,270 @@ export class GameStore {
     return this.life.lawsuit;
   }
 
+  // ------------- Company tax, business insurance and incidents -------------
+
+  public static readonly TAX_RATE = 0.2;
+  public static readonly TAX_DAY_SEC = 180;
+
+  private tickTaxAndInsurance(profitPerSec: number, evals: Record<string, { grossRevenuePerSec: number }>): void {
+    const l = this.life;
+    if (Object.keys(this.state.businesses).length === 0) return;
+    // Corporation tax accrues on profit; it is paid on tax day
+    if (profitPerSec > 0) l.taxOwed = roundCent((l.taxOwed ?? 0) + profitPerSec * GameStore.TAX_RATE);
+    l.taxClock = (l.taxClock ?? GameStore.TAX_DAY_SEC) - 1;
+    if (l.taxClock <= 0) {
+      l.taxClock = GameStore.TAX_DAY_SEC;
+      this.payTaxDay();
+    }
+    // Insurance premium: a slice of your sales, charged every second
+    if (l.bizInsured) {
+      let gross = 0;
+      for (const id of Object.keys(this.state.businesses)) gross += evals[id]?.grossRevenuePerSec ?? 0;
+      const premium = gross * 0.012;
+      if (premium > 0) this.chargeUpTo(premium);
+    }
+    // Random incidents: insured businesses only pay 15%
+    if (this.wageTickCounter % 20 === 0 && Math.random() < 0.07) this.businessIncident(evals);
+  }
+
+  public payTaxDay(): void {
+    const l = this.life;
+    const owed = l.taxOwed ?? 0;
+    if (owed < 1) return;
+    const paid = this.chargeUpTo(owed);
+    l.taxPaidTotal = roundCent((l.taxPaidTotal ?? 0) + paid);
+    const left = roundCent(owed - paid);
+    if (left > 1) {
+      l.taxOwed = roundCent(left * 1.1);
+      this.toast('TAX DAY', `You paid $${paid.toFixed(0)} but still owe $${left.toFixed(0)}. A 10% late penalty was added.`, 'error');
+    } else {
+      l.taxOwed = 0;
+      this.toast('Tax day', `Company tax paid: -$${paid.toFixed(0)} (${Math.round(GameStore.TAX_RATE * 100)}% of profit).`, 'info');
+    }
+    this.save();
+    this.emit();
+  }
+
+  public getTaxInfo(): { owed: number; nextInSec: number; insured: boolean; premiumPerSec: number } {
+    const l = this.life;
+    let gross = 0;
+    const metrics = this.getMetrics();
+    for (const id of Object.keys(this.state.businesses)) gross += metrics.businessEvals[id]?.grossRevenuePerSec ?? 0;
+    return { owed: l.taxOwed ?? 0, nextInSec: l.taxClock ?? GameStore.TAX_DAY_SEC, insured: !!l.bizInsured, premiumPerSec: gross * 0.012 };
+  }
+
+  public toggleBusinessInsurance(): void {
+    const l = this.life;
+    l.bizInsured = !l.bizInsured;
+    this.toast('Business insurance', l.bizInsured ? 'Cover ON: costs about 1.2% of sales, and covers 85% of fires, thefts and inspections.' : 'Cover OFF: incidents will hit you for the full amount.', l.bizInsured ? 'success' : 'warning');
+    this.save();
+    this.emit();
+  }
+
+  private businessIncident(evals: Record<string, { grossRevenuePerSec: number }>): void {
+    const ids = Object.keys(this.state.businesses);
+    if (ids.length === 0) return;
+    const id = ids[Math.floor(Math.random() * ids.length)];
+    const biz = this.state.businesses[id];
+    const def = BUSINESSES.find((b) => b.id === id);
+    if (!def) return;
+    const value = def.foundCost * (1 + 0.35 * (biz.level - 1));
+    const kinds = [
+      { n: 'Kitchen fire', pct: 0.06 },
+      { n: 'Break-in and theft', pct: 0.04 },
+      { n: 'Failed health inspection fine', pct: 0.025 },
+      { n: 'Burst pipe and water damage', pct: 0.05 },
+      { n: 'Equipment breakdown', pct: 0.035 },
+    ];
+    const k = kinds[Math.floor(Math.random() * kinds.length)];
+    const cost = Math.max(150, Math.round(value * k.pct));
+    const l = this.life;
+    const pay = l.bizInsured ? Math.round(cost * 0.15) : cost;
+    const paid = this.chargeUpTo(pay);
+    biz.supplyPct = Math.max(0, biz.supplyPct - 10);
+    l.lastIncident = `${k.n} at ${def.name}`;
+    this.toast(k.n, `${def.name}: damage $${cost.toLocaleString()}. ${l.bizInsured ? `Insurance covered 85%, you paid $${paid.toFixed(0)}.` : `No insurance: you paid $${paid.toFixed(0)}.`}`, l.bizInsured ? 'warning' : 'error');
+    this.pushNews('Business', `${k.n} at ${def.name}`, l.bizInsured ? 'Insurers stepped in.' : 'The owner was uninsured.');
+    void evals;
+  }
+
+  // ------------- Real jobs: travel to a worksite, work stations, payslip with tax -------------
+
+  public job: ActiveJob | null = null;
+
+  public getJobCooldownInfo(): { shiftsRecent: number; hustlesRecent: number } {
+    const now = Date.now();
+    const l = this.life;
+    return {
+      shiftsRecent: (l.shiftTimes ?? []).filter((t) => now - t < 600_000).length,
+      hustlesRecent: (l.hustleTimes ?? []).filter((t) => now - t < 300_000).length,
+    };
+  }
+
+  private canWork(): string | null {
+    const l = this.life;
+    if (this.job) return 'You are already on a job. Finish or abandon it first.';
+    if ((l.jailSec ?? 0) > 0) return 'You are in custody.';
+    if (l.tipsy >= 35) return 'You are too drunk to work. Sober up first.';
+    if (l.energy < 25) return 'You are too tired to work. Eat, sleep or rest first.';
+    if (l.hunger < 15) return 'You are too hungry to concentrate. Eat something first.';
+    if (l.health < 20) return 'You are too hurt to work.';
+    return null;
+  }
+
+  /** Start a real career shift: go to the worksite, then complete 4 work stations before time runs out. */
+  public startCareerShift(): boolean {
+    const cId = this.state.activeCareerId;
+    const def = CAREERS.find((c) => c.id === cId);
+    if (!def) {
+      this.toast('Careers', 'Apply for a career first!', 'warning');
+      return false;
+    }
+    const why = this.canWork();
+    if (why) {
+      this.toast('Cannot start shift', why, 'warning');
+      return false;
+    }
+    const { shiftsRecent } = this.getJobCooldownInfo();
+    if (shiftsRecent >= 4) {
+      this.toast('Exhausted', 'You have worked 4 shifts in a short time. Take a break: shifts reset after about 10 minutes.', 'warning');
+      return false;
+    }
+    const site = WORKSITES[def.sector];
+    if (!site) return false;
+    const prog = this.state.careerProgress[def.id] ?? { rankIndex: 0, shiftsCompleted: 0 };
+    const rank = def.ranks[prog.rankIndex] ?? def.ranks[0];
+    const legs: JobLegSpec[] = [{ label: `Report to ${site.name}`, x: site.x, z: site.z, hold: 0 }];
+    for (const st of site.stations) legs.push({ label: st.label, x: st.x, z: st.z, hold: 3.5 });
+    const fatigue = [1, 1, 0.8, 0.6][shiftsRecent] ?? 0.6;
+    this.job = { kind: 'career', id: def.id, title: `${rank.name} shift`, site: site.name, legs, legIdx: 0, doneLegs: 0, timeLeft: 100 + 4 * 28, timeTotal: 100 + 4 * 28, base: rank.payPerShift, fatigue, holdProg: 0, energy: 18, hunger: 10 };
+    this.toast('Shift started', `Head to ${site.name}, then complete the 4 work stations. Hold F at each one. Leaving them undone cuts your pay.`, 'info');
+    this.emit();
+    return true;
+  }
+
+  public startHustle(hustleId: string): boolean {
+    const def = SIDE_HUSTLES.find((h) => h.id === hustleId);
+    const route = HUSTLE_ROUTES[hustleId];
+    if (!def || !route) return false;
+    const why = this.canWork();
+    if (why) {
+      this.toast('Cannot start gig', why, 'warning');
+      return false;
+    }
+    const readyAt = this.state.hustleCooldowns[hustleId] ?? 0;
+    if (Date.now() < readyAt) {
+      this.toast('Side hustle', `Available again in ${Math.ceil((readyAt - Date.now()) / 1000)}s.`, 'info');
+      return false;
+    }
+    const { hustlesRecent } = this.getJobCooldownInfo();
+    const mult = Math.max(0.3, 1 - 0.2 * hustlesRecent);
+    this.job = { kind: 'hustle', id: hustleId, title: def.title, site: 'City', legs: route.legs.map((x) => ({ ...x })), legIdx: 0, doneLegs: 0, timeLeft: route.timeLimit, timeTotal: route.timeLimit, base: def.basePay, fatigue: mult, holdProg: 0, energy: route.energy, hunger: 4 };
+    this.toast('Gig started', `${def.title}: follow the marker.${mult < 1 ? ` Too many gigs lately: pay is ${Math.round(mult * 100)}%.` : ''}`, 'info');
+    this.emit();
+    return true;
+  }
+
+  public abandonJob(): void {
+    if (!this.job) return;
+    this.toast('Job abandoned', 'You walked off the job. No pay.', 'warning');
+    this.job = null;
+    this.emit();
+  }
+
+  public currentLeg(): (JobLegSpec & { done: boolean }) | null {
+    const j = this.job;
+    if (!j) return null;
+    const leg = j.legs[j.legIdx];
+    return leg ? { ...leg, done: false } : null;
+  }
+
+  /** Called every second of real time while a job is active. */
+  public jobTick(dt: number): void {
+    const j = this.job;
+    if (!j) return;
+    j.timeLeft -= dt;
+    if (j.timeLeft <= 0) this.finishJob(true);
+  }
+
+  /** Player is holding F at the current spot. Returns progress 0..1. */
+  public jobHold(dt: number): number {
+    const j = this.job;
+    const leg = this.currentLeg();
+    if (!j || !leg) return 0;
+    j.holdProg += dt;
+    const p = leg.hold > 0 ? j.holdProg / leg.hold : 1;
+    if (p >= 1) this.jobLegDone();
+    return Math.min(1, p);
+  }
+
+  public jobDecay(dt: number): void {
+    if (this.job) this.job.holdProg = Math.max(0, this.job.holdProg - dt * 2);
+  }
+
+  public jobLegDone(): void {
+    const j = this.job;
+    if (!j) return;
+    j.holdProg = 0;
+    j.doneLegs += 1;
+    j.legIdx += 1;
+    playSfx('coin');
+    if (j.legIdx >= j.legs.length) this.finishJob(false);
+    else this.emit();
+  }
+
+  private finishJob(timedOut: boolean): void {
+    const j = this.job;
+    if (!j) return;
+    this.job = null;
+    const l = this.life;
+    const tasks = j.kind === 'career' ? Math.max(0, j.doneLegs - 1) : j.doneLegs;
+    const total = j.kind === 'career' ? j.legs.length - 1 : j.legs.length;
+    const frac = total > 0 ? tasks / total : 0;
+    l.energy = clamp(l.energy - j.energy * (0.4 + 0.6 * Math.max(frac, 0.3)));
+    l.hunger = clamp(l.hunger - j.hunger);
+    if (frac <= 0) {
+      this.toast('Shift over', timedOut ? 'Time ran out before you did any work. No pay.' : 'No work done. No pay.', 'warning');
+      this.emit();
+      return;
+    }
+    let gross = j.base * frac * j.fatigue;
+    if (j.kind === 'hustle' && j.id === 'express_delivery') gross += 20;
+    if (frac >= 1 && j.timeLeft > j.timeTotal * 0.3) gross *= 1.1; // punctuality bonus
+    gross = roundCent(gross * this.getWellbeingMultiplier());
+    const tax = incomeTax(gross);
+    const levy = roundCent(gross * 0.02);
+    const net = roundCent(gross - tax - levy);
+    this.state.cash = roundCent(this.state.cash + net);
+    this.state.lifetimeEarnings = roundCent(this.state.lifetimeEarnings + net);
+    const now = Date.now();
+    if (j.kind === 'career') {
+      l.shiftTimes = [...(l.shiftTimes ?? []).filter((t) => now - t < 600_000), now];
+      const def = CAREERS.find((c) => c.id === j.id);
+      const prog = this.state.careerProgress[j.id] ?? { rankIndex: 0, shiftsCompleted: 0 };
+      if (frac >= 1) {
+        prog.shiftsCompleted += 1;
+        const next = def?.ranks[prog.rankIndex + 1];
+        if (def && next && prog.shiftsCompleted >= next.shiftsNeeded) {
+          prog.rankIndex += 1;
+          this.toast('Promotion!', `Promoted to ${next.name}!`, 'success');
+        }
+      }
+      this.state.careerProgress[j.id] = prog;
+    } else {
+      l.hustleTimes = [...(l.hustleTimes ?? []).filter((t) => now - t < 300_000), now];
+      const def = SIDE_HUSTLES.find((h) => h.id === j.id);
+      if (def) this.state.hustleCooldowns[j.id] = now + def.cooldownSec * 1000;
+    }
+    this.toast(
+      `Payslip: ${j.title}`,
+      `${tasks}/${total} tasks done${timedOut ? ' (time ran out)' : ''}. Gross $${gross.toFixed(2)} · Income tax -$${tax.toFixed(2)} · Health levy -$${levy.toFixed(2)} · Net +$${net.toFixed(2)}${j.fatigue < 1 ? ` · fatigue pay ${Math.round(j.fatigue * 100)}%` : ''}`,
+      'success'
+    );
+    this.save();
+    this.emit();
+  }
+
   public getBailCost(): number {
     return 150 + (this.life.jailSec ?? 0) * 4;
   }
@@ -805,11 +1087,17 @@ export class GameStore {
       }
       if (ev.supplyBurnPerMin > 0) {
         biz.supplyPct = Math.max(0, roundCent(biz.supplyPct - ev.supplyBurnPerMin / 60));
-        if (biz.autoRestock && biz.supplyPct < 25) {
-          this.restockBusiness(id, true);
+      }
+      // Auto-restock runs every tick (even when sales have stalled at 0% supply) and warns if you cannot afford it
+      if (biz.autoRestock && biz.supplyPct < 35) {
+        const r = this.restockBusiness(id, true);
+        if (!r.success && this.wageTickCounter % 45 === 0) {
+          this.toast('Auto-Restock', `Could not restock ${BUSINESSES.find((b) => b.id === id)?.name ?? id}: ${r.message}`, 'warning');
         }
       }
     }
+
+    this.tickTaxAndInsurance(metrics.profitPerSec, metrics.businessEvals);
 
     // Apply exact ProfitPerSec so Cash on Hand ALWAYS matches HUD PROFIT / SEC
     if (metrics.profitPerSec > 0) {
@@ -1302,47 +1590,11 @@ export class GameStore {
   }
 
   public workCareerShift(): void {
-    const cId = this.state.activeCareerId;
-    if (!cId) {
-      this.toast('Careers', 'Apply for a career first!', 'warning');
-      return;
-    }
-    const def = CAREERS.find((c) => c.id === cId);
-    if (!def) return;
-    const prog = this.state.careerProgress[cId] ?? { rankIndex: 0, shiftsCompleted: 0 };
-    const rank = def.ranks[prog.rankIndex] ?? def.ranks[0];
-    this.state.cash = roundCent(this.state.cash + rank.payPerShift);
-    this.state.lifetimeEarnings = roundCent(this.state.lifetimeEarnings + rank.payPerShift);
-    prog.shiftsCompleted += 1;
-
-    const nextRank = def.ranks[prog.rankIndex + 1];
-    if (nextRank && prog.shiftsCompleted >= nextRank.shiftsNeeded) {
-      prog.rankIndex += 1;
-      this.toast('Promotion!', `Promoted to ${nextRank.name} ($${nextRank.payPerShift}/shift)!`, 'success');
-    } else {
-      this.toast('Shift Complete', `Earned +$${rank.payPerShift} Cash as ${rank.name}.`, 'success');
-    }
-    this.state.careerProgress[cId] = prog;
-    this.save();
-    this.emit();
+    this.startCareerShift();
   }
 
   public doSideHustle(hustleId: string): void {
-    const def = SIDE_HUSTLES.find((h) => h.id === hustleId);
-    if (!def) return;
-    const now = Date.now();
-    const readyAt = this.state.hustleCooldowns[hustleId] ?? 0;
-    if (now < readyAt) {
-      const waitSec = Math.ceil((readyAt - now) / 1000);
-      this.toast('Side Hustle', `Available again in ${waitSec}s.`, 'info');
-      return;
-    }
-    this.state.hustleCooldowns[hustleId] = now + def.cooldownSec * 1000;
-    this.state.cash = roundCent(this.state.cash + def.basePay);
-    this.state.lifetimeEarnings = roundCent(this.state.lifetimeEarnings + def.basePay);
-    this.save();
-    this.emit();
-    this.toast(def.title, `Completed gig for +$${def.basePay} Cash!`, 'success');
+    this.startHustle(hustleId);
   }
 
   public interactNpc(npcId: string, action: 'chat' | 'coffee' | 'date' | 'propose'): void {

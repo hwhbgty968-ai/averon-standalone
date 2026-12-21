@@ -182,6 +182,13 @@ export interface LifeState {
   lawsuit?: { amount: number; reason: string; sec: number; lawyer: boolean };
   crashes?: number;
   lawyerUsed?: boolean;
+  shiftTimes?: number[]; // timestamps of recent completed career shifts
+  hustleTimes?: number[]; // timestamps of recent completed gigs
+  taxOwed?: number; // company tax accrued, paid every tax day
+  taxClock?: number; // seconds until the next tax day
+  bizInsured?: boolean; // business insurance
+  taxPaidTotal?: number;
+  lastIncident?: string;
 }
 
 export interface VenueItem {

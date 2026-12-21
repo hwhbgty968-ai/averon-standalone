@@ -237,4 +237,61 @@ describe('AVERON city life: venues & consequences', () => {
     expect(s.lawyerForArrest()).toBe(true);
     expect(s.life.jailSec).toBe(Math.ceil(before / 2));
   });
+
+  it('shifts are real jobs: no instant cash, pay is taxed, and spamming is capped', () => {
+    const s = fresh();
+    s.applyCareer('retail_associate');
+    const cash0 = s.state.cash;
+    s.workCareerShift(); // starts a job, pays nothing yet
+    expect(s.job).not.toBeNull();
+    expect(s.state.cash).toBe(cash0);
+    // complete the route
+    let guard = 0;
+    while (s.job && guard++ < 20) s.jobLegDone();
+    expect(s.job).toBeNull();
+    const gained = s.state.cash - cash0;
+    expect(gained).toBeGreaterThan(0);
+    expect(gained).toBeLessThan(95 * 1.1); // net of tax and levy
+    // fatigue cap: 4 shifts in a short time, then refused
+    for (let n = 0; n < 6; n++) {
+      s.life.energy = 90;
+      s.life.hunger = 90;
+      if (s.startCareerShift()) {
+        let g = 0;
+        while (s.job && g++ < 20) s.jobLegDone();
+      }
+    }
+    expect(s.getJobCooldownInfo().shiftsRecent).toBeLessThanOrEqual(4);
+  });
+
+  it('cannot work when exhausted, and quitting early pays nothing', () => {
+    const s = fresh();
+    s.applyCareer('retail_associate');
+    s.life.energy = 10;
+    expect(s.startCareerShift()).toBe(false);
+    s.life.energy = 80;
+    expect(s.startCareerShift()).toBe(true);
+    const c = s.state.cash;
+    s.abandonJob();
+    expect(s.state.cash).toBe(c);
+  });
+
+  it('auto-restock refills a low business and company tax accrues and is paid', () => {
+    const s = fresh();
+    s.state.cash = 50000;
+    expect(s.foundBusiness('corner_coffee_kiosk').success).toBe(true);
+    s.hireEmployee('cashier');
+    s.hireEmployee('chef');
+    const id = 'corner_coffee_kiosk';
+    s.state.businesses[id].supplyPct = 10;
+    s.state.businesses[id].autoRestock = true;
+    s.tickEconomySecond();
+    expect(s.state.businesses[id].supplyPct).toBeGreaterThan(90);
+    for (let n = 0; n < 5; n++) s.tickEconomySecond();
+    expect(s.life.taxOwed ?? 0).toBeGreaterThan(0);
+    const before = s.state.cash;
+    s.payTaxDay();
+    expect(s.state.cash).toBeLessThan(before);
+    expect(s.life.taxOwed).toBe(0);
+  });
 });

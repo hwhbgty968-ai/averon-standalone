@@ -419,3 +419,13 @@ html, body {
   background: radial-gradient(ellipse at center, rgba(0,0,0,0) 42%, rgba(190,10,20,0.55) 100%); }
 .hurt-overlay.low { animation: hurtpulse 1.6s ease-in-out infinite; }
 @keyframes hurtpulse { 0%,100% { filter: brightness(0.8); } 50% { filter: brightness(1.35); } }
+
+.job-hud { position: fixed; left: 14px; top: 250px; width: 280px; background: rgba(8,16,32,0.88); border: 1px solid #38e8ff55; border-radius: 12px; padding: 10px 12px; z-index: 6; color: #e2e8f0; pointer-events: auto; }
+.job-top { display: flex; justify-content: space-between; font-size: 13px; color: #38e8ff; margin-bottom: 6px; }
+.job-row { display: flex; gap: 10px; align-items: center; }
+.job-arrow { width: 34px; height: 34px; border-radius: 50%; background: #0e2a3a; display: flex; align-items: center; justify-content: center; font-size: 18px; color: #38e8ff; flex: none; }
+.job-leg { font-size: 12.5px; font-weight: 700; }
+.job-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+.job-bar { height: 7px; background: #1e293b; border-radius: 6px; margin-top: 8px; overflow: hidden; }
+.job-bar i { display: block; height: 100%; background: #34d399; }
+.job-abandon { margin-top: 8px; font-size: 11px; background: transparent; border: 1px solid #475569; color: #94a3b8; border-radius: 8px; padding: 3px 8px; cursor: pointer; }

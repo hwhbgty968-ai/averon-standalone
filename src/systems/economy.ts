@@ -222,7 +222,7 @@ export function computeMetrics(
   }
 
   // Exact calculated Net Worth: Cash + Bank + Live Stock Portfolio + Business Valuations + Owned Homes
-  const netWorth = Math.round(state.cash + state.bankBalance + stockPortfolioValue + businessValuation + assetValuation);
+  const netWorth = Math.round(state.cash + state.bankBalance + stockPortfolioValue + businessValuation + assetValuation - (state.life?.taxOwed ?? 0));
 
   let currentRank = RANKS[0];
   let nextRank: (typeof RANKS)[number] | null = null;
