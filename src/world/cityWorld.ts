@@ -1832,12 +1832,24 @@ export class CityWorld {
     }
   }
 
+  /** Natural gait: hip/shoulder swing plus knee and elbow bend. swing is -0.55..0.55 radians. */
+  private applyGait(la: THREE.Mesh, ra: THREE.Mesh, ll: THREE.Mesh, rl: THREE.Mesh, swing: number): void {
+    const set = (m: THREE.Mesh, rot: number, bendFn: (r: number) => number): void => {
+      m.rotation.x = rot;
+      const low = m.userData.lower as THREE.Object3D | undefined;
+      if (low) low.rotation.x = bendFn(rot);
+    };
+    const knee = (r: number): number => Math.max(0, -r) * 1.7 + 0.05;
+    const elbow = (r: number): number => -0.25 - Math.max(0, r) * 0.9;
+    set(la, swing, elbow);
+    set(ra, -swing, elbow);
+    set(ll, -swing, knee);
+    set(rl, swing, knee);
+  }
+
   private animateWalk(freq: number): void {
     const swing = Math.sin(this.simTime * freq) * 0.55;
-    this.playerLA.rotation.x = swing;
-    this.playerRA.rotation.x = -swing;
-    this.playerLL.rotation.x = -swing;
-    this.playerRL.rotation.x = swing;
+    this.applyGait(this.playerLA, this.playerRA, this.playerLL, this.playerRL, swing);
     this.stepTimer -= 0.016;
     if (this.stepTimer <= 0) {
       playSfx('step');
@@ -2873,21 +2885,53 @@ export class CityWorld {
       grp.add(shades);
     }
 
-    const leftArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.66, 5, 12), jacketMat);
-    leftArm.position.set(-0.48, 1.45, 0);
-    grp.add(leftArm);
-
-    const rightArm = new THREE.Mesh(new THREE.CapsuleGeometry(0.095, 0.66, 5, 12), jacketMat);
-    rightArm.position.set(0.48, 1.45, 0);
-    grp.add(rightArm);
-
-    const leftLeg = new THREE.Mesh(new THREE.CapsuleGeometry(0.125, 0.72, 5, 12), pantsMat);
-    leftLeg.position.set(-0.18, 0.5, 0);
-    grp.add(leftLeg);
-
-    const rightLeg = new THREE.Mesh(new THREE.CapsuleGeometry(0.125, 0.72, 5, 12), pantsMat);
-    rightLeg.position.set(0.18, 0.5, 0);
-    grp.add(rightLeg);
+    // Jointed limbs: pivots at shoulder/hip, with elbow/knee sub-pivots (userData.lower) so the gait can bend them.
+    const mkPivot = (x: number, y: number): THREE.Mesh => {
+      const m = new THREE.Mesh(new THREE.BufferGeometry(), jacketMat);
+      m.frustumCulled = false;
+      m.position.set(x, y, 0);
+      grp.add(m);
+      return m;
+    };
+    const mkSub = (parent: THREE.Object3D, y: number): THREE.Object3D => {
+      const o = new THREE.Object3D();
+      o.position.y = y;
+      parent.add(o);
+      parent.userData.lower = o;
+      return o;
+    };
+    const limb = (parent: THREE.Object3D, r: number, len: number, mat: THREE.Material): void => {
+      const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 6, 14), mat);
+      m.position.y = -(len / 2 + r * 0.6);
+      m.castShadow = true;
+      parent.add(m);
+    };
+    const mkArm = (x: number): THREE.Mesh => {
+      const arm = mkPivot(x, 1.9);
+      limb(arm, 0.09, 0.3, jacketMat);
+      const el = mkSub(arm, -0.42);
+      limb(el, 0.075, 0.26, jacketMat);
+      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.075, 12, 10), skinMat);
+      hand.scale.set(0.9, 1.25, 0.7);
+      hand.position.y = -0.42;
+      el.add(hand);
+      return arm;
+    };
+    const mkLeg = (x: number): THREE.Mesh => {
+      const leg = mkPivot(x, 1.08);
+      limb(leg, 0.12, 0.38, pantsMat);
+      const kn = mkSub(leg, -0.52);
+      limb(kn, 0.095, 0.38, pantsMat);
+      return leg;
+    };
+    const leftArm = mkArm(-0.47);
+    const rightArm = mkArm(0.47);
+    const leftLeg = mkLeg(-0.16);
+    const rightLeg = mkLeg(0.16);
+    const hips = new THREE.Mesh(new THREE.SphereGeometry(0.3, 16, 12), pantsMat);
+    hips.scale.set(1.12, 0.55, 0.72);
+    hips.position.y = 1.1;
+    grp.add(hips);
 
     // Finer detail: neck, hands, shoes, plus variety (hat, backpack, handbag, height)
     const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.11, 0.14, 8), skinMat);
@@ -2895,16 +2939,11 @@ export class CityWorld {
     grp.add(neck);
     const shoeMat = new THREE.MeshStandardMaterial({ color: idx % 2 ? '#15171c' : '#e8e8ec', roughness: 0.6 });
     for (const leg of [leftLeg, rightLeg]) {
-      const shoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.09, 0.26, 4, 8), shoeMat);
+      const shoe = new THREE.Mesh(new THREE.CapsuleGeometry(0.085, 0.24, 6, 10), shoeMat);
       shoe.rotation.x = Math.PI / 2;
-      shoe.scale.set(1.25, 1, 0.8);
-      shoe.position.set(0, -0.5, 0.1);
-      leg.add(shoe);
-    }
-    for (const arm of [leftArm, rightArm]) {
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), skinMat);
-      hand.position.y = -0.46;
-      arm.add(hand);
+      shoe.scale.set(1.3, 1, 0.75);
+      shoe.position.set(0, -0.38 - 0.13, 0.09);
+      (leg.userData.lower as THREE.Object3D).add(shoe);
     }
     if (!isPlayer) {
       const k = idx % 6;
@@ -2922,7 +2961,7 @@ export class CityWorld {
       } else if (k === 4) {
         const bag = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.3, 0.14), new THREE.MeshStandardMaterial({ color: '#7c2d12', roughness: 0.6 }));
         bag.position.set(0, -0.62, 0.0);
-        rightArm.add(bag);
+        (rightArm.userData.lower as THREE.Object3D).add(bag);
       }
       grp.scale.setScalar(0.94 + (idx % 5) * 0.03);
     }
@@ -3382,20 +3421,15 @@ export class CityWorld {
           // Animate player arms & legs smoothly!
           const freq = sprinting ? 12 : 8;
           const swing = Math.sin(this.simTime * freq) * 0.55;
-          this.playerLA.rotation.x = swing;
-          this.playerRA.rotation.x = -swing;
-          this.playerLL.rotation.x = -swing;
-          this.playerRL.rotation.x = swing;
+          this.applyGait(this.playerLA, this.playerRA, this.playerLL, this.playerRL, swing);
           this.stepTimer -= clampedDt;
           if (this.stepTimer <= 0) {
             playSfx('step');
             this.stepTimer = sprinting ? 0.24 : 0.37;
           }
         } else {
-          this.playerLA.rotation.x *= 0.82;
-          this.playerRA.rotation.x *= 0.82;
-          this.playerLL.rotation.x *= 0.82;
-          this.playerRL.rotation.x *= 0.82;
+          this.applyGait(this.playerLA, this.playerRA, this.playerLL, this.playerRL, this.playerLA.rotation.x * 0.82 || 0);
+          if (Math.abs(this.playerLA.rotation.x) < 0.01) this.applyGait(this.playerLA, this.playerRA, this.playerLL, this.playerRL, 0);
         }
 
         const groundY = this.playerPos.z > 13 || this.playerPos.z < -13 ? 0.32 : 0.02;
@@ -3457,10 +3491,7 @@ export class CityWorld {
         w.group.position.copy(w.pos);
         w.group.rotation.y = Math.atan2(dir.x, dir.z);
         const swing = waiting ? 0 : Math.sin(this.simTime * 7 + w.phase) * 0.42;
-        w.leftArm.rotation.x = swing;
-        w.rightArm.rotation.x = -swing;
-        w.leftLeg.rotation.x = -swing;
-        w.rightLeg.rotation.x = swing;
+        this.applyGait(w.leftArm, w.rightArm, w.leftLeg, w.rightLeg, swing);
       }
     }
 
