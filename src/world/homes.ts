@@ -316,6 +316,11 @@ export class HomesDistrict {
   }
 
   /** Rebuild the extras (garden, extension, pool...) for each home to match its renovation level. */
+  /** Parts that change with renovations, so they must not be welded into the scenery. */
+  public get changing(): THREE.Object3D[] {
+    return this.homes.map((h) => h.extras);
+  }
+
   public setUpgrades(levels: Record<string, number>): void {
     for (const h of this.homes) {
       const lvl = levels[h.site.id] ?? 0;

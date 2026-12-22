@@ -1,3 +1,4 @@
+import type { Uniform } from './humans';
 import * as THREE from 'three';
 
 export interface Person {
@@ -42,9 +43,11 @@ export interface InteriorDef {
   spots: InteriorSpot[];
   hemi: number;
   music: 'pub' | 'calm' | null;
+  /** People with a part to play (jurors). */
+  cast: Person[];
 }
 
-type MkPerson = (idx: number) => Person;
+type MkPerson = (idx: number, wear?: Uniform) => Person;
 
 const W = 22; // room width (x)
 const D = 16; // room depth (z)
@@ -127,14 +130,14 @@ export function buildInterior(
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   })();
-  const floorColor = kind === 'jail' ? '#6b6e74' : kind === 'clinic' ? '#cfd6dd' : kind === 'store' ? '#d8d4c8' : undefined;
+  const floorColor = kind === 'jail' ? '#6b6e74' : kind === 'underworld' ? '#26232a' : kind === 'interview' ? '#4a4f55' : kind === 'clinic' ? '#cfd6dd' : kind === 'store' ? '#d8d4c8' : undefined;
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(W, D),
     floorColor ? std(floorColor, 0.45, 0.05) : new THREE.MeshStandardMaterial({ map: wood, roughness: 0.55, metalness: 0.08 })
   );
   floor.rotation.x = -Math.PI / 2;
   group.add(floor);
-  const wallColor = kind === 'pub' ? '#7a3b2e' : kind === 'restaurant' ? '#8a5a3c' : kind === 'fastfood' ? '#c9892f' : kind === 'clinic' ? '#e6eef2' : kind === 'store' ? '#e9e5da' : kind === 'hotel' ? '#4b3a5a' : kind === 'home' ? '#d9d2c4' : '#8d939c';
+  const wallColor = kind === 'pub' ? '#7a3b2e' : kind === 'restaurant' ? '#8a5a3c' : kind === 'fastfood' ? '#c9892f' : kind === 'clinic' ? '#e6eef2' : kind === 'store' ? '#e9e5da' : kind === 'hotel' ? '#4b3a5a' : kind === 'home' ? '#d9d2c4' : kind === 'underworld' ? '#2a1d22' : kind === 'court' ? '#cdbfa4' : kind === 'interview' ? '#59636b' : '#8d939c';
   const wallMat = std(wallColor, 0.9);
   box(W + 0.8, H, 0.4, wallMat, 0, H / 2, D / 2 + 0.2); // back
   box(0.4, H, D, wallMat, -W / 2 - 0.2, H / 2, 0); // left
@@ -215,6 +218,13 @@ export function buildInterior(
   };
 
   const exitSpot = (): void => spot('exit', 'Press E — Leave', 0, -D / 2 + 1.4, 2.4);
+
+  /** Fold someone into a chair. */
+  const sit = (q: Person): void => {
+    for (const l of [q.leftLeg, q.rightLeg]) { l.rotation.x = -1.5; const k = l.userData.lower as THREE.Object3D | undefined; if (k) k.rotation.x = 1.5; }
+    for (const a of [q.leftArm, q.rightArm]) { a.rotation.x = -0.45; const e = a.userData.lower as THREE.Object3D | undefined; if (e) e.rotation.x = -0.75; }
+  };
+  const cast: Person[] = [];
 
   // ----- Per-kind furnishing -----
   let music: InteriorDef['music'] = null;
@@ -453,6 +463,120 @@ export function buildInterior(
       light(0, H - 1.2, 0, '#ffe2a0', 22, 16);
     }
     spot('deal', 'Press E — Homes: buy, rent or move in', 0, -2.0, 1.6);
+  } else if (kind === 'underworld') {
+    music = 'pub';
+    hemi = 0.6;
+    const dark = std('#19161c', 0.6);
+    const steel = std('#3b4048', 0.35, 0.8);
+    const red = new THREE.MeshBasicMaterial({ color: '#ff2d55' });
+    const violet = new THREE.MeshBasicMaterial({ color: '#8a4dff' });
+    neon(name, 0, 4.0, D / 2 - 0.2, 6.5);
+    // Light strips along the walls
+    for (const y of [0.12, 3.4]) { box(W, 0.06, 0.06, y > 1 ? violet : red, 0, y, D / 2 - 0.12); box(0.06, 0.06, D, y > 1 ? violet : red, -W / 2 + 0.12, y, 0); box(0.06, 0.06, D, y > 1 ? violet : red, W / 2 - 0.12, y, 0); }
+    for (const x of [-7, 0, 7]) for (const z of [-3.6, 3.4]) { box(0.7, H, 0.7, std('#3a2a2c', 0.9), x + (x === 0 ? 3.4 : 0), H / 2, z, true); }
+    // Armoury: back-lit wall of invented guns
+    box(6.4, 2.6, 0.12, std('#101216', 0.4, 0.5), -7.0, 2.1, D / 2 - 0.2);
+    for (let r = 0; r < 3; r++) {
+      box(6.2, 0.04, 0.05, new THREE.MeshBasicMaterial({ color: '#ffb36b' }), -7.0, 1.2 + r * 0.8, D / 2 - 0.27);
+      for (let i = 0; i < 4; i++) { const L = 0.5 + ((r + i) % 3) * 0.28; box(L, 0.08, 0.05, steel, -9.2 + i * 1.5, 1.42 + r * 0.8, D / 2 - 0.3); box(0.08, 0.2, 0.05, dark, -9.2 + i * 1.5 - L * 0.28, 1.3 + r * 0.8, D / 2 - 0.3); }
+    }
+    counter(6, -7.0, 5.2, '#1f1a20', '#4b4650');
+    // Fence: cage, scales, crates of goods
+    counter(4.4, 8.0, 5.0, '#1f1a20', '#4b4650');
+    for (let i = 0; i <= 11; i++) box(0.04, 2.1, 0.04, steel, 5.9 + i * 0.38, 2.2, 5.5);
+    for (const [x, z, h] of [[9.6, 1.5, 1.4], [9.7, 0.2, 0.9], [8.6, 1.2, 0.8]]) box(1.1, h, 1.1, std('#5a4630', 0.85), x, h / 2, z, true);
+    // Fixer's table with a city map under a lamp
+    table(0, 1.6, 1.25, 4, '#2c2128');
+    box(1.5, 0.02, 1.1, std('#cbbf9d', 0.9), 0, 1.05, 1.6);
+    for (const [x, z] of [[-0.3, 1.4], [0.35, 1.8], [0.1, 1.95]]) cyl(0.03, 0.03, 0.08, red, x, 1.1, z, 6);
+    cyl(0.05, 0.4, 0.28, std('#111', 0.5), 0, 3.1, 1.6, 14);
+    // Bar and lounge
+    counter(5, -7.6, -3.2, '#2a1a22', '#6b4a3a');
+    for (let i = 0; i < 9; i++) cyl(0.07, 0.07, 0.42, std(['#7a2f2f', '#2f6a4a', '#8a6a2f', '#2f4a7a'][i % 4], 0.2, 0.3), -9.6 + i * 0.5, 1.9, -5.3, 8);
+    box(5, 0.08, 0.4, std('#4b3a30'), -7.6, 1.65, -5.3);
+    for (const x of [-9.2, -7.6, -6.0]) cyl(0.24, 0.2, 0.74, std('#5a1f2a', 0.5), x, 0.37, -2.0, 12);
+    for (const [x, z, w, d] of [[8.6, -4.6, 3.4, 1.0], [9.8, -2.6, 1.0, 2.6]]) { box(w, 0.5, d, std('#5a1a2a', 0.7), x, 0.35, z, true); }
+    box(3.4, 0.7, 0.25, std('#4a1420', 0.7), 8.6, 0.85, -5.05);
+    light(-7, 3.6, 4, '#ff9a5c', 16, 9);
+    light(8, 3.6, 3.4, '#ff5a7a', 13, 9);
+    light(0, 2.9, 0.9, '#ffd9a0', 10, 8);
+    light(-7.6, 3.4, -3, '#b06bff', 14, 9);
+    light(8, 3.2, -4, '#ff3d6e', 12, 9);
+    light(0, 3.6, -5.4, '#8a5cff', 10, 8);
+    person('silas', 'Silas', 'Arms dealer', 'uw_arms', -7.0, 6.4, Math.PI, 44, 'idle', ['Everything on that wall works. I checked.', 'Do not point that at me, please.', 'Armour first. Heroes run out of blood.']);
+    person('vesper', 'Vesper', 'Fixer', 'uw_jobs', 0, 3.5, Math.PI, 31, 'idle', ['You were never here, understood?', 'I have work if you have nerve.', 'Crowe has been asking about you.']);
+    person('marlow', 'Old Marlow', 'Fence', 'uw_fence', 8.0, 6.3, Math.PI, 57, 'sway', ['Dirty in, clean out.', 'I do not ask, you do not tell.']);
+    person('kane', 'Kane', 'Runs the crew', 'uw_crew', 7.2, -3.2, -0.6, 38, 'sway', ['My people are quiet. That costs extra.', 'Say a name and it is done.']);
+    person('barkeep2', 'Juno', 'Bartender', 'uw_bar', -7.6, -4.4, 0, 46, 'bartender', ['On the house tonight.', 'Detectives drink next door, funny enough.']);
+  } else if (kind === 'interview') {
+    hemi = 0.2;
+    const wall = std('#525c64', 0.95);
+    box(0.2, H, 7.4, wall, -3.4, H / 2, 0.4, true);
+    box(0.2, H, 7.4, wall, 3.4, H / 2, 0.4, true);
+    box(7, H, 0.2, wall, 0, H / 2, 4.1, true);
+    box(7, H, 0.2, wall, 0, H / 2, -3.3, true);
+    box(0.05, 1.3, 3.2, std('#0b1014', 0.05, 0.9), 3.27, 1.8, 0.6); // one-way mirror
+    box(0.06, 1.42, 3.34, std('#1b2126', 0.5, 0.4), 3.29, 1.8, 0.6);
+    box(1.9, 0.07, 1.0, std('#8b929a', 0.35, 0.7), 0, 0.78, 0.65);
+    for (const [x, z] of [[-0.85, 0.25], [0.85, 0.25], [-0.85, 1.05], [0.85, 1.05]]) cyl(0.03, 0.03, 0.76, std('#555c63', 0.4, 0.8), x, 0.38, z, 6);
+    for (const z of [-0.55, 1.95]) { box(0.5, 0.06, 0.5, std('#2f353b', 0.6), 0, 0.46, z); box(0.5, 0.6, 0.05, std('#2f353b', 0.6), 0, 0.8, z + (z > 0 ? 0.26 : -0.26)); }
+    box(0.3, 0.02, 0.42, std('#d9c49a', 0.9), 0.35, 0.83, 0.95);
+    box(0.16, 0.05, 0.22, std('#1a1a1a', 0.4), -0.5, 0.84, 0.75); // recorder
+    box(0.02, 0.02, 0.02, new THREE.MeshBasicMaterial({ color: '#ff2020' }), -0.5, 0.875, 0.7);
+    cyl(0.06, 0.34, 0.24, std('#20262b', 0.4, 0.5), 0, 2.75, 0.65, 16);
+    cyl(0.015, 0.015, H - 2.8, std('#111'), 0, (H + 2.8) / 2, 0.65, 5);
+    cyl(0.1, 0.1, 0.05, new THREE.MeshBasicMaterial({ color: '#fff3d6' }), 0, 2.63, 0.65, 12);
+    light(0, 2.45, 0.65, '#ffe6bd', 13, 6);
+    light(-2.4, 3.6, -2.2, '#7fa2c4', 4, 7);
+    const det = mk(62, { jacket: '#3a3f4a', pants: '#23262d' });
+    det.group.position.set(0, -0.4, 1.95);
+    det.group.rotation.y = Math.PI;
+    sit(det);
+    group.add(det.group);
+  } else if (kind === 'court') {
+    hemi = 0.72;
+    const oak = std('#6d4526', 0.45);
+    const oakD = std('#4a2d18', 0.45);
+    const brass = std('#c9a24a', 0.3, 0.8);
+    for (let i = 0; i < 9; i++) box(2.2, 3.2, 0.12, i % 2 ? oak : oakD, -9.7 + i * 2.42, 1.6, D / 2 - 0.15);
+    // Bench, seal, flags
+    box(7, 1.9, 1.5, oakD, 0, 0.95, 5.6, true);
+    box(7.3, 0.12, 1.8, oak, 0, 1.95, 5.6);
+    cyl(0.95, 0.95, 0.1, brass, 0, 3.95, D / 2 - 0.25, 28).rotation.x = Math.PI / 2;
+    cyl(0.7, 0.7, 0.12, std('#1f3352', 0.5), 0, 3.95, D / 2 - 0.27, 28).rotation.x = Math.PI / 2;
+    for (const sx of [-4.4, 4.4]) { cyl(0.04, 0.04, 3.4, brass, sx, 1.7, 6.9, 8); box(0.9, 1.5, 0.05, std(sx < 0 ? '#1f3352' : '#7a2430', 0.8), sx + 0.45, 2.6, 6.9); }
+    box(0.4, 0.05, 0.12, oakD, 0.9, 2.05, 5.3);
+    // Witness stand
+    box(1.8, 1.0, 1.5, oakD, -5.6, 0.5, 4.8, true);
+    box(2.0, 0.1, 0.3, oak, -5.6, 1.15, 4.1);
+    // Jury box: two tiers of six
+    for (const [x, y] of [[7.6, 0.35], [9.1, 0.8]]) box(1.5, y, 8, oakD, x, y / 2, 1.2, true);
+    box(0.14, 1.0, 8.2, oak, 6.7, 0.5, 1.2, true);
+    // Counsel tables
+    for (const x of [-3, 2.6]) { box(2.8, 0.1, 1.0, oak, x, 0.85, 0.9, false); box(2.6, 0.8, 0.08, oakD, x, 0.42, 1.3, true); box(0.4, 0.03, 0.3, std('#efe9da'), x - 0.5, 0.92, 0.85); }
+    // Bar rail and public gallery
+    for (const [x, w] of [[-6.2, 8], [5.8, 8.6]]) box(w, 0.95, 0.12, oak, x, 0.48, -2.3, true);
+    for (const z of [-3.7, -5.2]) for (const x of [-5.8, 5.4]) { box(7, 0.1, 0.6, oak, x, 0.5, z); box(7, 0.7, 0.1, oakD, x, 0.85, z - 0.32); }
+    for (const x of [-10.8, 10.8]) for (const z of [-4, 0, 4]) box(0.06, 2.3, 1.5, new THREE.MeshBasicMaterial({ color: '#dfeaf2' }), x, 2.7, z);
+    light(0, 4.3, 3.4, '#fff0d2', 20, 12);
+    light(7.4, 4.1, 1.2, '#ffe9c4', 15, 9);
+    light(-3, 4.2, 0.2, '#ffeccb', 15, 10);
+    light(0, 4.2, -4.6, '#ffe6bf', 10, 10);
+    const put = (idx: number, x: number, y: number, z: number, yaw: number, seated: boolean, wear?: Uniform): Person => {
+      const q = mk(idx, wear);
+      q.group.position.set(x, y - (seated ? 0.42 : 0), z);
+      q.group.rotation.y = yaw;
+      if (seated) sit(q);
+      group.add(q.group);
+      return q;
+    };
+    put(33, 0, 1.12, 6.7, Math.PI, true, { jacket: '#101014', pants: '#101014' });
+    put(50, 2.6, 0.02, -0.1, 0.1, false, { jacket: '#1d2a45', pants: '#1a2338' });
+    put(31, -4.1, 0.02, -0.1, 0, false, { jacket: '#4a2230', pants: '#1d1b22' });
+    put(72, -10.0, 0.02, 1.5, Math.PI / 2, false, { jacket: '#1b2a4a', pants: '#151c2c', hat: '#111827', stripe: '#c8d2e0' });
+    put(20, -5.6, 0.55, 5.1, Math.PI - 0.5, true); // whoever is on the stand
+    for (let i = 0; i < 12; i++) cast.push(put(61 + i * 5, i < 6 ? 7.5 : 9.0, i < 6 ? 0.78 : 1.23, -2.1 + (i % 6) * 1.32, -Math.PI / 2, true));
+    for (let i = 0; i < 9; i++) put(15 + i * 7, -8.4 + (i % 5) * 1.5 + (i > 4 ? 11.6 : 0), 0.5, i % 2 ? -3.7 : -5.2, 0, true);
   } else {
     // jail / police station
     hemi = 0.55;
@@ -481,7 +605,7 @@ export function buildInterior(
     spot('bunk', 'Press E — Lie on the bunk', -9.0, 5.8, 2.4);
   }
 
-  exitSpot();
+  if (kind !== 'court' && kind !== 'interview') exitSpot();
 
   const mg = 0.7;
   const bounds = { minX: origin.x - W / 2 + mg, maxX: origin.x + W / 2 - mg, minZ: origin.z - D / 2 + 0.4, maxZ: origin.z + D / 2 - mg };
@@ -499,6 +623,7 @@ export function buildInterior(
     spots,
     hemi,
     music,
+    cast,
   };
   if (kind === 'jail') def.cell = { minX: origin.x - 9.8, maxX: origin.x - 4.6, minZ: origin.z + 3.4, maxZ: origin.z + 7.3 };
   return def;

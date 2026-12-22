@@ -4,6 +4,8 @@ import { CITY_CELLS, CORE, cellAt } from '../src/systems/cityPlan';
 import { timeOfDay } from '../src/world/cinematic';
 import { buildCarGeometry } from '../src/world/streetscape';
 import { CONTRACTS, WantedLevel, fenceCut, kerb, payFor, pickCell, roadRoute } from '../src/systems/crime';
+import { RIVALS, undercroftDoor, undercroftOpen } from '../src/systems/crime';
+import { PROOFS, answer, coolCase, defend, evidence, isSerious, newCase, newInterview, openTrial, recordCrime, sentence, verdictOf, vote } from '../src/systems/justice';
 import { GameStore } from '../src/systems/gameStore';
 
 describe('AVERON Standalone Core Economy, Staffing & ASX', () => {
@@ -458,5 +460,89 @@ describe('AVERON city life: venues & consequences', () => {
       const k = kerb(pickCell(['warehouses', 'containers', 'houses'], { x: i * 30 - 600, z: -i * 40 }, 180, 620));
       expect(cellAt(k.x, k.z)).toBeNull();
     }
+  });
+
+  it('the Undercroft opens only after all three conditions, and its door is on a pavement', () => {
+    const s = fresh();
+    expect(undercroftOpen(s.crime)).toBe(false);
+    s.contractDone('parcel');
+    s.contractDone('parcel');
+    s.crimeEscaped(3);
+    expect(undercroftOpen(s.crime)).toBe(false);
+    s.addDirty(1200, 't');
+    s.fenceDirty();
+    expect(undercroftOpen(s.crime)).toBe(true);
+    const d = undercroftDoor();
+    expect(cellAt(d.x, d.z)).toBeNull();
+    expect(s.getPlaces().some((p) => p.id === 'undercroft')).toBe(true);
+  });
+
+  it('guns, ammo and armour are bought with dirty cash first; armour soaks hits', () => {
+    const s = fresh();
+    s.addDirty(2000, 't');
+    const cash = s.state.cash;
+    s.buyGun('sidewinder');
+    expect(s.state.cash).toBe(cash);
+    expect(s.crime.dirty).toBe(1100);
+    expect(s.takeAmmo('sidewinder', 12)).toBe(12);
+    expect(s.crime.guns.sidewinder).toBe(24);
+    s.buyArmour();
+    s.life.health = 50;
+    s.takeHit(20);
+    expect(s.life.health).toBeCloseTo(45);
+    s.convict(60, 500, 'Convicted');
+    expect(s.crime.guns).toEqual({});
+  });
+
+  it('hired hits resolve after their timer and leave phone records', () => {
+    const s = fresh();
+    s.addDirty(5000, 't');
+    s.orderHit(RIVALS[0].id);
+    expect(s.crime.case.proof.phone).toBeGreaterThan(0);
+    for (let i = 0; i < 95; i++) s.tickCrime();
+    expect(s.crime.hits.length).toBe(0);
+  });
+
+  it('saves from before the Underworld update still load', () => {
+    const s = fresh();
+    s.life.crime = { rep: 7, dirty: 50, jobs: 1, escapes: 0, busts: 0, bestStars: 1 } as never;
+    expect(s.crime.rep).toBe(7);
+    expect(s.crime.case.charges).toEqual({});
+    s.tickCrime();
+  });
+
+  it('evidence builds from what people saw and fades while you stay free', () => {
+    const c = newCase();
+    recordCrime(c, 'murder', { witnesses: 4, cop: false, gun: true, quiet: false, car: false, phone: false }, () => 0.9);
+    expect(isSerious(c)).toBe(true);
+    const e = evidence(c);
+    expect(e).toBeGreaterThan(20);
+    let called = false;
+    for (let i = 0; i < 200; i++) called = coolCase(c, 1) === 'summons' || called;
+    expect(called).toBe(true);
+    expect(evidence(c)).toBeLessThan(e);
+    for (let i = 0; i < 2000; i++) coolCase(c, 1);
+    expect(isSerious(c)).toBe(false); // gone cold
+  });
+
+  it('trials reward spotting weak evidence and punish a strong case', () => {
+    const run = (strength: number, good: boolean): string => {
+      const c = newCase();
+      c.charges.murder = 1;
+      c.proof = { witness: strength, ballistics: strength, cctv: strength };
+      const iv = newInterview(c);
+      const t = openTrial(iv, c, good, () => 0.5);
+      for (const p of t.exhibits) defend(t, p, good ? PROOFS[p].weak : 'concede');
+      return verdictOf(vote(t));
+    };
+    expect(run(0.7, true)).toBe('acquitted');
+    expect(run(1.5, false)).toBe('guilty');
+    const c = newCase();
+    c.charges.murder = 1;
+    expect(sentence(c, 50, true).sec).toBeLessThan(sentence(c, 50, false).sec);
+    c.proof = { witness: 1 };
+    const iv = newInterview(c);
+    expect(answer(iv, c, 'witness', 'truth')).toBe('admitted');
+    expect(iv.confessed).toBe(true);
   });
 });

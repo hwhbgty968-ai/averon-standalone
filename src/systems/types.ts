@@ -191,8 +191,9 @@ export interface LifeState {
   mealsTotal: number;
   blackouts: number;
   jailSec?: number; // time left on a prison sentence
+  noBail?: boolean; // sentenced for a killing
   fledStop?: boolean; // drove away from a traffic stop: plate is known
-  crime?: { rep: number; dirty: number; jobs: number; escapes: number; busts: number; bestStars: number };
+  crime?: import('./crime').CrimeSave;
   arrests?: number;
   carHealth?: number; // 0-100, default 100
   insured?: boolean; // AVERON Mutual cover

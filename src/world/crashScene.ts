@@ -109,8 +109,9 @@ export class CrashScene {
   private fireOutSent = false;
   private medicSent = false;
   private fireLevel = 0;
-  private fireGroup: THREE.Group;
-  private fireLight: THREE.PointLight;
+  readonly fireGroup: THREE.Group;
+  /** Not in the scene itself: the light pool renders it, so a fire never changes the light count. */
+  readonly fireLight: THREE.PointLight;
   private flames: THREE.Mesh[] = [];
   private embers: THREE.Mesh[] = [];
   private smoke: THREE.Mesh[] = [];
@@ -194,7 +195,6 @@ export class CrashScene {
     }
     this.fireLight = new THREE.PointLight('#ff7a2a', 0, 18, 1.6);
     this.fireLight.position.y = 2.2;
-    this.fireGroup.add(this.fireLight);
     this.fireGroup.visible = false;
     scene.add(this.fireGroup);
 

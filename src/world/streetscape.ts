@@ -357,6 +357,16 @@ export class Streetscape {
     return n;
   }
 
+  public eachPerson(f: (x: number, z: number) => void): void {
+    if (this.people.count) for (const p of this.pState) if (p.gone <= 0) f(p.x, p.z);
+  }
+
+  /** Keep a patch of pavement free of lamps, palms and parked cars. */
+  public clearSpots(x: number, z: number, r: number): void {
+    this.spotsNear(x, z, ['palm', 'lamp', 'sedan', 'suv'], r, (_k, s) => { s.taken = true; });
+    this.lastX = 1e9;
+  }
+
   /** Remove the closest bystander from the crowd and say where they stood. */
   public takePerson(x: number, z: number, r: number): { x: number; z: number; ry: number } | null {
     let best: (typeof this.pState)[number] | null = null;

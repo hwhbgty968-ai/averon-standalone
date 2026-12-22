@@ -3,6 +3,10 @@ import './ui/styles.css';
 import { GameStore } from './systems/gameStore';
 import { CityWorld } from './world/cityWorld';
 import { AppUI } from './ui/appUI';
+import { undercroftOpen, type CrimeKind } from './systems/crime';
+import { isSerious, recordCrime, type Charge } from './systems/justice';
+import { JusticeFlow } from './ui/justiceFlow';
+import { Shell } from './ui/shell';
 import { playSfx, setEngine, unlockAudio } from './systems/audio';
 
 for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, () => unlockAudio(), { passive: true });
@@ -28,11 +32,27 @@ try {
 const CLOCK_SPEED_HRS_PER_SEC = 0.05;
 
 const crime = world.crime;
+const court = new JusticeFlow(ui, store, world);
+world.undercroftUnlocked = () => undercroftOpen(store.crime);
+world.guns.ammo = {
+  owned: (id) => store.crime.guns[id] !== undefined,
+  spare: (id) => store.crime.guns[id] ?? 0,
+  take: (id, n) => store.takeAmmo(id, n),
+  quiet: () => store.crime.quiet,
+};
+const CHARGE: Partial<Record<CrimeKind, Charge>> = { murder: 'murder', gang_kill: 'gang_kill', shot_officer: 'shot_officer', robbery: 'robbery', carjack: 'carjack', theft: 'theft', assault: 'assault', knockout: 'assault', mugging: 'assault', hit_ped: 'assault', hit_officer: 'assault', fled_stop: 'evading', ram_police: 'evading' };
+crime.onCrime = (r) => {
+  const c = CHARGE[r.kind];
+  if (r.kind === 'robbery') r.witnesses = Math.max(1, r.witnesses); // the staff saw your face
+  if (!c || (!r.cop && !r.witnesses && !r.gun)) return; // nobody knows it was you
+  recordCrime(store.crime.case, c, { witnesses: r.witnesses, cop: r.cop, gun: r.gun, quiet: store.crime.quiet, car: r.car, phone: false });
+};
 let topStars = 0;
 crime.onToast = (t, m, k) => store.toast(t, m, k);
 crime.onBusted = (stars) => {
   if (store.life.jailSec && store.life.jailSec > 0) return;
   topStars = 0;
+  if (isSerious(store.crime.case)) return court.arrest();
   store.arrest('chase', stars);
   world.sendToJail();
 };
@@ -42,7 +62,10 @@ crime.onEscaped = () => {
 };
 crime.onHurt = (dmg) => {
   ui.flashHurt(Math.min(0.7, 0.15 + dmg * 0.05));
-  if (store.takeHit(dmg)) {
+  world.addShake(0.03 + dmg * 0.012);
+  const police = crime.wanted.stars > 0;
+  if (store.takeHit(dmg, police)) {
+    if (police) return crime.bust(); // officers get to you first
     topStars = 0;
     world.sendToClinic();
   }
@@ -95,7 +118,11 @@ store.hooks.cab = (x, z) => world.teleportPlayer(x, z);
 store.hooks.carFixed = () => world.setCarHealth(100);
 world.setHomeInfo(store.state.housing.currentHomeId, store.state.housing.ownedHomes, store.life.homeUpgrades ?? {});
 
+const shell = new Shell(world, ui.hud, { closePanels: () => ui.closePanels(), quality: () => ui.qualityName, cycleQuality: () => ui.pickQuality(), hasSave: store.hadSave });
+world.warmUp();
+
 let lastTime = performance.now();
+let smoothDt = 1 / 60;
 let econAccum = 0;
 let stockAccum = 0;
 let clockUiAccum = 0;
@@ -107,9 +134,14 @@ let jobLegKey = '';
 
 function animate(now: number): void {
   requestAnimationFrame(animate);
+  world.tuneResolution((now - lastTime) / 1000);
   ui.autoTuneGraphics((now - lastTime) / 1000);
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
+  shell.tick(dt);
+  if (shell.paused) return world.renderStill();
+  if (!shell.started) return world.update(dt, 17.9); // title screen: always golden hour, and nothing in your save moves
+  smoothDt += (dt - smoothDt) * 0.25; // evens out tiny frame-time jitter
 
   store.clockTime = (store.clockTime + CLOCK_SPEED_HRS_PER_SEC * dt) % 24;
   clockUiAccum += dt;
@@ -135,6 +167,15 @@ function animate(now: number): void {
     }
     world.setHomeInfo(store.state.housing.currentHomeId, store.state.housing.ownedHomes, store.life.homeUpgrades ?? {});
     ui.updateMessageBadge();
+    if ((store.life.jailSec ?? 0) <= 0 && !court.active && !store.crime.custody) {
+      const r = store.tickCrime();
+      if (r.summons) {
+        // Not in the middle of something else: the detectives try again shortly
+        if (ui.busy() || world.isBusy() || ms.driving || crime.wanted.stars > 0 || crime.mission) store.crime.case.probe = 8;
+        else court.summons();
+      }
+      if (r.ambush) crime.ambush();
+    }
     const evs = store.tickLife({ driving: ms.driving, speedKmh: ms.speedKmh });
     world.setJailed((store.life.jailSec ?? 0) > 0);
     for (const e of evs) {
@@ -203,14 +244,17 @@ function animate(now: number): void {
 
   if (blackoutLockSec > 0) blackoutLockSec -= dt;
   world.setImpairment(store.life.tipsy, blackoutLockSec > 0, store.life.impoundSec > 0);
-  world.update(dt, store.clockTime);
+  world.update(smoothDt, store.clockTime);
   ui.updateGpsHud();
   ui.updateCrimeHud();
+  ui.meetGuards();
   {
     const m = world.getMinimapState();
     setEngine(m.driving ? Math.min(1, m.speedKmh / 130) : null);
   }
   ui.updateWorldHud();
 }
+
+if (store.crime.custody && (store.life.jailSec ?? 0) <= 0) court.arrest(); // closed the game mid-trial: the court waits
 
 requestAnimationFrame(animate);

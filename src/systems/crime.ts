@@ -1,7 +1,8 @@
 // Crime rules with no graphics in them: wanted level, evasion, police road routing, underworld jobs and pay.
+import { newCase, type CaseFile } from './justice';
 import { CITY_CELLS, CORE, LINES, WORLD_BOUNDS, type ArchId, type Cell } from './cityPlan';
 
-export type CrimeKind = 'assault' | 'knockout' | 'mugging' | 'theft' | 'carjack' | 'robbery' | 'hit_officer' | 'hit_ped' | 'ram_police' | 'fled_stop' | 'tip';
+export type CrimeKind = 'assault' | 'knockout' | 'mugging' | 'theft' | 'carjack' | 'robbery' | 'hit_officer' | 'hit_ped' | 'ram_police' | 'fled_stop' | 'tip' | 'gunfire' | 'murder' | 'gang_kill' | 'shot_officer' | 'warrant';
 
 export const CRIMES: Record<CrimeKind, { heat: number; label: string }> = {
   assault: { heat: 9, label: 'Assault' },
@@ -14,6 +15,11 @@ export const CRIMES: Record<CrimeKind, { heat: number; label: string }> = {
   hit_ped: { heat: 18, label: 'Hit and run' },
   ram_police: { heat: 14, label: 'Ramming a police car' },
   fled_stop: { heat: 34, label: 'Fleeing a police stop' },
+  gunfire: { heat: 26, label: 'Shots fired' },
+  murder: { heat: 62, label: 'Homicide' },
+  gang_kill: { heat: 30, label: 'Gang shooting' },
+  shot_officer: { heat: 60, label: 'Officer shot' },
+  warrant: { heat: 57, label: 'Warrant issued for your arrest' },
   tip: { heat: 32, label: 'Police got a tip-off' },
 };
 CRIMES.robbery.label = 'Store robbery';
@@ -151,7 +157,7 @@ export function roadSpotsAround(p: Pt, dist: number): Pt[] {
 }
 
 // ---------- Underworld jobs ----------
-export type ContractId = 'parcel' | 'boost' | 'getaway' | 'rescue';
+export type ContractId = 'parcel' | 'boost' | 'getaway' | 'rescue' | 'takedown';
 
 export interface ContractDef {
   id: ContractId;
@@ -169,6 +175,7 @@ export const CONTRACTS: ContractDef[] = [
   { id: 'boost', title: 'Boost to Order', brief: 'A collector wants one specific car. Steal it, shake anyone following, bring it to the chop shop in one piece.', risk: 'Alarm goes off', rep: 5, base: 650, gain: 8 },
   { id: 'rescue', title: 'The Taken', brief: 'A crew has snatched a shop owner\'s brother and wants ransom. Find where they hold him, beat the guards, get him home.', risk: '3 to 5 guards', rep: 12, base: 900, gain: 14, clean: true },
   { id: 'getaway', title: 'Getaway Driver', brief: 'Wait outside, pick up the crew, and lose every last police car before the safe house.', risk: '3 stars from the start', rep: 25, base: 1500, gain: 16 },
+  { id: 'takedown', title: 'Rival Crew', brief: 'A rival boss is moving in on this side of the city. Go to their yard and take down the whole crew. They will be armed.', risk: 'Armed guards. Bring a gun and armour', rep: 30, base: 2200, gain: 20 },
 ];
 
 export const RANKS: [number, string][] = [[0, 'Nobody'], [10, 'Errand Runner'], [25, 'Known Face'], [50, 'Operator'], [90, 'Shot Caller'], [150, 'City Legend']];
@@ -184,8 +191,50 @@ export interface CrimeSave {
   escapes: number;
   busts: number;
   bestStars: number;
+  fenced: number;
+  guns: Partial<Record<GunId, number>>; // spare rounds per owned gun
+  armour: number;
+  quiet: boolean; // suppressor fitted
+  hits: { id: string; at: number }[]; // contracts running (game-seconds left)
+  gone: Record<string, number>; // rival id -> times removed
+  case: CaseFile;
+  custody?: boolean;
 }
-export const newCrimeSave = (): CrimeSave => ({ rep: 0, dirty: 0, jobs: 0, escapes: 0, busts: 0, bestStars: 0 });
+
+// ---------- The Undercroft: how you get in, and what is sold there ----------
+export type GunId = 'sidewinder' | 'longhorn' | 'hornet';
+export interface GunDef { id: GunId; name: string; blurb: string; price: number; ammoPrice: number; mag: number; pack: number; dmg: number; rate: number; range: number; spread: number; pellets: number; auto: boolean; kick: number; reload: number }
+export const GUNS: GunDef[] = [
+  { id: 'sidewinder', name: 'Sidewinder', blurb: 'Compact pistol. Accurate, easy to hide.', price: 900, ammoPrice: 60, mag: 12, pack: 36, dmg: 17, rate: 0.24, range: 60, spread: 0.008, pellets: 1, auto: false, kick: 0.012, reload: 1.1 },
+  { id: 'longhorn', name: 'Longhorn', blurb: 'Pump shotgun. Ends an argument up close, useless down the street.', price: 2200, ammoPrice: 90, mag: 6, pack: 18, dmg: 9, rate: 0.85, range: 22, spread: 0.055, pellets: 7, auto: false, kick: 0.045, reload: 1.9 },
+  { id: 'hornet', name: 'Hornet', blurb: 'Fast little SMG. Hold to fire, and watch it climb.', price: 3600, ammoPrice: 110, mag: 30, pack: 90, dmg: 10, rate: 0.085, range: 45, spread: 0.022, pellets: 1, auto: true, kick: 0.009, reload: 1.5 },
+];
+export const ARMOUR_PRICE = 500;
+export const QUIET_PRICE = 1400;
+export const CLEAN_PRICE = 700;
+export const GUARD_PRICE = 1200;
+
+export interface RivalDef { id: string; name: string; blurb: string; price: number; chance: number; payout: number; gain: number }
+export const RIVALS: RivalDef[] = [
+  { id: 'dutch', name: 'Dutch Varga', blurb: 'Runs stolen cars out of the docks. Sloppy, few guards.', price: 1500, chance: 0.8, payout: 2600, gain: 8 },
+  { id: 'sable', name: 'Sable Quinn', blurb: 'Protection rackets across downtown. Careful, moves every night.', price: 3500, chance: 0.6, payout: 6800, gain: 14 },
+  { id: 'crowe', name: 'Emmett Crowe', blurb: 'Owns half the judges he meets. Hardest target in the city.', price: 8000, chance: 0.42, payout: 19000, gain: 26 },
+];
+export const HIT_SECONDS = 90;
+
+export function undercroftTasks(c: CrimeSave): { label: string; done: boolean }[] {
+  return [
+    { label: `Finish 2 underworld jobs (${Math.min(2, c.jobs)}/2)`, done: c.jobs >= 2 },
+    { label: 'Escape the police at 2 stars or more', done: c.bestStars >= 2 },
+    { label: `Fence $1,000 of dirty cash ($${Math.min(1000, c.fenced).toLocaleString()})`, done: c.fenced >= 1000 },
+  ];
+}
+export const undercroftOpen = (c: CrimeSave): boolean => undercroftTasks(c).every((t) => t.done);
+
+/** The dockside block whose street hides the way in: the closest yard to the old centre. */
+export const UNDERCROFT: Cell = CITY_CELLS.filter((c) => c.arch === 'warehouses' || c.arch === 'containers').sort((a, b) => Math.hypot(a.cx, a.cz) - Math.hypot(b.cx, b.cz))[0];
+export const undercroftDoor = (): Pt => ({ x: UNDERCROFT.cx, z: UNDERCROFT.z1 + 1.3 });
+export const newCrimeSave = (): CrimeSave => ({ rep: 0, dirty: 0, jobs: 0, escapes: 0, busts: 0, bestStars: 0, fenced: 0, guns: {}, armour: 0, quiet: false, hits: [], gone: {}, case: newCase() });
 
 /** Kerbside spot in front of a block: reachable on foot and by car, never inside a building. */
 export const kerb = (c: Cell): Pt => ({ x: c.cx, z: c.z1 + 5.4 });

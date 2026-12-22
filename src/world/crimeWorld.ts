@@ -4,6 +4,7 @@ import {
   CONTRACTS, CRIMES, RESPONSE, WantedLevel, kerb, nearestRoad, pickCell, roadRoute, roadSpotsAround,
   type ContractId, type CrimeKind, type Pt,
 } from '../systems/crime';
+import { ShotFx, aimPose, buildGun } from './gunplay';
 import { buildHuman, type Human, type Uniform } from './humans';
 
 /** What the crime layer needs from the city. */
@@ -25,9 +26,15 @@ export interface CrimeHost {
   slowPlayer: (sec: number) => void;
   shoveCar: (dx: number, dz: number, hard?: boolean) => void;
   night: () => number;
+  /** Closest background pedestrian along a shot: distance and where they stand. */
+  crowdRay: (o: THREE.Vector3, d: THREE.Vector3, min: number, max: number) => { t: number; x: number; z: number } | null;
+  /** How far a shot travels before a wall. */
+  wallAt: (o: THREE.Vector3, d: THREE.Vector3, max: number) => number;
+  quiet: () => boolean;
 }
+export interface CrimeReport { kind: CrimeKind; witnesses: number; cop: boolean; gun: boolean; car: boolean }
 
-type Role = 'civ' | 'thug' | 'cop' | 'hostage' | 'crew';
+type Role = 'civ' | 'thug' | 'cop' | 'hostage' | 'crew' | 'ally';
 type Mood = 'flee' | 'fight' | 'down' | 'follow' | 'idle' | 'gone' | 'held';
 
 export interface Fighter {
@@ -47,6 +54,9 @@ export interface Fighter {
   vz: number;
   grab: number;
   tase: number;
+  armed: boolean;
+  dead: boolean;
+  gun: THREE.Object3D | null;
   home: number; // index of the police car they came from
 }
 
@@ -114,15 +124,130 @@ export class CrimeWorld {
   onLoot: (cash: number, what: string) => void = () => {};
   onMission: (id: ContractId, ok: boolean, why: string) => void = () => {};
 
-  constructor(private host: CrimeHost) {}
+  onCrime: (r: CrimeReport) => void = () => {};
+  /** Knocked down by police while wanted: that is an arrest, not a hospital visit. */
+  private fx: ShotFx;
+  private shotCd = 0;
+  private guardT = 0;
+
+  constructor(private host: CrimeHost) {
+    this.fx = new ShotFx(host.scene);
+  }
+
+  private arm(f: Fighter): Fighter {
+    f.armed = true;
+    if (!f.gun) {
+      f.gun = buildGun('sidewinder');
+      ((f.h.rightArm.userData.lower as THREE.Object3D | undefined) ?? f.h.rightArm).add(f.gun);
+    }
+    f.gun.visible = true;
+    f.atk = 0.8 + Math.random() * 1.2;
+    return f;
+  }
+
+  /** Two bodyguards for a few minutes. They deal with gangs, never with the police. */
+  hireGuards(sec: number): void {
+    const p = this.host.player();
+    for (const f of this.fighters.filter((q) => q.role === 'ally')) this.drop(f);
+    for (const o of [-1.6, 1.6]) this.arm(this.spawn('ally', p.x + o, p.z - 1.5, 'follow', 110, 30 + Math.round(o)));
+    this.guardT = sec;
+  }
+  get guardsLeft(): number { return this.fighters.some((f) => f.role === 'ally') ? this.guardT : 0; }
+
+  /**
+   * One bullet from the player. Aimed along the camera, but it has to have a clear line from the player too.
+   * Returns where it ended up, for the tracer.
+   */
+  shoot(o: THREE.Vector3, d: THREE.Vector3, minT: number, range: number, dmg: number, muzzle: THREE.Vector3): void {
+    const wall = this.host.wallAt(o, d, range + minT);
+    const flat = d.x * d.x + d.z * d.z || 1e-6;
+    let best: Fighter | null = null;
+    let bt = wall;
+    for (const f of this.fighters) {
+      if (f.mood === 'down' || f.role === 'ally' || f.role === 'crew' || f.role === 'hostage' || !f.h.group.visible) continue;
+      const t = ((f.x - o.x) * d.x + (f.z - o.z) * d.z) / flat;
+      if (t < minT || t > bt) continue;
+      const y = o.y + d.y * t;
+      if (y < 0.1 || y > 2.05 || Math.hypot(o.x + d.x * t - f.x, o.z + d.z * t - f.z) > 0.42) continue;
+      best = f;
+      bt = t;
+    }
+    const by = this.host.crowdRay(o, d, minT, bt);
+    if (by) {
+      const got = this.host.takePerson(by.x, by.z, 0.6);
+      if (got) { best = this.spawn('civ', got.x, got.z, 'idle', 34); best.yaw = got.ry; bt = by.t; }
+    }
+    const end = o.clone().addScaledVector(d, bt);
+    this.fx.shot(muzzle, end, !best && bt < range + minT - 0.5);
+    if (!best) return;
+    const yaw = Math.atan2(d.x, d.z);
+    this.hit(best, dmg, yaw, 2.4);
+    if (best.hp > 0) return;
+    if (best.role === 'cop') this.commit('shot_officer', true); // vest takes it: they are hurt, not dead
+    else {
+      best.dead = true;
+      this.commit(best.role === 'civ' ? 'murder' : 'gang_kill', false, this.host.quiet() ? 20 : 60);
+    }
+  }
+
+  /** Pulling a gun in public empties the pavement. */
+  panicNear(r: number): void {
+    const p = this.host.player();
+    this.host.panic(p.x, p.z, r);
+  }
+
+  /** Firing at all is loud: people run, and someone usually calls it in. */
+  gunfire(): void {
+    const p = this.host.player();
+    const r = this.host.quiet() ? 16 : 70;
+    this.host.panic(p.x, p.z, r);
+    for (const f of this.fighters) if (f.role === 'thug' && f.mood === 'idle' && Math.hypot(f.x - p.x, f.z - p.z) < r) { f.mood = 'fight'; f.t = 0; }
+    if (this.shotCd > 0) return;
+    this.shotCd = 4;
+    this.commit('gunfire', false, r);
+  }
+
+  /** Someone else pulls a trigger at the player (gangs: live rounds, police: rubber rounds). */
+  private shootAt(f: Fighter, d: number, dmg: number, by: string): void {
+    const p = this.host.player();
+    const from = new THREE.Vector3(f.x + Math.sin(f.yaw) * 0.6, 1.42, f.z + Math.cos(f.yaw) * 0.6);
+    const hit = Math.random() < Math.max(0.12, 0.62 - d * 0.015 - Math.min(0.3, Math.abs(p.speed) * 0.012) - (this.moving ? 0.14 : 0));
+    const miss = hit ? 0.1 : 1.1;
+    const to = new THREE.Vector3(p.x + (Math.random() - 0.5) * miss * 2, 1.2 + (Math.random() - 0.3) * miss, p.z + (Math.random() - 0.5) * miss * 2);
+    this.fx.shot(from, to, !hit);
+    f.swing = 0.25;
+    playSfx('shot');
+    if (hit) this.onHurt(p.driving ? dmg * 0.4 : dmg, by);
+  }
+  private moving = false;
+  private lastP: Pt = { x: 0, z: 0 };
+
+  private stepAlly(f: Fighter, dt: number): { want: number; speed: number } | null {
+    let foe: Fighter | null = null;
+    let bd = 26;
+    for (const q of this.fighters) if (q.mood === 'fight' && (q.role === 'thug' || q.role === 'civ')) { const d = Math.hypot(q.x - f.x, q.z - f.z); if (d < bd) { bd = d; foe = q; } }
+    if (!foe) return null;
+    const want = Math.atan2(foe.x - f.x, foe.z - f.z);
+    f.atk -= dt;
+    if (f.atk <= 0 && this.host.lineClear(f.x, f.z, foe.x, foe.z, 1.3)) {
+      f.atk = 0.9 + Math.random() * 0.7;
+      f.swing = 0.25;
+      this.fx.shot(new THREE.Vector3(f.x + Math.sin(want) * 0.6, 1.42, f.z + Math.cos(want) * 0.6), new THREE.Vector3(foe.x, 1.25, foe.z), false);
+      playSfx('shot');
+      if (Math.random() < 0.6) { this.hit(foe, 15, want, 1.5); if (foe.hp <= 0 && foe.role === 'thug') foe.dead = true; }
+    }
+    return { want, speed: bd > 14 ? 5.5 : 0 };
+  }
 
   // ---------- Heat ----------
   /** A crime only matters if somebody saw it. Witnesses need a few seconds to call it in; officers do not. */
-  commit(kind: CrimeKind, instant = false): void {
+  commit(kind: CrimeKind, instant = false, radius = 32): void {
     const p = this.host.player();
     const copNear = this.fighters.some((f) => f.role === 'cop' && f.mood !== 'down' && Math.hypot(f.x - p.x, f.z - p.z) < 40);
+    const seers = this.host.witnesses(p.x, p.z, radius) + this.fighters.filter((f) => f.role === 'civ' && f.mood !== 'down' && Math.hypot(f.x - p.x, f.z - p.z) < radius).length;
+    this.onCrime({ kind, witnesses: seers, cop: copNear, gun: kind === 'murder' || kind === 'gang_kill' || kind === 'shot_officer', car: kind === 'theft' || kind === 'carjack' });
     if (instant || copNear || this.wanted.stars > 0) this.report(kind);
-    else if (this.host.witnesses(p.x, p.z, 32) + this.fighters.filter((f) => f.role === 'civ' && f.mood !== 'down').length > 0) {
+    else if (seers > 0) {
       if (!this.reports.length) this.onToast('Witness', 'Someone saw that and is calling the police. Get out of here.', 'warning');
       this.reports.push({ t: 4.5, kind });
     }
@@ -156,6 +281,7 @@ export class CrimeWorld {
   /** Everything back to calm (arrest, hospital). */
   reset(why: string): void {
     if (this.mission) this.fail(why);
+    this.guardT = 0;
     this.clearHeat();
     for (const f of [...this.fighters]) this.drop(f);
   }
@@ -169,9 +295,10 @@ export class CrimeWorld {
       const uni = role === 'cop' ? COP : role === 'thug' ? { jacket: ['#26262b', '#3b1f1f', '#20302a'][idx % 3], pants: '#1b1d22' } : undefined;
       const h = buildHuman(idx, false, uni);
       this.host.scene.add(h.group);
-      f = { h, role, mood, x, z, yaw: 0, hp, t: 0, swing: 0, stagger: 0, atk: 0, phase: Math.random() * 6, vx: 0, vz: 0, grab: 0, tase: 0, home: -1 };
+      f = { h, role, mood, x, z, yaw: 0, hp, t: 0, swing: 0, stagger: 0, atk: 0, phase: Math.random() * 6, vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, gun: null };
     }
-    Object.assign(f, { mood, x, z, hp, t: 0, swing: 0, stagger: 0, atk: 0.8 + Math.random(), vx: 0, vz: 0, grab: 0, tase: 0, home: -1 });
+    Object.assign(f, { mood, x, z, hp, t: 0, swing: 0, stagger: 0, atk: 0.8 + Math.random(), vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false });
+    if (f.gun) f.gun.visible = false;
     f.h.group.visible = true;
     f.h.group.rotation.set(0, f.yaw, 0);
     f.h.group.position.set(x, 0.17, z);
@@ -204,7 +331,7 @@ export class CrimeWorld {
 
   /** Anyone in reach, turning a bystander into someone who can react. */
   private reach(r: number, yaw?: number): Fighter | null {
-    const f = this.closest(r, (q) => q.mood !== 'down' && q.role !== 'hostage' && q.role !== 'crew', yaw);
+    const f = this.closest(r, (q) => q.mood !== 'down' && q.role !== 'hostage' && q.role !== 'crew' && q.role !== 'ally', yaw);
     if (f) return f;
     const p = this.host.player();
     const t = this.host.takePerson(p.x, p.z, r);
@@ -293,7 +420,7 @@ export class CrimeWorld {
   runOver(): void {
     const p = this.host.player();
     if (!p.driving || Math.abs(p.speed) < 5) return;
-    const f = this.closest(1.9, (q) => q.mood !== 'down' && q.role !== 'hostage' && q.role !== 'crew') ?? (this.host.witnesses(p.x, p.z, 1.7) > 0 ? this.reach(1.9) : null);
+    const f = this.closest(1.9, (q) => q.mood !== 'down' && q.role !== 'hostage' && q.role !== 'crew' && q.role !== 'ally') ?? (this.host.witnesses(p.x, p.z, 1.7) > 0 ? this.reach(1.9) : null);
     if (!f) return;
     this.hit(f, 200, p.yaw, Math.min(13, Math.abs(p.speed) * 0.5));
     this.commit(f.role === 'cop' ? 'hit_officer' : 'hit_ped', f.role === 'cop');
@@ -329,7 +456,8 @@ export class CrimeWorld {
 
     if (f.mood === 'down') {
       g.rotation.x += (-Math.PI / 2 - g.rotation.x) * Math.min(1, dt * 7);
-      if (f.t > (f.role === 'cop' ? 11 : 16)) {
+      if (f.dead) { if (f.t > 40 && d > 22 || f.t > 120) return this.drop(f); }
+      else if (f.t > (f.role === 'cop' ? 11 : 16)) {
         if (f.role === 'civ' || f.role === 'cop') { f.mood = f.role === 'cop' ? 'fight' : 'flee'; f.hp = 30; f.t = 0; }
         else if (d > 40) return this.drop(f);
       }
@@ -341,22 +469,32 @@ export class CrimeWorld {
         speed = 6.2;
         if (f.t > 14 || d > 90) return this.drop(f);
       } else if (f.mood === 'follow') {
-        want = Math.atan2(dx, dz);
-        speed = d > 2.4 ? Math.min(8.5, 3 + d) : 0;
+        const duty = f.role === 'ally' ? this.stepAlly(f, dt) : null;
+        want = duty?.want ?? Math.atan2(dx, dz);
+        speed = duty ? duty.speed : d > 2.4 ? Math.min(8.5, 3 + d) : 0;
         g.visible = !p.driving || d > 4.5;
         if (p.driving) speed = 9.5;
         if (p.driving && d < 5) { f.x = p.x; f.z = p.z; speed = 0; }
       } else if (f.mood === 'fight') {
         want = Math.atan2(dx, dz);
         const top = f.role === 'cop' ? 7.4 : 5.2;
-        if (f.role === 'thug' && d > 34) speed = 0;
+        if (f.role === 'thug' && d > (f.armed ? 90 : 34)) speed = 0;
         else if (f.role === 'civ' && d > 30) { f.mood = 'flee'; f.t = 0; }
-        else if (f.role !== 'cop' && !this.attackers.has(f)) { // waiting their turn: orbit at arm's length plus a step
+        else if (f.role !== 'cop' && !f.armed && !this.attackers.has(f)) { // waiting their turn: orbit at arm's length plus a step
           speed = d > 3.6 ? top : 1.3;
           if (d <= 3.6) want += d < 2.6 ? Math.PI : (Math.sin(f.phase * 0.01 + f.hp) > 0 ? 1.4 : -1.4);
         } else speed = d > 1.25 ? top : 0;
+        if (f.armed && f.role === 'thug' && d < 30) { // keep a distance and shoot
+          speed = d > 15 ? top : d < 6 ? 3 : 0;
+          if (d < 6) want += Math.PI;
+          f.atk -= dt;
+          if (f.atk <= 0 && this.host.lineClear(f.x, f.z, p.x, p.z, 1.3)) { f.atk = 1.5 + Math.random() * 1.3; this.shootAt(f, d, 7, 'a gang member'); }
+        } else if (f.role === 'cop' && this.wanted.stars >= 4 && d > 6 && d < 32) {
+          f.atk -= dt;
+          if (f.atk <= 0 && this.host.lineClear(f.x, f.z, p.x, p.z, 1.3)) { f.atk = 2 + Math.random() * 1.4; this.shootAt(f, d, 5, 'a rubber round'); }
+        }
         if (f.role === 'cop') this.copHands(f, d, dt);
-        else if (!p.driving && d < 1.6 && this.attackers.has(f)) {
+        else if (!p.driving && !f.armed && d < 1.6 && this.attackers.has(f)) {
           f.atk -= dt;
           if (f.atk <= 0) {
             f.atk = 1.15 + Math.random() * 0.9;
@@ -392,7 +530,8 @@ export class CrimeWorld {
     f.phase += speed * dt * 1.9;
     this.host.gait(f.h, speed > 0.2 ? Math.sin(f.phase) * Math.min(0.85, 0.3 + speed * 0.08) : 0);
     f.swing = Math.max(0, f.swing - dt);
-    if (f.mood === 'fight' && f.role !== 'cop' && d < 7) pose(f.h, f.swing / 0.3, false);
+    if (f.armed && f.mood !== 'down' && (f.role === 'thug' ? f.mood === 'fight' : f.swing > 0 || f.atk < 0.9)) aimPose(f.h, f.swing * 3);
+    else if (f.mood === 'fight' && f.role !== 'cop' && d < 7) pose(f.h, f.swing / 0.3, false);
     if (f.mood === 'held') { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = 0.55; }
     if (f.role === 'cop' && f.grab > 0.05) { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = -1.35; }
   }
@@ -419,7 +558,7 @@ export class CrimeWorld {
     }
   }
 
-  private bust(): void {
+  bust(): void {
     const s = Math.max(1, this.wanted.stars);
     this.reset('You were arrested');
     this.onBusted(s);
@@ -662,6 +801,23 @@ export class CrimeWorld {
     if (this.boxed > 2.6) this.bust();
   }
 
+  prewarm(): void {
+    this.buildHeli();
+    for (let i = 0; i < 2; i++) this.addCar({ x: 0, z: 9000 }, 0);
+    for (const c of [...this.cars]) this.dropCar(c);
+    for (const r of ['cop', 'cop', 'civ', 'thug'] as const) this.arm(this.spawn(r, 0, 9000, 'idle', 1));
+    for (const f of [...this.fighters]) this.drop(f);
+  }
+
+  /** A rival's people come looking for you. */
+  ambush(): void {
+    const p = this.host.player();
+    if (p.indoors !== 'none') return;
+    const at = this.hiddenSpot(p, 55) ?? { x: p.x + 30, z: p.z + 20 };
+    for (let i = 0; i < 3; i++) this.arm(this.spawn('thug', at.x + i * 1.6, at.z + (i % 2) * 1.4, 'fight', 42));
+    this.onToast('Ambush', 'Three shooters. Get behind something solid.', 'error');
+  }
+
   // ---------- Jobs ----------
   start(id: ContractId): string | null {
     if (this.mission) return 'Finish the job you are on first.';
@@ -700,6 +856,17 @@ export class CrimeWorld {
       } });
       steps.push({ kind: 'lose', ...s, label: 'Lose the police' });
       steps.push({ kind: 'drive', ...a, label: `Safe house at ${far.name}` });
+    } else if (id === 'takedown') {
+      const hold = { x: far.cx, z: far.z1 + 1.4 };
+      const n = 5;
+      steps.push({ kind: 'goto', x: a.x + 34, z: a.z, label: `Find the crew at ${far.name}`, onDone: () => {
+        for (let i = 0; i < n; i++) this.arm(this.spawn('thug', hold.x + (i - 2) * 3.4, hold.z + (i % 2 ? 2.4 : 0.2), 'idle', i === 2 ? 95 : 42));
+        this.onToast('Eyes on the crew', 'Five of them, all armed. The one in the middle runs it.', 'warning');
+      } });
+      steps.push({ kind: 'fight', ...hold, label: 'Take down the crew' });
+      const out = kerb(pickCell(['market', 'mall', 'station', 'lake'], a, 260, 700));
+      steps.push({ kind: 'goto', ...out, label: 'Get clear of the area' });
+      steps.push({ kind: 'lose', ...out, label: 'Lose the police' });
     } else {
       const to = pickCell(['houses', 'apartments', 'church'], a, 250, 800);
       const n = 3 + Math.floor(Math.random() * 3);
@@ -730,7 +897,7 @@ export class CrimeWorld {
     if (!m) return;
     this.mission = null;
     this.host.marker(null);
-    for (const f of [...this.fighters]) if (f.role !== 'cop' && f.role !== 'civ') this.drop(f);
+    for (const f of [...this.fighters]) if (f.role !== 'cop' && f.role !== 'civ' && f.role !== 'ally') this.drop(f);
     this.onMission(m.id, false, why);
   }
 
@@ -793,6 +960,17 @@ export class CrimeWorld {
 
   update(dt: number): void {
     this.time += dt;
+    this.shotCd = Math.max(0, this.shotCd - dt);
+    this.fx.update(dt);
+    {
+      const p = this.host.player();
+      this.moving = Math.hypot(p.x - this.lastP.x, p.z - this.lastP.z) > dt * 2;
+      this.lastP = { x: p.x, z: p.z };
+      if (this.guardT > 0) {
+        this.guardT -= dt;
+        if (this.guardT <= 0) { for (const f of this.fighters.filter((q) => q.role === 'ally')) this.drop(f); this.onToast('Bodyguards', 'Your crew has gone home.', 'info'); }
+      }
+    }
     this.punchCd = Math.max(0, this.punchCd - dt);
     this.punchAnim = Math.max(0, this.punchAnim - dt);
     this.comboT = Math.max(0, this.comboT - dt);

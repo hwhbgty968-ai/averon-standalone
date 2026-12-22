@@ -14,6 +14,10 @@ import { HomesDistrict } from './homes';
 import { Beacon } from './beacon';
 import { buildMegaCity, type Traffic } from './megacity';
 import { CrimeWorld, pose } from './crimeWorld';
+import { batchStatic } from './batcher';
+import { Gunplay, aimPose } from './gunplay';
+import { undercroftDoor } from '../systems/crime';
+import { LightPool, toSource, type LightSource } from './lightPool';
 import { buildCarGeometry, type Streetscape } from './streetscape';
 import { WORLD_FX, GodRayShader, GradeShader, applySky, bakeSkyEnvironment, createSkyMaterial, createWaterMaterial, createWaterNormalTexture, timeOfDay } from './cinematic';
 import { WORLD_BOUNDS, cellAt, type Cell } from '../systems/cityPlan';
@@ -65,7 +69,7 @@ interface DroneAgent {
 interface Vehicle { group: THREE.Group; pos: THREE.Vector3; yaw: number; hp: number; own: boolean; name: string; target: boolean }
 
 export interface WorldPrompt {
-  id: 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes';
+  id: 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft';
   label: string;
   venueId?: string;
   target?: string;
@@ -237,6 +241,9 @@ export class CityWorld {
         this.aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
         this.aoPass.blendIntensity = 0.9;
         this.aoPass.enabled = false;
+        // Contact shadows are soft, so half resolution looks the same at a quarter of the cost
+        const full = this.aoPass.setSize.bind(this.aoPass);
+        this.aoPass.setSize = (w: number, h: number) => full(Math.ceil(w / 2), Math.ceil(h / 2));
         this.composer.addPass(this.aoPass);
       } catch {
         this.aoPass = null;
@@ -300,7 +307,9 @@ export class CityWorld {
     this.homes = new HomesDistrict(this.scene, this.windowMaterials, this.colliders, this.blockRects);
     this.homes.build();
     this.gpsBeacon = new Beacon(this.scene, '#facc15');
+    const preMega = new Set(this.scene.children);
     const mega = buildMegaCity(this.scene, this.windowMaterials, this.colliders);
+    const megaObjs = this.scene.children.filter((o) => !preMega.has(o));
     this.megaRects = mega.rects;
     this.megaUpdate = mega.update;
     this.street = mega.street;
@@ -309,8 +318,12 @@ export class CityWorld {
       const ao = this.aoPass;
       const base = ao.render.bind(ao);
       ao.render = (...a: Parameters<typeof base>) => {
+        // Contact shadows only read close up: skip everything far away for this extra pass
         mega.street.setDepthPass(true);
+        const hidden: THREE.Object3D[] = [];
+        for (const f of this.farList) if (f.o.visible && Math.hypot(f.x - this.camera.position.x, f.z - this.camera.position.z) - f.r > 90) { f.o.visible = false; hidden.push(f.o); }
         base(...a);
+        for (const o of hidden) o.visible = true;
         mega.street.setDepthPass(false);
       };
     }
@@ -322,8 +335,14 @@ export class CityWorld {
     }
     this.buildTrafficLights();
     this.buildStreetLife();
+    this.batchScenery([...this.homes.changing, ...megaObjs]);
     this.buildRain();
     this.crashScene = new CrashScene(this.scene, (e, k) => this.onSceneEvent?.(e, k));
+    {
+      const f = this.crashScene;
+      const pos = new THREE.Vector3();
+      this.lights.sources.push({ get pos() { return pos.copy(f.fireGroup.position).setY(2.2); }, color: new THREE.Color('#ff7a2a'), get intensity() { return f.fireGroup.visible ? f.fireLight.intensity : 0; }, distance: 18, decay: 1.6, night: false });
+    }
     this.buildAmbientTrafficAndCrowd();
 
     // Animated Player Avatar
@@ -333,11 +352,69 @@ export class CityWorld {
     this.playerRA = av.rightArm;
     this.playerLL = av.leftLeg;
     this.playerRL = av.rightLeg;
+    this.guns.attach((av.rightArm.userData.lower as THREE.Object3D | undefined) ?? av.rightArm);
     this.playerGroup.position.copy(this.playerPos);
     this.scene.add(this.playerGroup);
 
     this.bindInputs();
     this.updateLightingForClockTime(17.65);
+  }
+
+  /** Weld the old centre's thousands of props together, and hand every lamp to the light pool. */
+  private batchScenery(extra: THREE.Object3D[]): void {
+    const skip = new Set<THREE.Object3D>([...extra, this.skyDome, ...this.blinkers, ...this.boats.map((b) => b.group), ...this.cars.map((c) => c.group), ...this.staff.map((q) => q.group), ...this.walkers.map((w) => w.group), ...this.drones.map((q) => q.group)]);
+    const keep = new Set<THREE.Material>(this.windowMaterials);
+    for (const q of this.signalLamps) for (const m of [q.r, q.a, q.g]) keep.add(m);
+    this.batchInfo = batchStatic(this.scene, skip, keep);
+    for (const o of this.scene.children) {
+      if (!(o instanceof THREE.Mesh) || o instanceof THREE.InstancedMesh || o === this.skyDome) continue;
+      o.geometry.computeBoundingSphere();
+      const b = o.geometry.boundingSphere!.clone().applyMatrix4(o.matrixWorld);
+      if (b.radius < 700) this.farList.push({ o, x: b.center.x, z: b.center.z, r: b.radius });
+    }
+    this.lights = new LightPool(this.scene, 6);
+    this.lights.sources = this.nightLights.map((l) => toSource(l as THREE.PointLight, true));
+    for (const l of this.nightLights) l.removeFromParent();
+    this.nightLights = [];
+  }
+  private farList: { o: THREE.Object3D; x: number; z: number; r: number }[] = [];
+  public batchInfo = { before: 0, after: 0 };
+  private lights!: LightPool;
+  private interiorLights = new Map<string, LightSource[]>();
+  private fps = 60;
+  private resScale = 1;
+  private resT = 0;
+  private shadowTick = 0;
+
+  /** Turn a per-frame smoothing factor (tuned at 60 fps) into one that feels the same at any frame rate. */
+  private ease(f: number): number {
+    return 1 - Math.pow(1 - f, this.frameDt * 60);
+  }
+  private frameDt = 1 / 60;
+
+  public getFps(): number {
+    return this.fps;
+  }
+
+  /** Quietly trades a little sharpness for speed when the frame rate dips, and gives it back when there is room. */
+  public tuneResolution(frameSec: number): void {
+    if (frameSec <= 0 || frameSec > 0.5) return;
+    this.fps += (1 / frameSec - this.fps) * 0.06;
+    this.resT += frameSec;
+    if (this.resT < 1.6) return;
+    this.resT = 0;
+    const want = this.fps < 50 ? this.resScale - (this.fps < 35 ? 0.15 : 0.08) : this.fps > 57 ? this.resScale + 0.05 : this.resScale;
+    const next = Math.max(0.55, Math.min(1, want));
+    if (Math.abs(next - this.resScale) < 0.02) return;
+    this.resScale = next;
+    this.applyResolution();
+  }
+
+  private applyResolution(): void {
+    const base = this.quality === 'High' ? Math.min(window.devicePixelRatio, 1.5) : this.quality === 'Med' ? Math.min(window.devicePixelRatio, 1.15) : 0.85;
+    const r = base * this.resScale;
+    this.renderer.setPixelRatio(r);
+    this.composer?.setPixelRatio(r);
   }
 
   private addSolidBox(mesh: THREE.Object3D): void {
@@ -1468,7 +1545,7 @@ export class CityWorld {
 
   private crowdNear(x: number, z: number, r: number): number {
     let n = this.street.countPeople(x, z, r);
-    for (const w of this.walkers) if (w.group.visible && Math.hypot(w.pos.x - x, w.pos.z - z) < r) n++;
+    for (const w of this.walkers) if (!w.away && Math.hypot(w.pos.x - x, w.pos.z - z) < r) n++;
     return n;
   }
 
@@ -1481,7 +1558,7 @@ export class CityWorld {
         return {
           x: v.x, y: v.y, z: v.z, yaw: this.isDriving ? this.heroCarYaw : this.playerYaw, driving: this.isDriving, speed: this.isDriving ? this.heroCarSpeed : 0,
           inCar: this.isDriving ? (this.cur.target ? 'target' : this.cur.own ? 'own' : 'taken') : '',
-          indoors: this.interiorId ? (this.interiorId.startsWith('home:') ? 'home' : 'indoors') : 'none',
+          indoors: this.interiorId ? (this.interiorId.startsWith('home:') || this.interiorId === 'underworld' ? 'home' : 'indoors') : 'none',
         };
       },
       camera: () => { this.camera.getWorldDirection(look); return { x: this.camera.position.x, z: this.camera.position.z, dx: look.x, dz: look.z }; },
@@ -1494,7 +1571,7 @@ export class CityWorld {
         const t = this.street.takePerson(x, z, r);
         if (t) return t;
         let best: WalkerAgent | null = null;
-        for (const w of this.walkers) if (w.group.visible) { const d = Math.hypot(w.pos.x - x, w.pos.z - z); if (d < r) { r = d; best = w; } }
+        for (const w of this.walkers) if (!w.away) { const d = Math.hypot(w.pos.x - x, w.pos.z - z); if (d < r) { r = d; best = w; } }
         if (!best) return null;
         const out = { x: best.pos.x, z: best.pos.z, ry: best.group.rotation.y };
         best.group.visible = false;
@@ -1524,11 +1601,242 @@ export class CityWorld {
         } else this.heroCarSpeed *= 0.97;
       },
       night: () => WORLD_FX.uNight.value,
+      quiet: () => this.guns.ammo.quiet(),
+      wallAt: (o, d, max) => this.clearView(o, o.x + d.x * max, o.y + d.y * max, o.z + d.z * max, 0, 0.05) * max,
+      crowdRay: (o, d, min, max) => {
+        const flat = d.x * d.x + d.z * d.z || 1e-6;
+        let best: { t: number; x: number; z: number } | null = null;
+        const test = (x: number, z: number): void => {
+          const t = ((x - o.x) * d.x + (z - o.z) * d.z) / flat;
+          if (t < min || t > max || (best && t > best.t)) return;
+          const y = o.y + d.y * t;
+          if (y > 0.1 && y < 2 && Math.hypot(o.x + d.x * t - x, o.z + d.z * t - z) < 0.36) best = { t, x, z };
+        };
+        this.street.eachPerson(test);
+        for (const w of this.walkers) if (!w.away) test(w.pos.x, w.pos.z);
+        return best;
+      },
     });
     window.addEventListener('keydown', (e) => {
       if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement || e.repeat) return;
-      if (e.code === 'KeyQ') this.throwPunch();
-      if (e.code === 'KeyR' && !this.interiorId && !this.frozen && !this.cine) this.crime.mug();
+      if (e.code === 'KeyQ') { if (this.armedNow()) this.guns.press(); else this.throwPunch(); }
+      if (e.code === 'KeyR' && !this.interiorId && !this.frozen && !this.cine) { if (this.guns.gun) this.guns.reload(); else this.crime.mug(); }
+      const slot = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code);
+      if (slot >= 0) this.selectWeapon(([null, 'sidewinder', 'longhorn', 'hornet'] as const)[slot]);
+    });
+  }
+
+  // ---------- Title screen camera ----------
+  public intro = false;
+  private introT = 0;
+
+  public endIntro(): void {
+    this.intro = false;
+    this.snapCam = true;
+    this.camera.fov = 58;
+    this.camera.updateProjectionMatrix();
+  }
+
+  private introCam(dt: number): void {
+    this.introT += dt;
+    const a = 2.46 + Math.sin(this.introT * 0.06) * 0.13;
+    this.playerGroup.visible = true;
+    this.playerGroup.position.copy(this.playerPos);
+    this.camera.position.set(-20 + Math.cos(a) * 118, 47 + Math.sin(this.introT * 0.09) * 4, -60 + Math.sin(a) * 118);
+    this.camera.lookAt(0, 24, -90);
+    if (this.camera.fov !== 46) { this.camera.fov = 46; this.camera.updateProjectionMatrix(); }
+  }
+
+  /** Build shaders and the police pool behind the title screen, so nothing hitches the first time it appears. */
+  public warmUp(): void {
+    this.crime.prewarm();
+    if (this.quality === 'High' && this.composer) this.renderer.setRenderTarget(this.composer.readBuffer);
+    this.renderer.compile(this.scene, this.camera);
+    this.renderer.setRenderTarget(null);
+  }
+
+  /** Redraw without moving time on (pause menu). */
+  public renderStill(): void {
+    if (this.quality === 'High' && this.composer) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
+  }
+
+  // ---------- Guns ----------
+  public guns = new Gunplay();
+  public onLockChange: ((locked: boolean) => void) | null = null;
+  public mouseLook = false; // setting: always capture the cursor
+  public lookSpeed = 1;
+
+  public selectWeapon(id: 'sidewinder' | 'longhorn' | 'hornet' | null): void {
+    if (this.frozen || this.cine) return;
+    if (id && (this.interiorId || this.isDriving)) return;
+    if (id && this.guns.gun?.id === id) id = null; // same key again puts it away
+    this.guns.equip(id);
+    if (!id && !this.mouseLook) this.unlockPointer();
+    if (id) { this.lockPointer(); this.crime.panicNear(9); }
+  }
+
+  /** Gun out, on foot, outdoors and in control. */
+  private armedNow(): boolean {
+    return !!this.guns.gun && !this.isDriving && !this.interiorId && !this.frozen && !this.cine && this.activeShotIdx < 0;
+  }
+
+  public get locked(): boolean {
+    return document.pointerLockElement === this.renderer.domElement;
+  }
+  private lockPointer(): void {
+    if (this.locked) return;
+    try {
+      const r = this.renderer.domElement.requestPointerLock() as unknown as Promise<void> | undefined;
+      r?.catch?.(() => {});
+    } catch { /* not allowed here: drag to look still works */ }
+  }
+  public unlockPointer(): void {
+    if (this.locked) document.exitPointerLock();
+  }
+
+  private updateGuns(dt: number): void {
+    if (this.guns.gun && (this.interiorId || this.isDriving)) { this.guns.equip(null); if (!this.mouseLook) this.unlockPointer(); }
+    if (!this.armedNow()) { this.guns.release(); this.guns.aiming = false; }
+    if (!this.guns.update(dt)) return;
+    const g = this.guns.gun!;
+    const d = new THREE.Vector3();
+    this.camera.getWorldDirection(d);
+    this.playerYaw = Math.atan2(d.x, d.z);
+    const o = this.camera.position.clone();
+    const back = Math.max(0, (this.playerPos.x - o.x) * d.x + (this.playerPos.y + 1.4 - o.y) * d.y + (this.playerPos.z - o.z) * d.z);
+    const muzzle = new THREE.Vector3(this.playerPos.x + d.x * 0.75 + Math.cos(this.playerYaw) * -0.2, this.playerPos.y + 1.45, this.playerPos.z + d.z * 0.75 + Math.sin(this.playerYaw) * 0.2);
+    const wide = g.spread * (this.guns.aiming ? 0.45 : 1) * (this.keys.has('KeyW') ? 1.5 : 1);
+    for (let i = 0; i < g.pellets; i++) {
+      const v = d.clone();
+      v.x += (Math.random() - 0.5) * 2 * wide; v.y += (Math.random() - 0.5) * 2 * wide; v.z += (Math.random() - 0.5) * 2 * wide;
+      this.crime.shoot(o, v.normalize(), back + 0.3, g.range, g.dmg, muzzle);
+    }
+    this.crime.gunfire();
+    this.camPitch = Math.max(-0.45, this.camPitch - g.kick);
+    this.camYaw += (Math.random() - 0.5) * g.kick * 0.8;
+    this.shake = Math.min(0.12, this.shake + g.kick * 1.6);
+  }
+  private shake = 0;
+  public addShake(v: number): void { this.shake = Math.min(0.5, this.shake + v); }
+
+  // ---------- The Undercroft ----------
+  public undercroftUnlocked: () => boolean = () => false;
+
+  private buildUndercroftDoor(): void {
+    const at = undercroftDoor();
+    this.street.clearSpots(at.x, at.z, 4.2);
+    const g = new THREE.Group();
+    const conc = new THREE.MeshStandardMaterial({ color: '#4c4a4d', roughness: 0.95 });
+    const steel = new THREE.MeshStandardMaterial({ color: '#23252b', roughness: 0.4, metalness: 0.8 });
+    const add = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material): THREE.Mesh => {
+      const q = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+      q.position.set(x, y, z);
+      q.castShadow = q.receiveShadow = true;
+      g.add(q);
+      return q;
+    };
+    add(3.4, 3.1, 2.0, 0, 1.55, -0.3, conc);
+    add(3.7, 0.22, 2.5, 0, 3.2, -0.15, steel);
+    add(1.5, 2.3, 0.1, 0, 1.3, 0.72, steel);
+    add(0.5, 0.12, 0.04, 0, 1.95, 0.79, new THREE.MeshBasicMaterial({ color: '#0a0a0a' }));
+    add(0.07, 0.34, 0.08, 0.55, 1.25, 0.8, new THREE.MeshStandardMaterial({ color: '#8d8f94', metalness: 0.9, roughness: 0.3 }));
+    this.undercroftLamp = new THREE.MeshBasicMaterial({ color: '#ff2038' });
+    add(0.26, 0.26, 0.16, 0, 2.78, 0.76, this.undercroftLamp);
+    g.position.set(at.x, 0.17, at.z);
+    this.scene.add(g);
+    this.colliders.push(new THREE.Box3(new THREE.Vector3(at.x - 1.7, 0, at.z - 1.3), new THREE.Vector3(at.x + 1.7, 3.2, at.z + 0.7)));
+    this.lights.sources.push({ pos: new THREE.Vector3(at.x, 2.6, at.z + 1.8), color: new THREE.Color('#ff3048'), intensity: 16, distance: 11, decay: 1.5, night: true });
+  }
+  private undercroftLamp!: THREE.MeshBasicMaterial;
+
+  public beginEnterUndercroft(): void {
+    const at = undercroftDoor();
+    this.enterRoom('underworld', 'underworld', 'The Undercroft', '#ff2d55', at.x, at.z + 0.9);
+  }
+
+  // ---------- Staged scenes: interrogation room and courtroom ----------
+  private stage: { pos: THREE.Vector3; look: THREE.Vector3; seated: boolean; o: THREE.Vector3; t: number } | null = null;
+  private stageDef: InteriorDef | null = null;
+
+  /** Fade into a set, put the player on their mark, then call back when the room is showing. */
+  public enterStage(kind: 'interview' | 'court', title: string, then: () => void): void {
+    this.cine = null;
+    this.crime.reset('You were arrested');
+    if (this.isDriving) this.haltCar(true);
+    this.guns.equip(null);
+    this.unlockPointer();
+    const key = `stage:${kind}`;
+    if (!this.venueInfo.has(key)) this.venueInfo.set(key, { kind, name: kind === 'court' ? 'AVERON Crown Court' : 'Interview Room 2', accent: '#c9a24a', cx: 35 });
+    this.startCine({
+      title, dur0: 1.3, dur1: 0.6,
+      mid: () => {
+        const d = this.getInterior(key)!;
+        this.activateInterior(key, new THREE.Vector3(d.origin.x + (kind === 'court' ? -2.9 : 0), kind === 'court' ? 0.02 : -0.4, d.origin.z + (kind === 'court' ? -0.15 : -0.62)));
+        this.interiorVenueId = key;
+        this.playerYaw = 0;
+        this.stageDef = d;
+        this.stage = { pos: new THREE.Vector3(), look: new THREE.Vector3(), seated: kind === 'interview', o: d.origin.clone(), t: 0 };
+        this.stageShot('wide', true);
+        stopMusic();
+        then();
+      },
+    });
+  }
+
+  public stageShot(name: 'wide' | 'judge' | 'jury' | 'prosecutor' | 'you' | 'witness' | 'detective', cut = false): void {
+    const s = this.stage;
+    if (!s) return;
+    const court = !s.seated;
+    const set: Record<string, [number, number, number, number, number, number]> = court
+      ? { wide: [-7.6, 4.0, -6.2, 1.6, 1.3, 3.2], judge: [0.6, 2.6, 2.4, 0, 2.3, 6.5], jury: [2.2, 2.4, 0.4, 8.6, 0.95, 1.4], prosecutor: [1.2, 1.7, 2.9, 2.55, 1.32, -0.1], you: [-1.6, 1.7, 2.7, -3.4, 1.15, -0.2], witness: [-3.6, 1.95, 2.3, -5.6, 1.5, 5.1] }
+      : { wide: [-2.7, 2.6, -2.5, 0.35, 0.9, 1.0], detective: [-0.95, 1.35, -0.75, 0.02, 0.98, 1.95], you: [1.05, 1.35, 2.4, -0.02, 0.86, -0.6] };
+    const v = set[name] ?? set.wide;
+    s.pos.set(s.o.x + v[0], v[1], s.o.z + v[2]);
+    s.look.set(s.o.x + v[3], v[4], s.o.z + v[5]);
+    s.t = 0;
+    if (cut) this.camera.position.copy(s.pos);
+    this.stageCut = cut || this.camera.position.distanceTo(s.pos) > 0.5;
+  }
+  private stageCut = false;
+
+  /** Juror n stands for guilty, stays seated for not guilty. */
+  public jurorVote(n: number, guilty: boolean): void {
+    const q = this.stageDef?.cast[n];
+    if (q) q.rightArm.rotation.x = guilty ? -2.7 : -0.45;
+  }
+
+  private stageCam(): void {
+    const s = this.stage!;
+    s.t += this.frameDt;
+    if (this.stageCut) { this.camera.position.copy(s.pos); this.stageCut = false; }
+    // Slow push-in, like a film camera on a dolly
+    const p = s.pos.clone().lerp(s.look, Math.min(0.09, s.t * 0.011));
+    this.camera.position.lerp(p, this.ease(0.2));
+    this.camera.lookAt(s.look);
+    if (Math.abs(this.camera.fov - 44) > 0.05) { this.camera.fov += (44 - this.camera.fov) * this.ease(0.3); this.camera.updateProjectionMatrix(); }
+    if (s.seated) {
+      for (const l of [this.playerLL, this.playerRL]) { l.rotation.x = -1.5; const k = l.userData.lower as THREE.Object3D | undefined; if (k) k.rotation.x = 1.5; }
+      for (const a of [this.playerLA, this.playerRA]) { a.rotation.x = -0.7; const e = a.userData.lower as THREE.Object3D | undefined; if (e) e.rotation.x = -0.75; }
+    }
+    this.playerGroup.position.copy(this.playerPos);
+    this.playerGroup.rotation.y = this.playerYaw;
+    this.playerGroup.visible = true;
+  }
+
+  /** Leave the set: walk free outside the police station. */
+  public endStage(free: boolean, then?: () => void): void {
+    this.stage = null;
+    if (!free) return;
+    this.cine = null;
+    const info = this.venueInfo.get('police_station');
+    this.startCine({
+      title: 'FREE TO GO', dur0: 1.2, dur1: 1.0,
+      mid: () => {
+        this.leaveInterior(new THREE.Vector3(info?.cx ?? 35, 0.32, 27.0), Math.PI);
+        this.placeCameraBehind();
+        then?.();
+      },
     });
   }
 
@@ -1885,6 +2193,7 @@ export class CityWorld {
 
   public setFrozen(f: boolean): void {
     this.frozen = f;
+    if (f) this.unlockPointer();
   }
   public isBusy(): boolean {
     return this.cine !== null;
@@ -1912,8 +2221,15 @@ export class CityWorld {
     if (!info) return null;
     const sub = info.kind === 'pub' ? 'PINTS · COCKTAILS' : info.kind === 'jail' ? 'PROTECT & SERVE' : 'WELCOME';
     const tex = createSignTexture(info.name.toUpperCase(), sub, '#0f172a', '#ffffff', info.accent);
-    d = buildInterior(venueId, info.kind, info.name, info.accent, new THREE.Vector3(2000 + this.interiors.size * 40, 0, 0), (i) => this.createPedestrian(i), tex, info.level ?? 0, info.tier ?? '');
+    d = buildInterior(venueId, info.kind, info.name, info.accent, new THREE.Vector3(2000 + this.interiors.size * 40, 0, 0), (i, wear) => (wear ? buildHuman(i, false, wear) : this.createPedestrian(i)), tex, info.level ?? 0, info.tier ?? '');
     this.scene.add(d.group);
+    {
+      const src: LightSource[] = [];
+      const found: THREE.PointLight[] = [];
+      d.group.traverse((o) => { if (o instanceof THREE.PointLight) found.push(o); });
+      for (const l of found) { src.push(toSource(l, false)); l.removeFromParent(); }
+      this.interiorLights.set(venueId, src);
+    }
     for (const c of d.colliders) this.colliders.push(c);
     this.interiors.set(venueId, d);
     return d;
@@ -1930,6 +2246,7 @@ export class CityWorld {
     if (!d) return;
     for (const o of this.interiors.values()) o.group.visible = o === d;
     this.interiorId = venueId;
+    this.lights.snap();
     this.playerPos.copy(spawn ?? d.spawn);
     this.playerVelY = 0;
     this.playerYaw = 0;
@@ -1943,6 +2260,7 @@ export class CityWorld {
   private leaveInterior(out: THREE.Vector3, yawCam: number): void {
     for (const o of this.interiors.values()) o.group.visible = false;
     this.interiorId = null;
+    this.lights.snap();
     this.playerPos.copy(out);
     this.playerVelY = 0;
     this.camYaw = yawCam;
@@ -1956,7 +2274,7 @@ export class CityWorld {
   }
 
   /** How far along the line from the subject to the wanted camera spot we can go before a wall gets in the way (0..1). */
-  private clearView(t: THREE.Vector3, cx: number, cy: number, cz: number, pad = 0.35): number {
+  private clearView(t: THREE.Vector3, cx: number, cy: number, cz: number, pad = 0.35, floor = 0.16): number {
     const dx = cx - t.x, dy = cy - t.y, dz = cz - t.z;
     let best = 1;
     for (const c of this.colliders) {
@@ -1971,13 +2289,18 @@ export class CityWorld {
       };
       if (slab(t.x, dx, c.min.x - pad, c.max.x + pad) && slab(t.z, dz, c.min.z - pad, c.max.z + pad) && slab(t.y, dy, c.min.y - pad, c.max.y + pad) && lo > 0.001) best = Math.min(best, lo);
     }
-    return Math.max(0.16, best);
+    return Math.max(floor, best);
   }
 
   private thirdPersonCam(lerpF: number): void {
     const inD = this.interiorId ? this.interiors.get(this.interiorId) : null;
-    const dist = inD ? Math.min(this.camDist, 5.2) : this.camDist;
-    const target = new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.75, this.playerPos.z);
+    let dist = inD ? Math.min(this.camDist, 5.2) : this.camDist;
+    if (this.stage) return this.stageCam();
+    const gun = !inD && !!this.guns.gun;
+    if (gun) dist = this.guns.aiming ? 1.9 : Math.min(this.camDist, 3.5);
+    const side = gun ? (this.guns.aiming ? 0.55 : 0.62) : 0;
+    const target = new THREE.Vector3(this.playerPos.x + Math.cos(this.camYaw) * side, this.playerPos.y + (gun ? 1.72 : 1.75), this.playerPos.z - Math.sin(this.camYaw) * side);
+    if (gun) lerpF = 0.55;
     let cx = target.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * dist;
     let cy = target.y + Math.sin(this.camPitch) * dist;
     let cz = target.z + Math.cos(this.camYaw) * Math.cos(this.camPitch) * dist;
@@ -1993,8 +2316,13 @@ export class CityWorld {
     }
     if (this.snapCam) lerpF = 1;
     this.snapCam = false;
-    this.camera.position.lerp(new THREE.Vector3(cx, Math.max(inD ? 1.2 : 0.55, cy), cz), lerpF);
+    this.camera.position.lerp(new THREE.Vector3(cx, Math.max(inD ? 1.2 : 0.55, cy), cz), lerpF >= 1 ? 1 : this.ease(lerpF));
     this.camera.lookAt(target);
+    if (this.shake > 0.001) {
+      this.camera.rotateX((Math.random() - 0.5) * this.shake * 0.12);
+      this.camera.rotateY((Math.random() - 0.5) * this.shake * 0.12);
+      this.shake *= 1 - this.ease(0.14);
+    }
   }
 
   private startCine(opts: {
@@ -2061,6 +2389,24 @@ export class CityWorld {
   }
 
   /** Walk into one of the houses or apartments. Each home is furnished to match its tier and renovation level. */
+  private enterRoom(key: string, kind: string, name: string, accent: string, doorX: number, doorZ: number): void {
+    if (this.cine || this.isDriving) return;
+    if (!this.venueInfo.has(key)) this.venueInfo.set(key, { kind, name, accent, cx: doorX, outPos: new THREE.Vector3(doorX, 0.32, doorZ + 1.6) });
+    this.startCine({
+      walkTo: new THREE.Vector3(doorX, 0.32, doorZ),
+      camPos: new THREE.Vector3(doorX - 2.6, 2.2, doorZ + 5.4),
+      camLook: new THREE.Vector3(doorX, 1.8, doorZ - 0.8),
+      postDir: new THREE.Vector3(0, 0, 1),
+      title: name,
+      mid: () => {
+        this.activateInterior(key);
+        this.interiorVenueId = key;
+        this.playerYaw = 0;
+        this.placeCameraBehind();
+      },
+    });
+  }
+
   public beginEnterHome(homeId: string, name: string, tier: string, level: number, doorX: number, doorZ: number): void {
     if (this.cine || this.isDriving) return;
     const key = `home:${homeId}:${level}`;
@@ -2949,6 +3295,7 @@ export class CityWorld {
     this.scene.add(this.heroCarGroup);
     this.ownCar = this.cur = { group: this.heroCarGroup, pos: this.heroCarPos, yaw: this.heroCarYaw, hp: 100, own: true, name: 'AVERON GT', target: false };
     this.setupCrime();
+    this.buildUndercroftDoor();
 
     // 2. Parked Luxury Sedans (solid!)
     for (const pk of [
@@ -3071,6 +3418,10 @@ export class CityWorld {
     const el = this.renderer.domElement;
     el.addEventListener('mousedown', (e) => {
       if (e.target === el && (e.button === 0 || e.button === 2)) {
+        if (this.armedNow() || (this.mouseLook && !this.frozen)) {
+          if (!this.locked) this.lockPointer();
+          if (this.armedNow()) { if (e.button === 2) this.guns.aiming = true; else this.guns.press(); if (this.locked) return; }
+        }
         this.isDragging = true;
         this.dragPx = 0;
         this.clickBtn = e.button;
@@ -3078,19 +3429,25 @@ export class CityWorld {
         this.lastMouseY = e.clientY;
       }
     });
-    window.addEventListener('mouseup', () => {
-      if (this.isDragging && this.dragPx < 6 && this.clickBtn === 0) this.throwPunch(); // a click punches, a drag looks around
+    document.addEventListener('pointerlockchange', () => this.onLockChange?.(this.locked));
+    window.addEventListener('keyup', (e) => { if (e.code === 'KeyQ') this.guns.release(); });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 2) this.guns.aiming = false;
+      if (e.button === 0) this.guns.release();
+      if (this.isDragging && this.dragPx < 6 && this.clickBtn === 0 && !this.guns.gun) this.throwPunch(); // a click punches, a drag looks around
       this.isDragging = false;
     });
     window.addEventListener('mousemove', (e) => {
-      if (!this.isDragging || this.activeShotIdx >= 0) return;
-      const dx = e.clientX - this.lastMouseX;
-      const dy = e.clientY - this.lastMouseY;
+      const cap = this.locked;
+      if ((!this.isDragging && !cap) || this.activeShotIdx >= 0 || this.frozen) return;
+      const sens = this.lookSpeed * (cap ? 0.42 : 1) * (this.guns.aiming ? 0.55 : 1);
+      const dx = (cap ? e.movementX : e.clientX - this.lastMouseX) * sens;
+      const dy = (cap ? e.movementY : e.clientY - this.lastMouseY) * sens;
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
       this.dragPx += Math.abs(dx) + Math.abs(dy);
       this.camYaw -= dx * 0.0055;
-      this.camPitch = Math.max(-0.12, Math.min(1.15, this.camPitch + dy * 0.0045));
+      this.camPitch = Math.max(this.guns.gun ? -0.5 : -0.12, Math.min(1.15, this.camPitch + dy * 0.0045));
     });
     el.addEventListener(
       'wheel',
@@ -3110,7 +3467,7 @@ export class CityWorld {
   }
 
   public getNearestPrompt(): WorldPrompt | null {
-    if (this.cine) return null;
+    if (this.cine || this.intro || this.stage) return null;
     if (this.interiorId) return this.interiorPrompt();
     if (this.isDriving) {
       return { id: 'car', label: `Press E — Exit ${this.cur.own ? 'AVERON GT Supercar' : 'vehicle'}` };
@@ -3121,6 +3478,10 @@ export class CityWorld {
       if (Math.hypot(this.playerPos.x - vz.pos.x, this.playerPos.z - vz.pos.z) < vz.radius) {
         return { id: 'venue', label: vz.label, venueId: vz.venueId };
       }
+    }
+    {
+      const u = undercroftDoor();
+      if (Math.hypot(this.playerPos.x - u.x, this.playerPos.z - u.z) < 4.2) return { id: 'undercroft', label: this.undercroftUnlocked() ? 'Press E — Enter The Undercroft' : 'Press E — Knock on the steel door' };
     }
     for (const hz of this.homes.zones) {
       if (Math.hypot(this.playerPos.x - hz.pos.x, this.playerPos.z - hz.pos.z) < 6) {
@@ -3218,8 +3579,10 @@ export class CityWorld {
       this.sunLight.shadow.map.dispose();
       (this.sunLight.shadow as THREE.LightShadow).map = null;
     }
-    this.renderer.setPixelRatio(q === 'High' ? Math.min(window.devicePixelRatio, 1.5) : 1);
-    for (const l of this.nightLights) l.visible = q !== 'Low';
+    this.resScale = 1;
+    this.resT = -2;
+    this.applyResolution();
+    this.lights.setCount(q === 'High' ? 6 : q === 'Med' ? 4 : 2);
   }
 
   public cycleReferenceShot(): CameraShot | null {
@@ -3278,8 +3641,6 @@ export class CityWorld {
     for (const wm of this.windowMaterials) wm.emissiveIntensity = st.win;
     this.carLightMat?.color.setScalar(0.6 + st.night * 4);
 
-    const lightsOn = this.quality !== 'Low' && (t >= 17.0 || t < 6.5);
-    for (const l of this.nightLights) l.visible = lightsOn;
 
   }
 
@@ -3296,6 +3657,7 @@ export class CityWorld {
 
   public update(dt: number, clockTime: number): void {
     const clampedDt = Math.min(0.05, dt);
+    this.frameDt = Math.max(0.001, clampedDt);
     this.simTime += clampedDt;
     this.focusX = this.isDriving ? this.heroCarPos.x : this.playerPos.x;
     this.focusZ = this.isDriving ? this.heroCarPos.z : this.playerPos.z;
@@ -3310,18 +3672,17 @@ export class CityWorld {
     if (!this.interiorId && !this.isDriving) this.outside.copy(this.playerPos);
     this.traffic.obstacle.x = this.isDriving || !this.interiorId ? this.focusX : 1e6;
     this.traffic.obstacle.z = this.focusZ;
-    if (!this.cine && !this.frozen) this.crime.update(clampedDt);
+    if (!this.cine && !this.frozen && !this.intro) this.crime.update(clampedDt);
     this.updateRobbery(clampedDt);
+    this.updateGuns(clampedDt);
     if (this.interiorId) {
       this.updateInterior(clampedDt);
       const d = this.interiors.get(this.interiorId);
       this.sunLight.intensity = 0;
       this.hemiLight.intensity = d?.hemi ?? 0.4;
-      this.scene.environment = null;
-      this.activeEnvMode = null;
       (this.scene.fog as THREE.FogExp2).density = 0;
       this.renderer.toneMappingExposure = 0.95;
-      this.scene.environmentIntensity = 1;
+      this.scene.environmentIntensity = 0;
       this.rainLines.visible = false;
     }
     for (const st of this.staff) {
@@ -3336,9 +3697,12 @@ export class CityWorld {
       if (this.policeTimer <= 0) this.policeCar.visible = false;
     }
 
-    if (this.activeShotIdx < 0) {
+    if (this.intro) this.introCam(clampedDt);
+    else if (this.activeShotIdx < 0) {
       if (this.cine) {
         this.updateCine(clampedDt);
+      } else if (this.stage) {
+        this.stageCam();
       } else if (this.isDriving) {
         // Arcade-smooth supercar driving physics!
         const lockedDrive = this.impLocked || this.frozen || this.carWrecked ? 0 : 1;
@@ -3416,7 +3780,7 @@ export class CityWorld {
 
         // Dynamic chase camera with speed FOV kick!
         const targetFov = 58 + Math.min(16, Math.abs(this.heroCarSpeed) * 0.42);
-        this.camera.fov += (targetFov - this.camera.fov) * 0.1;
+        this.camera.fov += (targetFov - this.camera.fov) * this.ease(0.1);
         this.camera.updateProjectionMatrix();
 
         const behindDist = 8.2;
@@ -3430,12 +3794,13 @@ export class CityWorld {
           const f = this.clearView(o, targetCam.x, targetCam.y, targetCam.z);
           targetCam.lerpVectors(o, targetCam, Math.max(0.4, f));
         }
-        this.camera.position.lerp(targetCam, 0.14);
+        this.camera.position.lerp(targetCam, this.ease(0.14));
         this.camera.lookAt(this.heroCarPos.x, this.heroCarPos.y + 1.5, this.heroCarPos.z);
       } else {
         // Restore normal walking FOV
-        if (Math.abs(this.camera.fov - 58) > 0.1) {
-          this.camera.fov += (58 - this.camera.fov) * 0.1;
+        const fovTo = this.guns.aiming && this.guns.gun ? 42 : 58;
+        if (!this.stage && Math.abs(this.camera.fov - fovTo) > 0.1) {
+          this.camera.fov += (fovTo - this.camera.fov) * this.ease(0.18);
           this.camera.updateProjectionMatrix();
         }
 
@@ -3457,7 +3822,7 @@ export class CityWorld {
           moveF /= len;
           moveR /= len;
           const sprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && !this.winded;
-          const speed = (sprinting ? 9.6 : 5.8) * (this.slowT > 0 ? 0.22 : 1) * (this.crime.punchAnim > 0 || this.crime.blocking ? 0.35 : 1);
+          const speed = (sprinting ? 9.6 : 5.8) * (this.slowT > 0 ? 0.22 : 1) * (this.crime.punchAnim > 0 || this.crime.blocking ? 0.35 : 1) * (this.guns.aiming ? 0.5 : 1);
           const fwdX = -Math.sin(this.camYaw);
           const fwdZ = -Math.cos(this.camYaw);
           const rightX = Math.cos(this.camYaw);
@@ -3501,7 +3866,10 @@ export class CityWorld {
           else if (this.stamina > 0.3) this.winded = false;
           this.slowT = Math.max(0, this.slowT - clampedDt);
           const me = { group: this.playerGroup, leftArm: this.playerLA, rightArm: this.playerRA, leftLeg: this.playerLL, rightLeg: this.playerRL };
-          if (this.crime.blocking) { pose(me, 0, false); me.leftArm.rotation.x = me.rightArm.rotation.x = -1.25; }
+          if (this.guns.gun && !this.interiorId) {
+            if (this.guns.aiming || this.guns.ready > 0) { aimPose(me, this.guns.recoil); this.playerYaw = this.camYaw + Math.PI; }
+            else this.playerRA.rotation.x *= 0.4;
+          } else if (this.crime.blocking) { pose(me, 0, false); me.leftArm.rotation.x = me.rightArm.rotation.x = -1.25; }
           else if (this.crime.punchAnim > 0) pose(me, this.crime.punchAnim / 0.3, Math.floor(this.simTime * 2.6) % 2 === 0);
         }
 
@@ -3554,6 +3922,8 @@ export class CityWorld {
         w.group.visible = true;
       }
       if (w.panic) w.panic = Math.max(0, w.panic - clampedDt);
+      const wd = Math.abs(w.pos.x - this.focusX) + Math.abs(w.pos.z - this.focusZ);
+      w.group.visible = wd < 105 && !this.interiorId;
       const target = w.waypoints[w.currentIdx];
       const delta = target.clone().sub(w.pos);
       if (delta.length() < 0.8) {
@@ -3569,6 +3939,7 @@ export class CityWorld {
           else if (absZ < 14.0) mult = 1.35;
         }
         if (!waiting) w.pos.addScaledVector(dir, w.speed * mult * clampedDt);
+        if (!w.group.visible) continue;
         w.group.position.copy(w.pos);
         w.group.rotation.y = Math.atan2(dir.x, dir.z);
         const swing = waiting ? 0 : Math.sin(this.simTime * 7 + w.phase) * 0.42;
@@ -3616,6 +3987,9 @@ export class CityWorld {
       bt.group.rotation.z = Math.sin(this.simTime * 1.1 + bt.phase) * 0.025;
     }
 
+    this.lights.update(clampedDt, this.interiorId ? this.playerPos : this.camera.position, WORLD_FX.uNight.value, this.interiorId ? this.interiorLights.get(this.interiorId) ?? [] : null);
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = !this.interiorId && this.shadowTick++ % (this.quality === 'High' ? 2 : 3) === 0;
     if (this.quality === 'High' && this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
   }

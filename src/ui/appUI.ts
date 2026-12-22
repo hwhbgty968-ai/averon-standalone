@@ -1,4 +1,6 @@
-import { CONTRACTS, fenceCut, payFor, rankFor } from '../systems/crime';
+import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, QUIET_PRICE, RIVALS, fenceCut, payFor, rankFor, undercroftDoor, undercroftOpen, undercroftTasks } from '../systems/crime';
+import { chargeList, evidence } from '../systems/justice';
+import type { SceneNode } from './justiceFlow';
 import {
   BUSINESSES,
   CAREERS,
@@ -281,7 +283,7 @@ export class AppUI {
     // Top-left Controls Hint
     const hint = document.createElement('div');
     hint.className = 'controls-hint';
-    hint.textContent = 'WASD move · Shift sprint / boost · E interact or take a car · Click or Q punch · X block · R mug or rob · Space handbrake · U underworld';
+    hint.textContent = 'E interact or take a car · Click or Q punch · U underworld · Esc settings and all controls';
     this.hudWrapper.appendChild(hint);
 
     // Bottom-left Live GTA-style City Minimap + Speedometer
@@ -388,9 +390,27 @@ export class AppUI {
     } else if (prompt.id === 'venue' && prompt.venueId) {
       playSfx('click');
       this.world.beginEnter(prompt.venueId);
+    } else if (prompt.id === 'undercroft') {
+      if (undercroftOpen(this.store.crime)) {
+        playSfx('door');
+        this.world.beginEnterUndercroft();
+      } else {
+        playSfx('clang');
+        this.store.toast('A slot slides open', '"Never heard of you." It slams shut. Make a name for yourself first.', 'warning');
+        this.uwTab = 'door';
+        this.togglePanel('Underworld');
+      }
     } else if (prompt.id === 'talk' && prompt.target) {
       const info = this.world.getNpcDialogueKey(prompt.target);
-      if (info) this.openDialogue(info.key);
+      if (info?.key.startsWith('uw_')) {
+        if (info.key === 'uw_bar') {
+          this.store.socialAction({ mood: 8, label: 'Juno' });
+          this.store.toast('Juno', 'One on the house. Keep your voice down and your phone away.', 'info');
+          return;
+        }
+        this.uwTab = info.key.slice(3) as typeof this.uwTab;
+        this.togglePanel('Underworld');
+      } else if (info) this.openDialogue(info.key);
     } else if (prompt.id === 'spot' && prompt.target) {
       this.handleSpot(prompt.target);
     }
@@ -552,9 +572,6 @@ export class AppUI {
       } else if (e.code === 'F8') {
         e.preventDefault();
         this.cycleShot();
-      } else if (e.code === 'Escape') {
-        if (this.photoMode) this.togglePhotoMode();
-        else if (this.activePanel && !this.dlg?.locked) this.togglePanel(null);
       }
     });
   }
@@ -584,7 +601,46 @@ export class AppUI {
     this.photoBar.style.display = this.photoMode ? 'flex' : 'none';
   }
 
+  // ---------- Scripted scenes (interrogation, court) ----------
+  private scene: SceneNode | null = null;
+
+  public showScene(n: SceneNode | null): void {
+    this.scene = n;
+    this.dlg = null;
+    this.activePanel = n ? 'Dialogue' : null;
+    this.world.setFrozen(!!n);
+    document.body.classList.toggle('in-scene', !!n);
+    this.updateDockHighlight();
+    this.renderPanel();
+  }
+
+  public busy(): boolean {
+    return this.activePanel !== null || this.scene !== null || this.photoMode;
+  }
+
+  /** Esc: returns true if it closed something. */
+  public closePanels(): boolean {
+    if (this.scene || this.dlg?.locked) return true;
+    if (this.photoMode) { this.togglePhotoMode(); return true; }
+    if (!this.activePanel) return false;
+    this.togglePanel(null);
+    return true;
+  }
+
+  public get hud(): HTMLElement {
+    return this.hudWrapper;
+  }
+  public get qualityName(): string {
+    return this.qualityLevels[this.qualityIdx];
+  }
+  public pickQuality(): void {
+    this.gfxPicked = true;
+    this.cycleQuality();
+  }
+
   private togglePanel(tab: PanelTab): void {
+    if (this.scene || this.dlg?.locked) return; // no walking out of an arrest through the menu
+    if (tab) this.world.unlockPointer();
     this.activePanel = this.activePanel === tab ? null : tab;
     if (this.activePanel !== 'Dialogue') this.dlg = null;
     this.world.setFrozen(this.activePanel === 'Dialogue' || this.activePanel === 'Venue');
@@ -650,13 +706,14 @@ export class AppUI {
     setTimeout(() => el.remove(), 4200);
   }
 
+  private lastPanel: PanelTab = null;
   private renderPanel(): void {
     const prevScroll = this.modalHost.querySelector('.panel-body')?.scrollTop ?? 0;
     this.modalHost.innerHTML = '';
-    if (!this.activePanel) return;
+    if (!this.activePanel) { this.lastPanel = null; return; }
 
     const modal = document.createElement('div');
-    modal.className = 'panel-modal interactive';
+    modal.className = 'panel-modal interactive' + (this.activePanel === 'Dialogue' ? ' talk' : '');
 
     const titles: Record<Exclude<PanelTab, null>, string> = {
       Phone: 'Messages',
@@ -670,9 +727,11 @@ export class AppUI {
       Relationships: 'AVERON Citizens & Relationships',
       Save: 'Save Profile & Backup',
       Venue: VENUES.find((v) => v.id === this.activeVenueId)?.name ?? 'Venue',
-      Dialogue: this.dlg ? (this.dlg.tree[this.dlg.node]?.speaker ?? 'Conversation') : 'Conversation',
+      Dialogue: this.dlg ? (this.dlg.tree[this.dlg.node]?.speaker ?? 'Conversation') : this.scene?.speaker ?? 'Conversation',
     };
 
+    if (this.lastPanel === this.activePanel) modal.style.animation = 'none'; // only animate when it opens
+    this.lastPanel = this.activePanel;
     const header = document.createElement('div');
     header.className = 'panel-header';
     header.innerHTML = `<div class="panel-title">${titles[this.activePanel]}</div>`;
@@ -680,7 +739,7 @@ export class AppUI {
     closeBtn.className = 'btn dark';
     closeBtn.textContent = 'Close (Esc)';
     closeBtn.onclick = () => this.togglePanel(null);
-    if (this.dlg?.locked) closeBtn.style.display = 'none';
+    if (this.dlg?.locked || this.scene) closeBtn.style.display = 'none';
     header.appendChild(closeBtn);
 
     const body = document.createElement('div');
@@ -1243,7 +1302,11 @@ export class AppUI {
     const arrow = m ? -(Math.atan2(m.dx, m.dz) - Math.atan2(v.x, v.z)) - Math.PI / 2 : 0;
     const blink = w.searching && Math.floor(performance.now() / 350) % 2 === 0;
     const mug = !rob && !this.activePanel && !ms.driving && cr.canMug();
-    const key = [w.stars, blink, Math.round(w.evade), this.store.crime.dirty, st, m && [m.label, Math.round(m.dist), Math.round(m.time), Math.round(m.hold * 20), Math.round(arrow * 10), m.hint].join(), rob && Math.round(rob.progress * 30), mug, ms.driving].join('|');
+    const g = this.world.guns;
+    const gun = g.gun && !ms.driving && !this.activePanel ? g.gun : null;
+    const spare = gun ? this.store.crime.guns[gun.id] ?? 0 : 0;
+    const arm = Math.round(this.store.crime.armour);
+    const key = [gun?.id, g.mag, spare, g.reloading > 0, g.aiming, g.recoil > 0.5, arm, w.stars, blink, Math.round(w.evade), this.store.crime.dirty, st, m && [m.label, Math.round(m.dist), Math.round(m.time), Math.round(m.hold * 20), Math.round(arrow * 10), m.hint].join(), rob && Math.round(rob.progress * 30), mug, ms.driving].join('|');
     if (key === this.crimeKey) return;
     this.crimeKey = key;
     const time = m && m.time > 0 ? `${Math.floor(m.time / 60)}:${String(Math.floor(m.time % 60)).padStart(2, '0')}` : '';
@@ -1252,55 +1315,101 @@ export class AppUI {
       ${this.store.crime.dirty ? `<div class="dirty">$${this.store.crime.dirty.toLocaleString()} dirty</div>` : ''}
       ${m ? `<div class="cjob"><div class="job-top"><b>${m.title}</b><span>${time}</span></div><div class="job-row">${m.dist ? `<div class="job-arrow" style="transform:rotate(${arrow}rad)">&#10148;</div>` : ''}<div><div class="job-leg">${m.label}</div><div class="job-sub">${[m.dist ? `${Math.round(m.dist)} m` : '', m.hint].filter(Boolean).join(' · ')}</div></div></div>${m.hold > 0 ? `<div class="job-bar"><i style="width:${Math.round(m.hold * 100)}%"></i></div>` : ''}</div>` : ''}
       ${st < 40 && !ms.driving ? `<div class="stam"><b style="width:${st * 2.5}%"></b></div>` : ''}
-      ${rob ? `<div class="chint">Hold R: rob ${rob.name}${rob.progress > 0 ? `<div class="job-bar"><i style="width:${Math.round(rob.progress * 100)}%"></i></div>` : ''}</div>` : mug ? '<div class="chint">R mug · Q punch</div>' : ''}`;
+      ${gun ? `<div class="cross${g.aiming ? ' aim' : ''}${g.recoil > 0.5 ? ' hot' : ''}"><i></i><i></i><i></i><i></i></div><div class="ammo"><b>${g.reloading > 0 ? 'Reloading' : g.mag}</b><span>/ ${spare}</span><small>${gun.name}</small></div>` : ''}
+      ${arm > 0 ? `<div class="arm"><b style="width:${arm}%"></b></div>` : ''}
+      ${rob ? `<div class="chint">Hold R: rob ${rob.name}${rob.progress > 0 ? `<div class="job-bar"><i style="width:${Math.round(rob.progress * 100)}%"></i></div>` : ''}</div>` : mug && !gun ? '<div class="chint">R mug · Q punch</div>' : ''}`;
   }
 
+  private uwTab: 'jobs' | 'fence' | 'arms' | 'crew' | 'door' = 'jobs';
+
   private renderUnderworld(body: HTMLElement): void {
-    const c = this.store.crime;
-    const top = document.createElement('div');
-    top.className = 'card card-row';
-    top.innerHTML = `<div><div style="font-size:15px;font-weight:800">${rankFor(c.rep)}</div><div style="font-size:12px;color:#cbd5e1">${c.rep} respect · ${c.jobs} jobs · ${c.escapes} escapes · ${c.busts} arrests</div><div style="font-size:12px;color:#ffd27a;margin-top:3px">Dirty cash: $${c.dirty.toLocaleString()} (fence keeps ${Math.round(fenceCut(c.rep) * 100)}%)</div></div>`;
-    const f = document.createElement('button');
-    f.className = 'btn gold';
-    f.textContent = 'Fence it';
-    f.disabled = c.dirty <= 0 || this.world.crime.wanted.stars > 0;
-    f.onclick = () => this.store.fenceDirty();
-    top.appendChild(f);
-    body.appendChild(top);
+    const st = this.store;
+    const c = st.crime;
     const cr = this.world.crime;
-    if (cr.mission) {
-      const a = document.createElement('div');
-      a.className = 'card card-row';
-      a.innerHTML = `<div style="font-size:13px;font-weight:700">On a job: ${cr.mission.title}</div>`;
+    const inside = this.world.getInteriorInfo()?.kind === 'underworld';
+    const open = undercroftOpen(c);
+    const row = (html: string, label?: string, on?: () => void, off = false, cls = 'btn'): void => {
+      const d = document.createElement('div');
+      d.className = 'card card-row';
+      d.innerHTML = `<div style="flex:1;min-width:230px">${html}</div>`;
+      if (label) {
+        const b = document.createElement('button');
+        b.className = cls;
+        b.textContent = label;
+        b.disabled = off;
+        b.onclick = () => { on?.(); if (this.activePanel === 'Underworld') this.renderPanel(); };
+        d.appendChild(b);
+      }
+      body.appendChild(d);
+    };
+    const t = (a: string, b: string, k = ''): string => `<div class="uw-t">${a}</div><div class="uw-b">${b}</div>${k ? `<div class="uw-k">${k}</div>` : ''}`;
+
+    const tabs: [typeof this.uwTab, string][] = inside ? [['jobs', 'Vesper: work'], ['arms', 'Silas: guns'], ['crew', 'Kane: hired help'], ['fence', 'Marlow: fence']] : [['jobs', 'Work'], ['fence', 'Fence'], ['door', 'The Undercroft']];
+    if (!tabs.some(([k]) => k === this.uwTab)) this.uwTab = 'jobs';
+    const nav = document.createElement('div');
+    nav.className = 'uw-nav';
+    for (const [k, l] of tabs) {
       const b = document.createElement('button');
-      b.className = 'btn danger';
-      b.textContent = 'Walk away';
-      b.onclick = () => { cr.fail('You walked away.'); this.renderPanel(); };
-      a.appendChild(b);
-      body.appendChild(a);
+      b.className = k === this.uwTab ? 'on' : '';
+      b.textContent = l;
+      b.onclick = () => { this.uwTab = k; this.renderPanel(); };
+      nav.appendChild(b);
     }
-    for (const k of CONTRACTS) {
-      const locked = c.rep < k.rep;
-      const row = document.createElement('div');
-      row.className = 'card card-row';
-      row.style.opacity = locked ? '0.55' : '1';
-      row.innerHTML = `<div style="flex:1;min-width:240px"><div style="font-size:13px;font-weight:800">${k.title}</div><div style="font-size:11.5px;color:#cbd5e1">${k.brief}</div><div style="font-size:11px;color:#ff9a8a;margin-top:2px">${k.risk}</div></div>`;
-      const b = document.createElement('button');
-      b.className = 'btn';
-      b.textContent = locked ? `Needs ${k.rep} respect` : `Take it ($${payFor(k, c.rep).toLocaleString()})`;
-      b.disabled = locked || !!cr.mission;
-      b.onclick = () => {
-        const err = this.store.job ? 'Finish your shift first.' : cr.start(k.id);
-        if (err) this.store.toast('Not now', err, 'warning');
-        else this.togglePanel(null);
-      };
-      row.appendChild(b);
-      body.appendChild(row);
+    body.appendChild(nav);
+    const ev = Math.round(evidence(c.case));
+    row(`<div style="font-size:15px;font-weight:800">${rankFor(c.rep)}</div><div class="uw-b">${c.rep} respect · ${c.jobs} jobs · ${c.escapes} escapes · ${c.busts} arrests · <span style="color:#ffd27a">$${c.dirty.toLocaleString()} dirty</span></div>${ev > 0 ? `<div class="uw-k">Police file: ${chargeList(c.case).toLowerCase()} (evidence ${ev}%)</div>` : ''}`);
+
+    if (this.uwTab === 'jobs') {
+      if (cr.mission) row(t(`On a job: ${cr.mission.title}`, ''), 'Walk away', () => cr.fail('You walked away.'), false, 'btn danger');
+      for (const k of CONTRACTS) {
+        const locked = c.rep < k.rep;
+        row(t(k.title, k.brief, k.risk), locked ? `Needs ${k.rep} respect` : `Take it ($${payFor(k, c.rep).toLocaleString()})`, () => {
+          const go = (): void => {
+            const err = st.job ? 'Finish your shift first.' : cr.start(k.id);
+            if (err) st.toast('Not now', err, 'warning');
+          };
+          if (inside) { st.toast('Vesper', 'Step outside and call it in from your phone. Never talk details in here.', 'info'); return; }
+          go();
+          if (cr.mission) this.togglePanel(null);
+        }, locked || !!cr.mission);
+      }
+    } else if (this.uwTab === 'fence') {
+      const cut = Math.max(0.06, fenceCut(c.rep) - (inside ? 0.08 : 0));
+      row(t('Turn dirty cash into clean cash', `${inside ? 'Marlow' : 'His runner'} keeps ${Math.round(cut * 100)}%.${inside ? '' : ' It is cheaper in person at The Undercroft.'}`), 'Fence it', () => st.fenceDirty(inside ? 0.08 : 0), c.dirty <= 0 || cr.wanted.stars > 0, 'btn gold');
+      row(t('How to lose the police', 'Crimes only count if someone sees them. Break line of sight, leave the blue circle, swap cars while unseen, or lie low at home. An arrest costs you every dirty dollar.'));
+    } else if (this.uwTab === 'arms') {
+      for (const g of GUNS) {
+        const n = c.guns[g.id];
+        row(t(g.name + (n !== undefined ? ` · ${n} spare rounds` : ''), g.blurb), n !== undefined ? `${g.pack} rounds ($${g.ammoPrice})` : `Buy ($${g.price.toLocaleString()})`, () => st.buyGun(g.id), n !== undefined && n >= g.pack * 5);
+      }
+      row(t('Body armour', `Soaks most of each hit until it wears out. Yours: ${Math.round(c.armour)}%`), `Fit it ($${ARMOUR_PRICE})`, () => st.buyArmour(), c.armour >= 100);
+      row(t('Suppressors', 'Shots carry 16 metres instead of 70. Fewer witnesses, weaker ballistics.'), c.quiet ? 'Fitted' : `Fit them ($${QUIET_PRICE.toLocaleString()})`, () => st.buyQuiet(), c.quiet);
+      row(t('Clean my guns', 'New barrels. Wipes the ballistics evidence from your file.'), `Clean ($${CLEAN_PRICE})`, () => st.cleanGuns(), !c.case.proof.ballistics);
+    } else if (this.uwTab === 'crew') {
+      const left = Math.ceil(cr.guardsLeft);
+      row(t('Bodyguards', left > 0 ? `With you for another ${left}s.` : 'Two armed people at your side for 5 minutes. They fight gangs, not police.'), `Hire ($${GUARD_PRICE.toLocaleString()})`, () => {
+        if (st.hireGuards()) { this.guardsWaiting = true; st.toast('Kane', 'They will meet you outside.', 'success'); }
+      }, left > 0 || this.guardsWaiting);
+      for (const r of RIVALS) {
+        const h = c.hits.find((q) => q.id === r.id);
+        row(t(r.name + (c.gone[r.id] ? ' (successor)' : ''), r.blurb, `About ${Math.round(r.chance * 100)}% to succeed. If it fails, they come for you. Leaves phone records.`), h ? `In motion (${h.at}s)` : `Send a hitman ($${st.hitPrice(r.id).toLocaleString()})`, () => st.orderHit(r.id), !!h, 'btn danger');
+      }
+    } else {
+      for (const q of undercroftTasks(c)) row(`<div class="uw-t">${q.done ? '<span style="color:#5ad18a">Done</span>' : '<span style="color:#ff9a8a">Not yet</span>'} &nbsp;${q.label}</div>`);
+      row(t(open ? 'The door is open to you' : 'A steel door by the docks', open ? 'Guns, armour, hired help and a better fence.' : 'Red lamp, no sign. They only open for people they have heard of.'), 'Set GPS', () => {
+        const d = undercroftDoor();
+        this.world.setGps({ x: d.x, z: d.z + 3, label: 'The Undercroft' });
+        this.togglePanel(null);
+      });
     }
-    const tip = document.createElement('div');
-    tip.style.cssText = 'font-size:11.5px;color:#cbd5e1;line-height:1.5';
-    tip.innerHTML = 'Crimes only count if someone sees them. To lose the police: break line of sight, leave the blue circle, swap cars while unseen, or lie low at home. Get arrested and all dirty cash is gone.';
-    body.appendChild(tip);
+  }
+  private guardsWaiting = false;
+
+  /** Bodyguards join once you are back on the street. */
+  public meetGuards(): void {
+    if (!this.guardsWaiting || this.world.getInteriorInfo() || this.world.isBusy()) return;
+    this.guardsWaiting = false;
+    this.world.crime.hireGuards(300);
   }
 
   private renderCareers(body: HTMLElement): void {
@@ -1487,6 +1596,21 @@ export class AppUI {
   }
 
   private renderDialogue(body: HTMLElement): void {
+    if (this.scene) {
+      const sc = this.scene;
+      const card = document.createElement('div');
+      card.className = 'card dialogue-card';
+      card.innerHTML = `<div class="dlg-speaker">${sc.speaker}</div><div class="dlg-text">${sc.text}</div>${sc.html ?? ''}`;
+      body.appendChild(card);
+      for (const c of sc.choices) {
+        const b = document.createElement('button');
+        b.className = 'btn dlg-choice' + (c.danger ? ' danger' : '');
+        b.textContent = c.label;
+        b.onclick = () => { playSfx('click'); c.pick(); };
+        body.appendChild(b);
+      }
+      return;
+    }
     if (!this.dlg) return;
     const node = this.dlg.tree[this.dlg.node];
     if (!node) return;

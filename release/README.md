@@ -16,3 +16,9 @@
 
 ## Saving
 Your progress saves automatically to your computer's local browser storage every 10 seconds and on every transaction. Use the **Save / Backup** tab in-game to download a `.json` backup at any time.
+## Crime, guns and court
+
+- Press Esc in game for settings and the full control list.
+- U opens the underworld menu. Finish 2 jobs, escape the police at 2 stars, and fence $1,000 to open The Undercroft, a hidden hideout by the docks.
+- Inside: guns (keys 1 to 4), armour, bodyguards, hired hits and a cheaper fence.
+- Serious crimes go to an interrogation and then a jury trial. Read each exhibit for its weak point.

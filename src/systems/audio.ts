@@ -2,11 +2,22 @@
 export type Sfx =
   | 'punch'
   | 'whoosh'
+  | 'shot'
+  | 'shot_quiet'
+  | 'shotgun'
+  | 'reload'
+  | 'gavel'
   | 'buy' | 'clink' | 'siren' | 'crash' | 'blackout' | 'thunder' | 'error' | 'coin'
   | 'click' | 'door' | 'clang' | 'taser' | 'bell' | 'step' | 'cheer' | 'horn';
 
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
+let volume = 0.8;
+
+export function setVolume(v: number): void {
+  volume = v;
+  if (master && ctx) master.gain.setTargetAtTime(v, ctx.currentTime, 0.05);
+}
 let muted = false;
 let rainGain: GainNode | null = null;
 let ambGain: GainNode | null = null;
@@ -27,7 +38,7 @@ function getCtx(): AudioContext | null {
     if (!ctx) {
       ctx = new AC();
       master = ctx.createGain();
-      master.gain.value = 0.9;
+      master.gain.value = volume;
       master.connect(ctx.destination);
     }
     if (ctx.state === 'suspended') void ctx.resume();
@@ -179,6 +190,27 @@ export function playSfx(name: Sfx): void {
     case 'punch':
       noise(c, 0, 0.09, 0.55, 900);
       tone(c, 130, 0, 0.12, 'sine', 0.4, 55);
+      break;
+    case 'shot':
+      noise(c, 0, 0.16, 0.6, 3200, 200);
+      tone(c, 150, 0, 0.12, 'square', 0.28, 45);
+      noise(c, 0.05, 0.5, 0.12, 900);
+      break;
+    case 'shot_quiet':
+      noise(c, 0, 0.07, 0.22, 1500, 300);
+      break;
+    case 'shotgun':
+      noise(c, 0, 0.3, 0.8, 2200, 90);
+      tone(c, 95, 0, 0.2, 'square', 0.35, 35);
+      noise(c, 0.42, 0.06, 0.2, 3500, 900);
+      noise(c, 0.55, 0.06, 0.22, 3000, 700);
+      break;
+    case 'reload':
+      noise(c, 0, 0.05, 0.2, 4000, 1200);
+      noise(c, 0.18, 0.06, 0.24, 3000, 900);
+      break;
+    case 'gavel':
+      for (const t of [0, 0.32]) { noise(c, t, 0.08, 0.6, 1400); tone(c, 210, t, 0.1, 'sine', 0.4, 110); }
       break;
     case 'whoosh':
       noise(c, 0, 0.13, 0.12, 2400, 700);

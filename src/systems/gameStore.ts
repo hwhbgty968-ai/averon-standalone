@@ -1,4 +1,5 @@
-import { CONTRACTS, fenceCut, newCrimeSave, payFor, rankFor, type ContractId, type CrimeSave } from './crime';
+import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, HIT_SECONDS, QUIET_PRICE, RIVALS, fenceCut, newCrimeSave, payFor, rankFor, undercroftDoor, undercroftOpen, type ContractId, type CrimeSave, type GunId } from './crime';
+import { coolCase, newCase, recordCrime } from './justice';
 import { CONTACTS, has, isNo, isYes, matchHome, matchUpgradeLevel, wantsBuy, wantsInsuranceTalk, wantsList, wantsRent, wantsRepair, wantsUpgrade, greeting } from './phone';
 import { CITY_CELLS, DISTRICT_NAME } from './cityPlan';
 import { HOME_SITES, HOME_UPGRADES, STATIC_PLACES, findPlaceByText, homeDoor, type Place } from './places';
@@ -147,6 +148,9 @@ export class GameStore {
   private stockTickCount = 0;
   private wageTickCounter = 0;
   private unpaidWageThisCycle = false;
+
+  /** True when this session picked up an existing save. */
+  public readonly hadSave = typeof localStorage !== 'undefined' && !!localStorage.getItem(SAVE_KEY);
 
   constructor() {
     this.state = this.loadState();
@@ -523,6 +527,9 @@ export class GameStore {
     l.jailSec = Math.min(100, 40 + (l.tipsy >= 70 ? 20 : 0) + (reason === 'chase' ? 10 : 0) + stars * 9);
     const c = this.crime;
     if (stars > 0) c.busts++;
+    c.case = newCase();
+    c.custody = false;
+    l.noBail = false;
     if (c.dirty > 0) {
       this.toast('Evidence seized', `Police took $${c.dirty.toLocaleString()} in dirty cash.`, 'error');
       c.dirty = 0;
@@ -540,6 +547,8 @@ export class GameStore {
   // ------------- Underworld: dirty cash, respect, injuries -------------
 
   public get crime(): CrimeSave {
+    const c = this.life.crime;
+    if (c && !c.case) this.life.crime = { ...newCrimeSave(), ...c }; // older saves are missing the newer fields
     return (this.life.crime ??= newCrimeSave());
   }
 
@@ -552,12 +561,15 @@ export class GameStore {
   }
 
   /** Turn dirty cash into spendable money, minus the fence's cut. */
-  public fenceDirty(): number {
+  public fenceDirty(discount = 0): number {
     const c = this.crime;
     if (c.dirty <= 0) return 0;
-    const clean = Math.round(c.dirty * (1 - fenceCut(c.rep)));
+    const clean = Math.round(c.dirty * (1 - Math.max(0.06, fenceCut(c.rep) - discount)));
+    const wasOpen = undercroftOpen(c);
+    c.fenced += c.dirty;
     c.dirty = 0;
     this.state.cash = roundCent(this.state.cash + clean);
+    this.checkUndercroft(wasOpen);
     this.toast('Fenced', `+$${clean.toLocaleString()} clean cash.`, 'success');
     playSfx('buy');
     this.save();
@@ -570,8 +582,10 @@ export class GameStore {
     const c = this.crime;
     const pay = payFor(def, c.rep);
     const before = rankFor(c.rep);
+    const wasOpen = undercroftOpen(c);
     c.rep += def.gain;
     c.jobs++;
+    this.checkUndercroft(wasOpen);
     if (def.clean) {
       this.state.cash = roundCent(this.state.cash + pay);
       this.life.mood = clamp(this.life.mood + 15);
@@ -587,16 +601,180 @@ export class GameStore {
     const c = this.crime;
     c.escapes++;
     c.rep += 1;
+    const wasOpen = undercroftOpen(c);
     c.bestStars = Math.max(c.bestStars, stars);
+    this.checkUndercroft(wasOpen);
     if (this.life.fledStop) this.escapeChase();
     this.save();
   }
 
-  /** Returns true when the player goes down. */
-  public takeHit(dmg: number): boolean {
+  private checkUndercroft(was: boolean): void {
+    if (!was && undercroftOpen(this.crime)) this.toast('You have been noticed', 'The steel door by the docks will open for you now. It is marked on your GPS as The Undercroft.', 'success');
+  }
+
+  /** Pay in dirty cash first, then clean. */
+  public payDirty(cost: number): boolean {
+    const c = this.crime;
+    const dirty = Math.min(c.dirty, cost);
+    if (this.state.cash + this.state.bankBalance < cost - dirty) {
+      this.toast('Not enough', `That costs $${cost.toLocaleString()}.`, 'warning');
+      playSfx('error');
+      return false;
+    }
+    c.dirty -= dirty;
+    if (cost > dirty) this.spendCashOrBank(cost - dirty);
+    playSfx('buy');
+    this.save();
+    this.emit();
+    return true;
+  }
+
+  public payFor(cost: number, what: string): boolean {
+    if (!this.spendCashOrBank(cost)) {
+      this.toast(what, `You need $${cost.toLocaleString()} in clean money.`, 'warning');
+      playSfx('error');
+      return false;
+    }
+    playSfx('coin');
+    this.save();
+    return true;
+  }
+
+  public buyGun(id: GunId): void {
+    const g = GUNS.find((q) => q.id === id)!;
+    const c = this.crime;
+    const own = c.guns[id] !== undefined;
+    if (!this.payDirty(own ? g.ammoPrice : g.price)) return;
+    c.guns[id] = Math.min(g.pack * 5, (c.guns[id] ?? 0) + g.pack);
+    this.toast(own ? 'Rounds bought' : `${g.name} is yours`, own ? `+${g.pack} rounds.` : `Press ${GUNS.indexOf(g) + 2} to draw it, right mouse to aim, click to fire.`, 'success');
+    this.save();
+    this.emit();
+  }
+
+  public takeAmmo(id: GunId, n: number): number {
+    const c = this.crime;
+    const k = Math.min(n, c.guns[id] ?? 0);
+    if (k > 0) c.guns[id] = (c.guns[id] ?? 0) - k;
+    return k;
+  }
+
+  public buyArmour(): void {
+    if (this.crime.armour >= 100 || !this.payDirty(ARMOUR_PRICE)) return;
+    this.crime.armour = 100;
+    this.save();
+    this.emit();
+  }
+
+  public buyQuiet(): void {
+    if (this.crime.quiet || !this.payDirty(QUIET_PRICE)) return;
+    this.crime.quiet = true;
+    this.save();
+    this.emit();
+  }
+
+  /** Silas makes the ballistics problem go away. */
+  public cleanGuns(): void {
+    if (!this.crime.case.proof.ballistics || !this.payDirty(CLEAN_PRICE)) return;
+    delete this.crime.case.proof.ballistics;
+    this.toast('Clean', 'New barrels, no history. The lab has nothing to match.', 'success');
+    this.save();
+    this.emit();
+  }
+
+  public hireGuards(): boolean {
+    return this.payDirty(GUARD_PRICE);
+  }
+
+  public hitPrice(id: string): number {
+    const r = RIVALS.find((q) => q.id === id)!;
+    return Math.round((r.price * (1 + 0.5 * (this.crime.gone[id] ?? 0))) / 50) * 50;
+  }
+
+  /** Pay Kane's people to deal with a rival boss. */
+  public orderHit(id: string): void {
+    const c = this.crime;
+    if (c.hits.some((h) => h.id === id) || !this.payDirty(this.hitPrice(id))) return;
+    c.hits.push({ id, at: HIT_SECONDS });
+    recordCrime(c.case, 'conspiracy', { witnesses: 0, cop: false, gun: false, quiet: false, car: false, phone: true });
+    this.toast('It is arranged', 'You will hear from Kane. Remember that calls leave records.', 'warning');
+    this.save();
+    this.emit();
+  }
+
+  /** Once a second while you are free. */
+  public tickCrime(): { summons: boolean; ambush: boolean } {
+    const c = this.crime;
+    let ambush = false;
+    for (const h of [...c.hits]) {
+      h.at -= 1;
+      if (h.at > 0) continue;
+      c.hits.splice(c.hits.indexOf(h), 1);
+      const r = RIVALS.find((q) => q.id === h.id)!;
+      if (Math.random() < r.chance) {
+        const pay = Math.round(r.payout * (1 + 0.4 * (c.gone[r.id] ?? 0)));
+        c.gone[r.id] = (c.gone[r.id] ?? 0) + 1;
+        c.rep += r.gain;
+        this.pushNews('Crime', `${r.name} found dead`, 'Police say the killing looks professional. Homicide detectives are asking for witnesses.');
+        this.addDirty(pay, `${r.name} is gone. You take over the crew's earnings`);
+      } else {
+        this.toast('It went wrong', `${r.name} survived and knows who paid. Watch your back.`, 'error');
+        ambush = true;
+      }
+    }
+    return { summons: coolCase(c.case, 1) === 'summons', ambush };
+  }
+
+  public convict(sec: number, fine: number, title: string): void {
     const l = this.life;
+    const c = this.crime;
+    const killing = !!(c.case.charges.murder || c.case.charges.gang_kill || c.case.charges.conspiracy);
+    l.jailSec = sec;
+    l.noBail = killing;
+    l.fledStop = false;
+    l.arrests = (l.arrests ?? 0) + 1;
+    const paid = this.chargeUpTo(fine);
+    l.totalFines += paid;
+    const guns = Object.keys(c.guns).length;
+    if (c.dirty > 0 || guns) this.toast('Seized', `Police kept ${[c.dirty > 0 ? `$${c.dirty.toLocaleString()} dirty cash` : '', guns ? 'your guns' : ''].filter(Boolean).join(' and ')}.`, 'error');
+    c.dirty = 0;
+    c.guns = {};
+    c.armour = 0;
+    c.quiet = false;
+    c.case = newCase();
+    c.custody = false;
+    c.busts++;
+    this.toast(title, `${sec}s inside, fined $${paid.toLocaleString()}.`, 'error');
+    this.pushNews('Courts', `Tycoon ${title.toLowerCase()}`, `An AVERON business owner was sentenced to ${sec} seconds after a day in court.`);
+    this.save();
+    this.emit();
+  }
+
+  /** Walked out of court. Cleared wipes the file; a hung jury leaves most of it on the detectives' desk. */
+  public release(cleared: boolean): void {
+    const c = this.crime;
+    c.custody = false;
+    if (cleared) c.case = newCase();
+    else {
+      for (const k of Object.keys(c.case.proof) as (keyof typeof c.case.proof)[]) c.case.proof[k] = (c.case.proof[k] ?? 0) * 0.65;
+      c.case.probe = 240;
+    }
+    this.pushNews('Courts', cleared ? 'Not guilty verdict stuns city' : 'Hung jury in AVERON trial', cleared ? 'Cheers and boos outside the court as the defendant walked free.' : 'Prosecutors say the investigation continues.');
+    this.save();
+    this.emit();
+  }
+
+  /** Returns true when the player goes down. */
+  public takeHit(dmg: number, police = false): boolean {
+    const l = this.life;
+    const arm = this.crime.armour;
+    if (arm > 0) {
+      const soak = Math.min(arm, dmg * 0.75);
+      this.crime.armour = Math.max(0, arm - soak);
+      dmg -= soak;
+    }
     l.health = clamp(l.health - dmg);
     if (l.health > 0) return false;
+    if (police) { l.health = 35; return true; }
     const bill = this.chargeUpTo(350);
     l.health = 45;
     this.toast('Knocked out', `You woke up at the clinic. Bill: -$${bill.toFixed(0)}.`, 'error');
@@ -664,6 +842,10 @@ export class GameStore {
       if (!d) continue;
       if (h.id === 'community_shelter') continue;
       out.push({ id: `h_${h.id}`, name: h.name, kind: 'Homes', x: d.x, z: d.z });
+    }
+    if (undercroftOpen(this.crime)) {
+      const d = undercroftDoor();
+      out.push({ id: 'undercroft', name: 'The Undercroft', kind: 'Venues', x: d.x, z: d.z + 3 });
     }
     for (const c of CITY_CELLS) out.push({ id: `c_${c.id}`, name: `${c.name} (${DISTRICT_NAME[c.district]})`, kind: 'Districts', x: c.cx, z: c.z1 + 6 });
     return out;
@@ -1406,6 +1588,10 @@ export class GameStore {
   }
 
   public payBail(): boolean {
+    if (this.life.noBail) {
+      this.toast('Bail denied', 'The judge refused bail for this one.', 'error');
+      return false;
+    }
     const cost = this.getBailCost();
     if (!this.spendCashOrBank(cost)) {
       this.toast('Bail', `You need $${cost} for bail.`, 'warning');
