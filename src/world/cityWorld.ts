@@ -1844,7 +1844,7 @@ export class CityWorld {
     this.startCine({
       walkTo: new THREE.Vector3(d.exitPos.x, 0.02, d.exitPos.z - 0.3),
       camPos: null as unknown as THREE.Vector3,
-      postDir: new THREE.Vector3(0, 0, -1),
+      postDir: new THREE.Vector3(0, 0, info.outPos ? 1 : -1),
       title: '',
       mid: () => {
         this.leaveInterior(info.outPos ? info.outPos.clone() : new THREE.Vector3(info.cx, 0.32, 27.4), info.outPos ? 0 : Math.PI);
