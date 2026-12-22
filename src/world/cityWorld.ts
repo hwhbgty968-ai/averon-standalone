@@ -9,7 +9,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { QualityPreset } from '../systems/types';
 import { VENUES } from '../systems/catalogs';
 import { playSfx, setRainSound, setIndoors, startMusic, stopMusic, startSiren, stopSiren, playMurmur } from '../systems/audio';
-import { buildHuman } from './humans';
+import { buildHuman, fist } from './humans';
 import { HomesDistrict } from './homes';
 import { Beacon } from './beacon';
 import { buildMegaCity, type Traffic } from './megacity';
@@ -2709,6 +2709,7 @@ export class CityWorld {
     const elbow = (r: number): number => -0.25 - Math.max(0, r) * 0.9;
     set(la, swing, elbow);
     set(ra, -swing, elbow);
+    la.rotation.z = 0; fist(la, 0); fist(ra, 0);
     set(ll, -swing, knee);
     set(rl, swing, knee);
   }
@@ -4075,7 +4076,7 @@ export class CityWorld {
           const me = { group: this.playerGroup, leftArm: this.playerLA, rightArm: this.playerRA, leftLeg: this.playerLL, rightLeg: this.playerRL };
           if (this.guns.gun && !this.interiorId) {
             if (this.guns.aiming || this.guns.ready > 0) { aimPose(me, this.guns.recoil); this.playerYaw = this.camYaw + Math.PI; }
-            else this.playerRA.rotation.x *= 0.4;
+            else { this.playerRA.rotation.x *= 0.4; fist(this.playerRA, 0.8); }
           } else if (this.crime.blocking) { pose(me, 0, false); me.leftArm.rotation.x = me.rightArm.rotation.x = -1.25; }
           else if (this.crime.punchAnim > 0) pose(me, this.crime.punchAnim / 0.3, Math.floor(this.simTime * 2.6) % 2 === 0);
         }

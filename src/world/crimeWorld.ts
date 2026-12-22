@@ -5,7 +5,7 @@ import {
   type ContractId, type CrimeKind, type Pt,
 } from '../systems/crime';
 import { ShotFx, aimPose, buildGun } from './gunplay';
-import { buildHuman, type Human, type Uniform } from './humans';
+import { buildHuman, fist, type Human, type Uniform } from './humans';
 
 /** What the crime layer needs from the city. */
 export interface CrimeHost {
@@ -530,6 +530,7 @@ export class CrimeWorld {
     f.phase += speed * dt * 1.9;
     this.host.gait(f.h, speed > 0.2 ? Math.sin(f.phase) * Math.min(0.85, 0.3 + speed * 0.08) : 0);
     f.swing = Math.max(0, f.swing - dt);
+    if (f.gun?.visible) fist(f.h.rightArm, 0.8);
     if (f.armed && f.mood !== 'down' && (f.role === 'thug' ? f.mood === 'fight' : f.swing > 0 || f.atk < 0.9)) aimPose(f.h, f.swing * 3);
     else if (f.mood === 'fight' && f.role !== 'cop' && d < 7) pose(f.h, f.swing / 0.3, false);
     if (f.mood === 'held') { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = 0.55; }
@@ -993,4 +994,5 @@ export function pose(h: Human, k: number, left: boolean): void {
   low(a, -1.9 + jab * 1.85);
   b.rotation.x = -0.85;
   low(b, -1.9);
+  fist(a, 1); fist(b, 1);
 }

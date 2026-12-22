@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { playSfx } from '../systems/audio';
 import { GUNS, type GunDef, type GunId } from '../systems/crime';
-import type { Human } from './humans';
+import { fist, type Human } from './humans';
 
 const metal = new THREE.MeshStandardMaterial({ color: '#23262c', metalness: 0.75, roughness: 0.35 });
 const grip = new THREE.MeshStandardMaterial({ color: '#15110e', roughness: 0.8 });
@@ -19,7 +19,7 @@ export function buildGun(id: GunId): THREE.Group {
   else { add(0.045, 0.05, 0.72, 0, 0.035, 0.3, metal); add(0.05, 0.045, 0.2, 0, -0.005, 0.34, grip); add(0.045, 0.09, 0.3, 0, -0.02, -0.12, grip); }
   // The forearm hangs down -y, so turn the gun to continue out of the fist
   g.rotation.x = Math.PI / 2;
-  g.position.set(0, -0.3, 0.015);
+  g.position.set(-0.022, -0.335, 0.088);
   return g;
 }
 
@@ -27,8 +27,9 @@ export function aimPose(h: Human, recoil = 0): void {
   const low = (m: THREE.Object3D, r: number): void => { const l = m.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x = r; };
   h.rightArm.rotation.x = -1.47 - recoil * 0.25;
   low(h.rightArm, -0.06);
-  h.leftArm.rotation.x = -1.2;
-  low(h.leftArm, -0.6);
+  h.leftArm.rotation.set(-1.3, 0, 0.62); // the other hand comes across to steady it
+  low(h.leftArm, -0.3);
+  fist(h.rightArm, 0.8); fist(h.leftArm, 0.6);
 }
 
 /** Muzzle flashes, tracers and dust puffs, reused from a small pool. */

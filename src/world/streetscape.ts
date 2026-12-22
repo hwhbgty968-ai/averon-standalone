@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CITY_CELLS, type Cell } from '../systems/cityPlan';
 import { WORLD_FX } from './cinematic';
-import { ELBOW, HIP, KNEE, SHOULDER, crowdGeometry } from './humans';
+import { ELBOW, HIP, KNEE, SHOULDER, buildHuman, crowdGeometry, crowdLook, type Human } from './humans';
 
 const tint = (g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry => {
   const c = new THREE.Color(hex);
@@ -160,9 +160,6 @@ export function frondTexture(): THREE.CanvasTexture {
 interface Spot { x: number; z: number; ry: number; s: number; c: number; taken?: boolean }
 type SpotKind = 'palm' | 'lamp' | 'sedan' | 'suv' | 'furn';
 const PAINT = ['#0d0f12', '#f2f2ee', '#8b9096', '#b01721', '#134a8c', '#e07b1c', '#0f7a78', '#d9b98a', '#3d4148', '#f3c1cf', '#d6d9dc', '#5a1d2a'];
-const TOPS = ['#f4f1ea', '#1c2230', '#e2574c', '#2f8f9d', '#f2b134', '#7c5cbf', '#4a7c4e', '#e99ab0', '#2b5fae', '#111'];
-const LEGS = ['#27364f', '#1b1c20', '#8d7c63', '#5b6470', '#d8cfbd', '#3a2e2a'];
-const SKIN = ['#f0c9a4', '#d9a47a', '#b87a50', '#8a5636', '#5c3822', '#e6b791'];
 
 /** Everything that makes a street feel lived in, drawn only around the player so the cost stays flat. */
 export class Streetscape {
@@ -173,11 +170,14 @@ export class Streetscape {
   private readonly B = 100;
   private poolMat: THREE.MeshBasicMaterial;
   private lampMat: THREE.MeshBasicMaterial;
+  /** Men and women of the distant crowd; whoever comes close is swapped for a full person. */
   private people!: THREE.InstancedMesh;
+  private women!: THREE.InstancedMesh;
+  private close = new Map<number, Human>();
+  private spare = new Map<number, Human[]>();
   private pState: { cell: Cell; t: number; dir: number; sp: number; off: number; x: number; z: number; ry: number; panic: number; gone: number }[] = [];
   private near: Cell[] = [];
   private dummy = new THREE.Object3D();
-  private phase!: THREE.InstancedBufferAttribute;
 
   constructor(private scene: THREE.Scene) {
     let s = 20261;
@@ -268,7 +268,7 @@ export class Streetscape {
       else if (on) { m.userData.full = m.count; m.count = Math.min(m.count, this.nearCount[k] ?? 0); }
       else m.count = m.userData.full;
     }
-    this.people.visible = !on;
+    this.people.visible = this.women.visible = !on;
   }
 
   private mk(name: string, g: THREE.BufferGeometry, m: THREE.Material, n: number, cast: boolean): THREE.InstancedMesh {
@@ -283,21 +283,12 @@ export class Streetscape {
 
   private buildPeople(r: () => number): void {
     const N = 110;
-    const g = crowdGeometry();
-    const m = new THREE.MeshStandardMaterial({ roughness: 0.8 });
-    const col3 = (list: string[]) => {
-      const a = new Float32Array(N * 3);
-      for (let i = 0; i < N; i++) { const c = new THREE.Color(list[Math.floor(r() * list.length)]); a.set([c.r, c.g, c.b], i * 3); }
-      return new THREE.InstancedBufferAttribute(a, 3);
-    };
-    g.setAttribute('iTop', col3(TOPS)); g.setAttribute('iLeg', col3(LEGS)); g.setAttribute('iSkin', col3(SKIN));
-    this.phase = new THREE.InstancedBufferAttribute(new Float32Array(N), 1);
-    g.setAttribute('iPhase', this.phase);
+    const m = new THREE.MeshStandardMaterial({ roughness: 0.8, side: THREE.DoubleSide });
     m.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute float aPart, aLimb, iPhase; attribute vec3 iTop, iLeg, iSkin; varying vec3 vCol;')
+        .replace('#include <common>', '#include <common>\nattribute float aPart, aLimb, iPhase; attribute vec3 iTop, iLeg, iSkin, iHair, aTint; varying vec3 vCol;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
-          vCol = aPart < .5 ? iSkin : aPart < 1.5 ? iTop : aPart < 2.5 ? iLeg : vec3(.035,.028,.025);
+          vCol = (aPart < .5 ? iSkin : aPart < 1.5 ? iTop : aPart < 2.5 ? iLeg : position.y > 1. ? iHair : vec3(.035,.028,.025)) * aTint;
           if (abs(aLimb) > .5) {
             float arm = step(1.5, abs(aLimb)); float piv = mix(${HIP}, ${SHOULDER}, arm); float sw = sin(iPhase) * sign(aLimb) * mix(.5, .42, arm);
             float below = piv - position.y; float knee = mix(${KNEE}, ${ELBOW}, arm);
@@ -307,9 +298,20 @@ export class Streetscape {
           transformed.y += abs(cos(iPhase)) * .025;`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCol;').replace('#include <color_fragment>', 'diffuseColor.rgb *= vCol;');
     };
-    this.people = new THREE.InstancedMesh(g, m, N);
-    this.people.frustumCulled = false; this.people.castShadow = true; this.people.receiveShadow = true; this.people.count = 0;
-    this.scene.add(this.people);
+    const crowd = (fem: number): THREE.InstancedMesh => {
+      const g = crowdGeometry(fem === 1), H = N / 2, put = (name: string, of: (l: ReturnType<typeof crowdLook>) => string): void => {
+        const a = new Float32Array(H * 3), c = new THREE.Color();
+        for (let i = 0; i < H; i++) { c.set(of(crowdLook(i * 2 + fem))); a.set([c.r, c.g, c.b], i * 3); }
+        g.setAttribute(name, new THREE.InstancedBufferAttribute(a, 3));
+      };
+      put('iTop', (l) => l.top); put('iLeg', (l) => l.legs); put('iSkin', (l) => l.skin); put('iHair', (l) => l.hair);
+      const half = new THREE.InstancedBufferAttribute(new Float32Array(H), 1); g.setAttribute('iPhase', half);
+      const im = new THREE.InstancedMesh(g, m, H);
+      im.frustumCulled = false; im.castShadow = true; im.receiveShadow = true; im.count = 0;
+      this.scene.add(im);
+      return im;
+    };
+    this.people = crowd(0); this.women = crowd(1);
     for (let i = 0; i < N; i++) this.pState.push({ cell: CITY_CELLS[0], t: r() * 400, dir: r() < 0.5 ? 1 : -1, sp: 1.15 + r() * 0.7, off: 1.9 + r() * 0.8, x: 1e6, z: 1e6, ry: 0, panic: 0, gone: 0 });
   }
 
@@ -358,14 +360,14 @@ export class Streetscape {
 
   // ---------- Things the player can interact with ----------
   public countPeople(x: number, z: number, r: number): number {
-    if (!this.people.count) return 0;
+    if (!this.walking) return 0;
     let n = 0;
     for (const p of this.pState) if ((p.x - x) ** 2 + (p.z - z) ** 2 < r * r) n++;
     return n;
   }
 
   public eachPerson(f: (x: number, z: number) => void): void {
-    if (this.people.count) for (const p of this.pState) if (p.gone <= 0) f(p.x, p.z);
+    if (this.walking) for (const p of this.pState) if (p.gone <= 0) f(p.x, p.z);
   }
 
   /** Keep a patch of pavement free of lamps, palms and parked cars. */
@@ -452,18 +454,20 @@ export class Streetscape {
     // Streets are busiest at rush hour and nearly empty before dawn
     const h = WORLD_FX.uHour.value;
     const busy = h < 5 ? 0.16 : h < 7 ? 0.4 : h < 9.5 ? 1 : h < 16 ? 0.78 : h < 20 ? 1 : h < 23 ? 0.6 : 0.3;
-    this.people.count = nn ? Math.round(this.pState.length * busy) : 0;
+    this.walking = nn ? Math.round(this.pState.length * busy) : 0;
+    this.people.count = Math.ceil(this.walking / 2); this.women.count = Math.floor(this.walking / 2);
     if (!nn) return;
     for (let i = 0; i < this.pState.length; i++) {
-      if (i >= this.people.count) { this.pState[i].x = this.pState[i].z = 1e6; continue; }
-      const p = this.pState[i];
+      const p = this.pState[i], crowd = i % 2 ? this.women : this.people, slot = i >> 1;
+      if (i >= this.walking) { p.x = p.z = 1e6; this.leave(i); continue; }
       if (Math.abs(p.cell.cx - px) > 270 || Math.abs(p.cell.cz - pz) > 270) p.cell = this.near[(i * 7) % nn];
       if (p.panic > 0) p.panic -= dt;
       if (p.gone > 0) {
         p.gone -= dt;
         p.x = p.z = 1e6;
+        this.leave(i);
         d.position.set(0, -60, 0); d.updateMatrix();
-        this.people.setMatrixAt(i, d.matrix);
+        crowd.setMatrixAt(slot, d.matrix);
         continue;
       }
       p.t += p.dir * p.sp * (p.panic > 0 ? 4 : 1) * dt;
@@ -476,10 +480,37 @@ export class Streetscape {
       else { x = c.cx - w / 2; z = c.cz + h / 2 - (t - 2 * w - h); ry = Math.PI; }
       d.position.set(x, 0.17, z); d.rotation.set(0, p.dir > 0 ? ry : ry + Math.PI, 0); d.scale.setScalar(0.96 + (i % 7) * 0.02); d.updateMatrix();
       p.x = x; p.z = z; p.ry = d.rotation.y;
-      this.people.setMatrixAt(i, d.matrix);
-      this.phase.setX(i, p.t * (p.panic > 0 ? 2.4 : 3.9) * p.dir + i);
+      const ph = p.t * (p.panic > 0 ? 2.4 : 3.9) * p.dir + i, away = Math.hypot(x - px, z - pz);
+      let who = this.close.get(i);
+      if (who ? away > 27 : away < 24 && this.close.size < 14) { if (who) { this.leave(i); who = undefined; } else who = this.meet(i); }
+      if (who) {
+        who.group.position.set(x, 0.17 + Math.abs(Math.cos(ph)) * 0.02, z); who.group.rotation.y = p.ry;
+        const run = p.panic > 0 ? 1.5 : 1, sw = Math.sin(ph) * run, bend = Math.cos(ph) * run;
+        const low = (o: THREE.Object3D, a: number): void => { (o.userData.lower as THREE.Object3D).rotation.x = a; };
+        who.rightLeg.rotation.x = -sw * 0.44; who.leftLeg.rotation.x = sw * 0.44; who.leftArm.rotation.x = -sw * 0.36; who.rightArm.rotation.x = sw * 0.36;
+        low(who.rightLeg, 0.08 + Math.max(0, -bend) * 0.8); low(who.leftLeg, 0.08 + Math.max(0, bend) * 0.8); low(who.leftArm, -0.28 * run - Math.max(0, sw) * 0.25); low(who.rightArm, -0.28 * run - Math.max(0, -sw) * 0.25);
+        d.position.y = -60; d.updateMatrix();
+      }
+      crowd.setMatrixAt(slot, d.matrix);
+      (crowd.geometry.getAttribute('iPhase') as THREE.InstancedBufferAttribute).setX(slot, ph);
     }
-    this.people.instanceMatrix.needsUpdate = true;
-    this.phase.needsUpdate = true;
+    for (const im of [this.people, this.women]) { im.instanceMatrix.needsUpdate = true; im.geometry.getAttribute('iPhase').needsUpdate = true; }
+  }
+
+  private walking = 0;
+  /** Somebody from the crowd comes close: bring out the full person. */
+  private meet(i: number): Human {
+    const id = i % 60, h = this.spare.get(id)?.pop() ?? buildHuman(id, false);
+    h.group.visible = true;
+    if (!h.group.parent) this.scene.add(h.group);
+    this.close.set(i, h);
+    return h;
+  }
+  private leave(i: number): void {
+    const h = this.close.get(i);
+    if (!h) return;
+    h.group.visible = false;
+    this.close.delete(i);
+    const l = this.spare.get(i % 60); if (l) l.push(h); else this.spare.set(i % 60, [h]);
   }
 }
