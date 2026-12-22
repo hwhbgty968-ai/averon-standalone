@@ -268,6 +268,101 @@ export type FacadeStyle = 'glass' | 'stucco' | 'concrete' | 'deco';
  * Facade set: albedo, window glow, and an ORM map that keeps glass mirror-smooth while the wall stays matte.
  * Windows are dark reflective glass by day; the glow map only matters once the lights come on.
  */
+/**
+ * House windows. Top row: four small windows (curtains open, half drawn, blind, dark room). Bottom row: a wide living
+ * room behind floor-to-ceiling glass. The emissive map is the same rooms with the lights on.
+ */
+export function createHomeWindowTextures(): { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture } {
+  const paint = (night: boolean): THREE.CanvasTexture => {
+    const [c, x] = makeCanvas(1024, 512);
+    const room = (l: number, t: number, w: number, h: number, lit: boolean): void => {
+      const g = x.createLinearGradient(0, t, 0, t + h);
+      if (night) {
+        g.addColorStop(0, lit ? '#ffdca0' : '#0b0d14');
+        g.addColorStop(1, lit ? '#b8742e' : '#06070b');
+      } else {
+        g.addColorStop(0, '#46525c');
+        g.addColorStop(1, '#1d2429');
+      }
+      x.fillStyle = g;
+      x.fillRect(l, t, w, h);
+    };
+    const curtain = (l: number, t: number, w: number, h: number, lit: boolean): void => {
+      for (let i = 0; i < w; i += 2) {
+        const f = 0.78 + 0.22 * Math.sin(i * 0.42);
+        const [r, g, b] = night ? (lit ? [224, 158, 92] : [16, 17, 24]) : [206, 200, 188];
+        x.fillStyle = `rgb(${r * f},${g * f},${b * f})`;
+        x.fillRect(l + i, t, 2, h);
+      }
+    };
+    const lamp = (cx: number, base: number, s: number): void => {
+      x.fillStyle = night ? '#3a2412' : '#20262b';
+      x.fillRect(cx - 2 * s, base - 46 * s, 4 * s, 46 * s);
+      x.fillStyle = night ? '#fff6dc' : '#8d8676';
+      x.beginPath();
+      x.moveTo(cx - 12 * s, base - 74 * s);
+      x.lineTo(cx + 12 * s, base - 74 * s);
+      x.lineTo(cx + 20 * s, base - 44 * s);
+      x.lineTo(cx - 20 * s, base - 44 * s);
+      x.fill();
+    };
+    const dark = night ? '#6b3f18' : '#161c20';
+    // 1: open curtains, lamp and a picture
+    room(0, 0, 256, 256, true);
+    x.fillStyle = dark;
+    x.fillRect(96, 60, 66, 48);
+    lamp(176, 256, 1.6);
+    curtain(0, 0, 50, 256, true);
+    curtain(212, 0, 44, 256, true);
+    // 2: half drawn
+    room(256, 0, 256, 256, true);
+    curtain(256, 0, 96, 256, true);
+    curtain(420, 0, 92, 256, true);
+    // 3: blind two thirds down
+    room(512, 0, 256, 256, true);
+    for (let y = 0; y < 164; y += 10) {
+      x.fillStyle = night ? '#d89a55' : '#cfcac0';
+      x.fillRect(512, y, 256, 8);
+      x.fillStyle = night ? '#8a5526' : '#8f8b83';
+      x.fillRect(512, y + 8, 256, 2);
+    }
+    // 4: nobody home
+    room(768, 0, 256, 256, false);
+    curtain(768, 0, 46, 256, false);
+    curtain(980, 0, 44, 256, false);
+    // Living room: sofa, shelves, pictures, lamps
+    room(0, 256, 1024, 256, true);
+    x.fillStyle = dark;
+    x.fillRect(120, 430, 230, 82);
+    x.fillRect(104, 456, 262, 56);
+    x.fillRect(560, 330, 150, 182);
+    for (const px of [170, 250, 830]) x.fillRect(px, 312, 56, 44);
+    x.fillStyle = night ? '#c98a45' : '#59646b';
+    for (let r = 0; r < 4; r++) for (let k = 0; k < 9; k++) x.fillRect(568 + k * 15, 342 + r * 42, 10, 30);
+    lamp(420, 512, 1.7);
+    lamp(900, 512, 1.7);
+    curtain(0, 256, 54, 256, true);
+    curtain(970, 256, 54, 256, true);
+    if (!night) {
+      // Sky caught in the glass
+      for (const [l, t, w, h] of [[0, 0, 256, 256], [256, 0, 256, 256], [512, 0, 256, 256], [768, 0, 256, 256], [0, 256, 1024, 256]]) {
+        const g = x.createLinearGradient(l, t, l + w * 0.35, t + h);
+        g.addColorStop(0, 'rgba(170,205,232,.62)');
+        g.addColorStop(0.45, 'rgba(150,188,216,.26)');
+        g.addColorStop(0.46, 'rgba(150,188,216,.08)');
+        g.addColorStop(1, 'rgba(120,150,170,.04)');
+        x.fillStyle = g;
+        x.fillRect(l, t, w, h);
+      }
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  };
+  return { map: paint(false), emissiveMap: paint(true) };
+}
+
 export function createSkyscraperFacadeTextures(
   seed: number,
   baseHex: string,

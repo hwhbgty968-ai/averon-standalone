@@ -143,8 +143,9 @@ class P {
   tree(x: number, z: number, s = 1, pine = false): void {
     this.cyl(0.22 * s, 0.3 * s, 2.2 * s, x, z, '#5a4330', 0.3, 6);
     if (pine) {
-      this.cone(0.95 * s, 4.2 * s, x, z, '#28573a', 1.9 * s, 7);
-      this.ch.leaves.pine(this.cx + x, 1.5 * s, this.cz + z, 1.9 * s, 4.8 * s, 6, 8, C('#3b7a4c'), seeded(this.cx + x * 3 + z));
+      // Ragged skirts of branches, each dark where the one above shades it: reads as a pine from any distance
+      for (let k = 0; k < 5; k++) this.pineSkirt((1.62 - k * 0.27) * s, (1.75 - k * 0.12) * s, x, (1.35 + k * 0.84) * s, z, k);
+      this.ch.leaves.pine(this.cx + x, 1.2 * s, this.cz + z, 1.95 * s, 4.9 * s, 7, 9, C('#3b7a4c'), seeded(this.cx + x * 3 + z));
     } else {
       const tone = ['#4a8a38', '#3c7a34', '#5a9640'][Math.abs(Math.round(x * 3 + z * 7)) % 3];
       this.leafBlob(1.55 * s, x, 3.7 * s + 0.3, z, tone);
@@ -154,6 +155,26 @@ class P {
       const rnd = seeded(this.cx + x * 3 + z);
       for (const [r, ox, oy, oz, n] of [[1.7, 0, 3.7, 0, 24], [1.28, 0.95, 3.2, 0.4, 11], [1.22, -0.8, 3.3, -0.6, 11]]) this.ch.leaves.clump(new THREE.Vector3(this.cx + x + ox * s, oy * s + 0.3, this.cz + z + oz * s), r * s, n, 1.35 * s, C(tone), mid, rnd);
     }
+  }
+
+  /** One tier of a pine: a cone whose rim is cut into drooping branch tips. */
+  private pineSkirt(r: number, h: number, x: number, y0: number, z: number, k: number): void {
+    const g = new THREE.ConeGeometry(r, h, 16, 1, true);
+    const p = g.getAttribute('position') as THREE.BufferAttribute;
+    const rim = new Float32Array(p.count);
+    for (let i = 0; i < p.count; i++) {
+      if (p.getY(i) > 0) continue;
+      const tip = (i % 17) % 2 === 0;
+      const f = (tip ? 1.06 : 0.6) * (0.92 + 0.16 * Math.sin((i % 17 % 16) * 2.4 + x + k * 1.7));
+      rim[i] = tip ? 1 : 0.35;
+      p.setXYZ(i, p.getX(i) * f, p.getY(i) + (tip ? -0.05 : 0.24) * h, p.getZ(i) * f);
+    }
+    g.computeVertexNormals();
+    this.place(g, x, y0 + h / 2, z, 1, 1, 1, k * 0.7 + x);
+    paint(g, C('#3a7449'));
+    const cc = g.getAttribute('color') as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) { const f = 0.3 + rim[i] * (0.62 + k * 0.07); cc.setXYZ(i, cc.getX(i) * f, cc.getY(i) * f, cc.getZ(i) * f); }
+    this.ch.veg.push(g);
   }
 
   /** Lumpy canopy clump: a sphere pushed in and out so the outline is never a clean ball. */

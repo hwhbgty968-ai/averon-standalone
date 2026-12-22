@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { LeafCards, seeded } from './foliage';
 import { HOME_SITES, type HomeSite } from '../systems/places';
 import { HOUSING } from '../systems/catalogs';
-import { createSkyscraperFacadeTextures } from './textures';
+import { createHomeWindowTextures, createSkyscraperFacadeTextures } from './textures';
 
 const M = (color: string, rough = 0.85, metal = 0): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
 
@@ -16,7 +16,10 @@ interface HomeRec {
 /** The two residential districts: Willow Heights (north) and Coral Bay (south, by the water). */
 export class HomesDistrict {
   private homes: HomeRec[] = [];
-  private glass = new THREE.MeshStandardMaterial({ color: '#8cc3e6', roughness: 0.15, metalness: 0.5, emissive: new THREE.Color('#ffcf80'), emissiveIntensity: 0.0 });
+  private glass = new THREE.MeshStandardMaterial({ ...createHomeWindowTextures(), roughness: 0.12, metalness: 0.15, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.0 });
+  private railing = new THREE.MeshStandardMaterial({ color: '#a9c4cf', roughness: 0.08, metalness: 0.2, transparent: true, opacity: 0.38 });
+  private trim = M('#f3f0e8', 0.6);
+  private darkTrim = M('#2b2f36', 0.5, 0.3);
   public zones: { pos: THREE.Vector3; id: string; name: string }[] = [];
 
   constructor(
@@ -52,13 +55,45 @@ export class HomesDistrict {
     g.add(m);
   }
 
-  private windowsFront(g: THREE.Object3D, w: number, d: number, floors: number, fh: number, cols: number, skipGround = false): void {
+  /**
+   * A real window: glass set back inside a frame, glazing bars and a sill. `y` is its bottom edge and `z` the wall face.
+   * Wide panes look into a living room, small ones each get their own curtains, blinds or dark room.
+   */
+  private window(g: THREE.Object3D, w: number, h: number, x: number, y: number, z: number, wide = false, shutters?: THREE.Material): void {
+    const pane = new THREE.PlaneGeometry(w, h);
+    const uv = pane.getAttribute('uv') as THREE.BufferAttribute;
+    const cell = Math.abs(Math.round(x * 7.3 + y * 5.1 + w * 3)) % 4;
+    for (let i = 0; i < uv.count; i++) {
+      if (wide) uv.setXY(i, 0.004 + uv.getX(i) * 0.992, 0.004 + uv.getY(i) * 0.49);
+      else uv.setXY(i, (cell + 0.01 + uv.getX(i) * 0.98) / 4, 0.504 + uv.getY(i) * 0.492);
+    }
+    const glass = new THREE.Mesh(pane, this.glass);
+    glass.position.set(x, y + h / 2, z + 0.03);
+    glass.receiveShadow = true;
+    g.add(glass);
+    const m = wide ? this.darkTrim : this.trim;
+    const f = 0.12;
+    this.box(g, w + f * 2, f, 0.16, x, y + h, z + 0.08, m);
+    this.box(g, w + f * 2, f, 0.16, x, y - f, z + 0.08, m);
+    for (const s of [-1, 1]) this.box(g, f, h, 0.16, x + s * (w + f) / 2, y, z + 0.08, m);
+    if (wide) {
+      const n = Math.max(2, Math.round(w / 2.4));
+      for (let i = 1; i < n; i++) this.box(g, 0.08, h, 0.1, x - w / 2 + (w / n) * i, y, z + 0.06, m);
+      return;
+    }
+    this.box(g, 0.06, h, 0.07, x, y, z + 0.06, m);
+    this.box(g, w, 0.06, 0.07, x, y + h * 0.62, z + 0.06, m);
+    this.box(g, w + 0.5, 0.1, 0.32, x, y - f - 0.1, z + 0.14, m); // sill
+    if (shutters) for (const s of [-1, 1]) this.box(g, 0.42, h + 0.16, 0.08, x + s * (w / 2 + f + 0.24), y - 0.08, z + 0.05, shutters);
+  }
+
+  private windowsFront(g: THREE.Object3D, w: number, d: number, floors: number, fh: number, cols: number, skipGround = false, shutters?: THREE.Material): void {
     const gw = Math.min(1.7, (w - 2) / cols - 0.7);
     for (let f = skipGround ? 1 : 0; f < floors; f++) {
       for (let c = 0; c < cols; c++) {
         const x = -w / 2 + (w / cols) * (c + 0.5);
         if (f === 0 && Math.abs(x) < 1.6) continue; // door
-        this.box(g, gw, 1.35, 0.12, x, f * fh + 1.2, d / 2 + 0.03, this.glass);
+        this.window(g, gw, 1.5, x, f * fh + 1.1, d / 2, false, shutters);
       }
     }
   }
@@ -202,7 +237,7 @@ export class HomesDistrict {
       this.box(g, site.w, height, site.d, 0, 0, 0, wallMat);
       this.gable(g, site.w, site.d, 3, 0, height, 0, roofMat);
       this.box(g, 1.2, 3, 1.2, site.w / 3, height + 0.8, -2, M('#7a3b2e', 0.9)); // chimney
-      this.windowsFront(g, site.w, site.d, site.floors, fh, 3);
+      this.windowsFront(g, site.w, site.d, site.floors, fh, 3, false, M('#2f4538', 0.7));
       this.box(g, 1.7, 2.6, 0.14, 0, 0, site.d / 2 + 0.05, M('#2b3a55', 0.5));
       this.box(g, 3, 0.2, 2, 0, 3, site.d / 2 + 1, roofMat);
       for (let i = 0; i < 2; i++) this.box(g, 3.2 - i * 0.6, 0.25, 1.4 + i * 0.5, 0, i * 0.22, site.d / 2 + 1.2 + (1 - i) * 0.3, M('#b8b4a8', 0.9));
@@ -216,7 +251,7 @@ export class HomesDistrict {
       const g2 = new THREE.Group();
       g2.position.x = -2.5;
       g.add(g2);
-      this.windowsFront(g2, site.w - 5, site.d, site.floors, fh, 3);
+      this.windowsFront(g2, site.w - 5, site.d, site.floors, fh, 3, false, M('#3d5a78', 0.7));
       this.box(g, 1.7, 2.6, 0.14, -2.5, 0, site.d / 2 + 0.05, M('#27456b', 0.5));
       this.box(g, 5, 0.25, 2.4, -2.5, 3, site.d / 2 + 1.2, roofMat); // porch roof
       for (const px of [-4.8, -0.2]) this.box(g, 0.25, 3, 0.25, px, 0, site.d / 2 + 2.2, M('#f1f5f9', 0.6));
@@ -228,10 +263,10 @@ export class HomesDistrict {
       this.box(g, site.w * 0.62, fh, site.d * 0.8, -site.w * 0.12, POD + fh, -1, wallMat);
       this.box(g, site.w + 1.2, 0.35, site.d + 1.2, 0, POD + fh - 0.05, 0, roofMat);
       this.box(g, site.w * 0.62 + 1.2, 0.35, site.d * 0.8 + 1.2, -site.w * 0.12, POD + fh * 2, -1, roofMat);
-      this.box(g, site.w - 4, fh - 0.8, 0.14, 0, 1.4, site.d / 2 + 0.05, this.glass);
-      this.box(g, site.w * 0.62 - 3, fh - 1, 0.14, -site.w * 0.12, POD + fh + 0.4, site.d * 0.4 - 0.9, this.glass);
+      this.window(g, site.w - 4, fh - 1, 0, 0.6, site.d / 2, true);
+      this.window(g, site.w * 0.62 - 3, fh - 1, -site.w * 0.12, POD + fh + 0.45, site.d * 0.4 - 1, true);
       this.box(g, site.w + 4, 0.15, 3.2, 0, POD + fh + 0.05, site.d / 2 + 1.6, M('#d6d3cd', 0.8)); // balcony slab
-      this.box(g, site.w + 4, 0.9, 0.08, 0, POD + fh + 0.2, site.d / 2 + 3.1, this.glass);
+      this.box(g, site.w + 4, 0.9, 0.08, 0, POD + fh + 0.2, site.d / 2 + 3.1, this.railing).castShadow = false;
       for (let i = 0; i < 2; i++) this.box(g, site.w * 0.4, 0.1, 3 - i * 0.6, 0, i * 0.1, site.d / 2 + 2.4, M('#b9b4a8', 0.9)); // steps
       height = POD + fh * 2;
       this.box(g, 2.2, 2.7, 0.14, 0, POD, site.d / 2 + 0.07, M('#3b2f2a', 0.5));
@@ -240,8 +275,8 @@ export class HomesDistrict {
       this.box(g, site.w * 0.55, fh - 0.2, site.d * 0.75, site.w * 0.12, 0.5 + fh, -1, wallMat);
       this.box(g, site.w + 1.4, 0.3, site.d + 1.4, 0, 0.5 + fh, 0, roofMat);
       this.box(g, site.w * 0.55 + 1.2, 0.3, site.d * 0.75 + 1.2, site.w * 0.12, 0.5 + fh * 2 - 0.2, -1, roofMat);
-      this.box(g, site.w - 4, fh - 0.6, 0.14, 0, 0.9, site.d / 2 + 0.05, this.glass);
-      this.box(g, site.w * 0.55 - 3, fh - 1.2, 0.14, site.w * 0.12, 0.5 + fh + 0.4, site.d * 0.375 - 0.9, this.glass);
+      this.window(g, site.w - 4, fh - 0.9, 0, 0.8, site.d / 2, true);
+      this.window(g, site.w * 0.55 - 3, fh - 1.2, site.w * 0.12, 0.5 + fh + 0.5, site.d * 0.375 - 1, true);
       this.box(g, site.w + 2, 0.25, 6, 0, 0.3, site.d / 2 + 3, M('#a98457', 0.9)); // deck
       this.box(g, 2.2, 2.6, 0.14, -site.w / 2 + 3, 0.5, site.d / 2 + 0.07, M('#3a4a5e', 0.5));
       const umb = new THREE.Mesh(new THREE.ConeGeometry(1.6, 0.8, 10), M('#f97316', 0.8));
@@ -265,7 +300,7 @@ export class HomesDistrict {
         const wg = new THREE.Group();
         wg.position.x = wx;
         g.add(wg);
-        this.windowsFront(wg, site.w * 0.4, site.d - 2, 2, fh, 3);
+        this.windowsFront(wg, site.w * 0.4, site.d - 6, 2, fh, 3, false, M('#4a5b4c', 0.7));
       }
       const g3 = new THREE.Group();
       g.add(g3);
@@ -375,7 +410,7 @@ export class HomesDistrict {
       const ex = site.w / 2 + extW / 2 - 0.2;
       this.box(e, extW, eh, site.d * 0.7, ex, 0, -site.d * 0.1, ext);
       this.box(e, extW + 0.8, 0.3, site.d * 0.7 + 0.8, ex, eh, -site.d * 0.1, M(site.roof, 0.7));
-      this.box(e, extW - 1.6, 1.8, 0.12, ex, 0.7, site.d * 0.25 + 0.0, this.glass);
+      this.window(e, extW - 1.6, 1.8, ex, 0.8, site.d * 0.25, true);
       // Solar panels
       const total = site.style === 'villa' ? 1.1 + fh * 2 : site.style === 'beach' ? 0.5 + fh * 2 : site.floors * fh;
       const panelMat = M('#14284b', 0.3, 0.6);
