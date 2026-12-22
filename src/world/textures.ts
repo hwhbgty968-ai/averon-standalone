@@ -186,71 +186,197 @@ export function createLeafClusterTexture(palette: [string, string, string]): THR
   return tex;
 }
 
+export type FacadeStyle = 'glass' | 'stucco' | 'concrete' | 'deco';
+
+/**
+ * Facade set: albedo, window glow, and an ORM map that keeps glass mirror-smooth while the wall stays matte.
+ * Windows are dark reflective glass by day; the glow map only matters once the lights come on.
+ */
 export function createSkyscraperFacadeTextures(
   seed: number,
   baseHex: string,
   cols = 6,
-  rows = 14
-): { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture } {
-  const [c, ctx] = makeCanvas(256, 512);
-  const [ec, ectx] = makeCanvas(256, 512);
+  rows = 14,
+  style: FacadeStyle = 'glass',
+  allLit = false
+): { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture; ormMap: THREE.CanvasTexture } {
+  const W = 512;
+  const H = 1024;
+  const [c, ctx] = makeCanvas(W, H);
+  const [ec, ectx] = makeCanvas(W, H);
+  const [oc, octx] = makeCanvas(W, H);
+  let s = seed * 7919 + 13;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
 
   ctx.fillStyle = baseHex;
-  ctx.fillRect(0, 0, 256, 512);
-  ectx.fillStyle = '#000000';
-  ectx.fillRect(0, 0, 256, 512);
-
-  const padX = 10;
-  const padY = 11;
-  const cellW = (256 - padX * 2) / cols;
-  const cellH = (512 - padY * 2) / rows;
-
-  // Architectural floor spandrels & vertical mullions
-  ctx.fillStyle = 'rgba(18, 26, 40, 0.55)';
-  for (let r = 0; r <= rows; r++) {
-    ctx.fillRect(0, padY + r * cellH - 2, 256, 4);
-  }
-  ctx.fillStyle = 'rgba(200, 215, 235, 0.16)';
-  for (let col = 0; col <= cols; col++) {
-    ctx.fillRect(padX + col * cellW - 1, 0, 2, 512);
+  ctx.fillRect(0, 0, W, H);
+  octx.fillStyle = 'rgb(255,205,0)'; // wall: rough, non-metal
+  octx.fillRect(0, 0, W, H);
+  ectx.fillStyle = '#000';
+  ectx.fillRect(0, 0, W, H);
+  // Wall grain and vertical weathering
+  for (let i = 0; i < 5200; i++) {
+    ctx.fillStyle = rnd() > 0.5 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.05)';
+    ctx.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 3, 1 + rnd() * 3);
   }
 
+  const cw = W / cols;
+  const ch = H / rows;
+  const g = style === 'glass';
+  const inX = g ? 0.035 : style === 'deco' ? 0.2 : 0.14;
+  const top = g ? 0.06 : 0.2;
+  const hF = g ? 0.74 : style === 'stucco' ? 0.66 : 0.55;
   for (let r = 0; r < rows; r++) {
-    for (let col = 0; col < cols; col++) {
-      const h = ((seed * 73 + r * 29 + col * 47 + (r % 3) * 17) % 100) / 100;
-      const wx = padX + col * cellW + cellW * 0.12;
-      const wy = padY + r * cellH + cellH * 0.16;
-      const ww = cellW * 0.76;
-      const wh = cellH * 0.64;
+    const y0 = r * ch;
+    // Slab edge with a soft shadow under it
+    if (!g) {
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.fillRect(0, y0, W, ch * 0.055);
+      const sh = ctx.createLinearGradient(0, y0 + ch * 0.055, 0, y0 + ch * 0.2);
+      sh.addColorStop(0, 'rgba(0,0,0,0.3)');
+      sh.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = sh;
+      ctx.fillRect(0, y0 + ch * 0.055, W, ch * 0.16);
+    }
+    for (let k = 0; k < cols; k++) {
+      const x = k * cw + cw * inX;
+      const y = y0 + ch * top;
+      const w = cw * (1 - inX * 2);
+      const h = ch * hF;
+      const v = rnd();
+      const gl = ctx.createLinearGradient(x, y, x + w * 0.4, y + h);
+      gl.addColorStop(0, g ? '#4e7088' : '#3a5468');
+      gl.addColorStop(0.5, g ? '#2b4456' : '#1f3240');
+      gl.addColorStop(1, '#14222d');
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.fillRect(x - 2, y - 3, w + 4, h + 5);
+      ctx.fillStyle = gl;
+      ctx.fillRect(x, y, w, h);
+      if (v < 0.42) { // blinds or curtains behind the glass
+        ctx.fillStyle = v < 0.2 ? 'rgba(226,214,190,0.34)' : 'rgba(200,210,220,0.22)';
+        if (v < 0.2) { ctx.fillRect(x, y, w * 0.24, h); ctx.fillRect(x + w * 0.76, y, w * 0.24, h); }
+        else ctx.fillRect(x, y, w, h * (0.2 + v));
+      }
+      ctx.fillStyle = g ? 'rgba(190,205,215,0.5)' : 'rgba(235,235,230,0.75)'; // frame
+      ctx.fillRect(x + w / 2 - 1, y, 2, h);
+      if (!g) { ctx.fillRect(x - 1, y + h, w + 2, 4); ctx.fillRect(x, y + h * 0.3, w, 1.5); }
+      octx.fillStyle = 'rgb(255,22,190)';
+      octx.fillRect(x, y, w, h);
 
-      if (h < 0.52) {
-        const isCool = (seed + r * 5 + col * 3) % 3 === 0;
-        const winGrad = ctx.createLinearGradient(wx, wy, wx, wy + wh);
-        winGrad.addColorStop(0, isCool ? '#d4ecff' : '#ffe8b5');
-        winGrad.addColorStop(1, isCool ? '#7cb6e8' : '#e0a24a');
-        ctx.fillStyle = winGrad;
-        ctx.fillRect(wx, wy, ww, wh);
-
-        ectx.fillStyle = isCool ? '#9ad0ff' : '#ffd27a';
-        ectx.fillRect(wx, wy, ww, wh);
-      } else {
-        const darkGrad = ctx.createLinearGradient(wx, wy, wx, wy + wh);
-        darkGrad.addColorStop(0, '#263c5e');
-        darkGrad.addColorStop(1, '#121d30');
-        ctx.fillStyle = darkGrad;
-        ctx.fillRect(wx, wy, ww, wh);
+      if (allLit || rnd() < 0.38) {
+        const e = ectx.createLinearGradient(x, y, x, y + h);
+        const cool = !allLit && rnd() < 0.25;
+        e.addColorStop(0, allLit ? '#ffffff' : cool ? '#cfe4ff' : '#ffdca0');
+        e.addColorStop(1, allLit ? '#8a8a8a' : cool ? '#5d7ea8' : '#a8662a');
+        ectx.fillStyle = e;
+        ectx.fillRect(x, y, w, h);
+        ectx.fillStyle = 'rgba(0,0,0,0.55)'; // furniture and mullion silhouettes
+        ectx.fillRect(x + w / 2 - 1, y, 2, h);
+        ectx.fillRect(x + w * rnd() * 0.7, y + h * 0.68, w * 0.3, h * 0.32);
+      }
+    }
+    if (style === 'stucco') { // balcony with glass rail
+      const by = y0 + ch * 0.78;
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fillRect(0, by + ch * 0.17, W, ch * 0.06);
+      for (let k = 0; k < cols; k += 2) {
+        ctx.fillStyle = 'rgba(170,205,210,0.8)';
+        ctx.fillRect(k * cw + 6, by, cw - 12, ch * 0.15);
+        ctx.fillStyle = 'rgba(255,255,255,0.9)';
+        ctx.fillRect(k * cw + 4, by - 3, cw - 8, 4);
+        octx.fillStyle = 'rgb(255,40,120)';
+        octx.fillRect(k * cw + 6, by, cw - 12, ch * 0.15);
       }
     }
   }
+  if (style === 'deco') for (let k = 0; k <= cols; k++) { // vertical fins
+    ctx.fillStyle = 'rgba(255,255,255,0.4)';
+    ctx.fillRect(k * cw - 7, 0, 9, H);
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.fillRect(k * cw + 2, 0, 5, H);
+  }
+  if (g) for (let k = 0; k <= cols; k++) {
+    ctx.fillStyle = 'rgba(215,225,232,0.4)';
+    ctx.fillRect(k * cw - 2, 0, 4, H);
+  }
 
-  const map = new THREE.CanvasTexture(c);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 4;
+  const mk = (cv: HTMLCanvasElement, srgb: boolean): THREE.CanvasTexture => {
+    const t = new THREE.CanvasTexture(cv);
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    return t;
+  };
+  return { map: mk(c, true), emissiveMap: mk(ec, true), ormMap: mk(oc, false) };
+}
 
-  const emissiveMap = new THREE.CanvasTexture(ec);
-  emissiveMap.colorSpace = THREE.SRGBColorSpace;
-
-  return { map, emissiveMap };
+/** 20 m wide street: worn asphalt, double yellow centre, dashed lanes, edge lines. Tiles every 24 m along V. */
+export function createStreetTextures(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture; plain: THREE.CanvasTexture } {
+  const S = 1024;
+  let s = 4711;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+  const asphalt = (lines: boolean): HTMLCanvasElement => {
+    const [c, x] = makeCanvas(S, S);
+    x.fillStyle = '#4a4b4f';
+    x.fillRect(0, 0, S, S);
+    for (let i = 0; i < 60000; i++) {
+      const v = 52 + rnd() * 56;
+      x.fillStyle = `rgba(${v},${v},${v + 3},0.55)`;
+      x.fillRect(rnd() * S, rnd() * S, 1 + rnd() * 1.6, 1 + rnd() * 1.6);
+    }
+    for (let i = 0; i < 9; i++) { // repair patches
+      x.fillStyle = `rgba(${rnd() > 0.5 ? '24,25,28' : '110,110,112'},0.2)`;
+      x.fillRect(rnd() * S, rnd() * S, 40 + rnd() * 130, 60 + rnd() * 240);
+    }
+    if (lines) {
+      for (const cx of [0.235, 0.41, 0.59, 0.765]) for (const o of [-0.036, 0.036]) { // tyre-polished tracks
+        const g = x.createLinearGradient((cx + o - 0.022) * S, 0, (cx + o + 0.022) * S, 0);
+        g.addColorStop(0, 'rgba(18,18,21,0)'); g.addColorStop(0.5, 'rgba(18,18,21,0.34)'); g.addColorStop(1, 'rgba(18,18,21,0)');
+        x.fillStyle = g;
+        x.fillRect((cx + o - 0.022) * S, 0, 0.044 * S, S);
+      }
+      x.strokeStyle = 'rgba(20,20,22,0.7)'; // tar-sealed cracks
+      for (let i = 0; i < 9; i++) {
+        x.lineWidth = 1.5 + rnd() * 2;
+        x.beginPath();
+        let px = rnd() * S, py = rnd() * S;
+        x.moveTo(px, py);
+        for (let k = 0; k < 9; k++) { px += (rnd() - 0.5) * 60; py += rnd() * 46; x.lineTo(px, py); }
+        x.stroke();
+      }
+      x.fillStyle = 'rgba(232,178,44,0.95)';
+      x.fillRect(0.4915 * S, 0, 6, S);
+      x.fillRect(0.503 * S, 0, 6, S);
+      x.fillStyle = 'rgba(232,232,226,0.88)';
+      x.fillRect(0.152 * S, 0, 6, S);
+      x.fillRect(0.842 * S, 0, 6, S);
+      for (const lx of [0.322, 0.672]) for (let y = 0; y < 2; y++) x.fillRect(lx * S, y * 512 + 90, 6, 150);
+      for (let i = 0; i < 5000; i++) { // paint wear
+        x.fillStyle = 'rgba(74,75,79,0.7)';
+        x.fillRect(rnd() * S, rnd() * S, 2, 1 + rnd() * 3);
+      }
+    }
+    return c;
+  };
+  const tex = (cv: HTMLCanvasElement, srgb: boolean): THREE.CanvasTexture => {
+    const t = new THREE.CanvasTexture(cv);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 16;
+    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  const [rc, rx] = makeCanvas(256, 256);
+  rx.fillStyle = '#c8c8c8';
+  rx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 16; i++) {
+    const px = rnd() * 256, py = rnd() * 256, r = 14 + rnd() * 34;
+    const g = rx.createRadialGradient(px, py, 2, px, py, r);
+    g.addColorStop(0, 'rgba(70,70,70,0.85)');
+    g.addColorStop(1, 'rgba(120,120,120,0)');
+    rx.fillStyle = g;
+    rx.fillRect(px - r, py - r, r * 2, r * 2);
+  }
+  return { map: tex(asphalt(true), true), roughnessMap: tex(rc, false), plain: tex(asphalt(false), true) };
 }
 
 export function createSignTexture(

@@ -80,6 +80,7 @@ let jobLegKey = '';
 
 function animate(now: number): void {
   requestAnimationFrame(animate);
+  ui.autoTuneGraphics((now - lastTime) / 1000);
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
 

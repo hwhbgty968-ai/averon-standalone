@@ -128,6 +128,17 @@ export class AppUI {
   private speedBadge!: HTMLElement;
   private interactPromptEl!: HTMLButtonElement;
 
+  private gfxPicked = false;
+  private slowSec = 0;
+  /** Steps graphics down one level when the frame rate stays low, unless the player chose a level themselves. */
+  public autoTuneGraphics(frameSec: number): void {
+    if (this.gfxPicked || document.hidden || frameSec > 1) return;
+    this.slowSec = frameSec > 1 / 27 ? this.slowSec + frameSec : Math.max(0, this.slowSec - frameSec * 2);
+    if (this.slowSec < 5 || this.qualityIdx >= 2) return;
+    this.slowSec = 0;
+    this.cycleQuality();
+  }
+
   constructor(root: HTMLElement, store: GameStore, world: CityWorld) {
     this.root = root;
     this.store = store;
@@ -225,7 +236,10 @@ export class AppUI {
       this.gfxBtn.textContent = 'GFX: High';
       this.world.setQuality('High');
     }
-    this.gfxBtn.onclick = () => this.cycleQuality();
+    this.gfxBtn.onclick = () => {
+      this.gfxPicked = true;
+      this.cycleQuality();
+    };
     const wxBtn = document.createElement('button');
     wxBtn.className = 'mini-btn';
     wxBtn.textContent = 'Weather: Clear';

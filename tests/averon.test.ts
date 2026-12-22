@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { computeBuyTotal, computeMaxSharesForBudget, computeSellProceeds } from '../src/systems/catalogs';
 import { CITY_CELLS, CORE, cellAt } from '../src/systems/cityPlan';
+import { timeOfDay } from '../src/world/cinematic';
+import { buildCarGeometry } from '../src/world/streetscape';
 import { GameStore } from '../src/systems/gameStore';
 
 describe('AVERON Standalone Core Economy, Staffing & ASX', () => {
@@ -377,5 +379,27 @@ describe('AVERON city life: venues & consequences', () => {
     expect(new Set(CITY_CELLS.map((c) => c.arch)).size).toBeGreaterThanOrEqual(30);
     const first = CITY_CELLS[10];
     expect(cellAt(first.cx, first.cz)?.id).toBe(first.id);
+  });
+
+  it('daylight blends smoothly around the clock with no sudden jumps', () => {
+    let prev = { ...timeOfDay(0) };
+    for (let t = 0.05; t <= 24; t += 0.05) {
+      const cur = { ...timeOfDay(t) };
+      expect(Math.abs(cur.sunI - prev.sunI)).toBeLessThan(0.35);
+      expect(Math.abs(cur.exp - prev.exp)).toBeLessThan(0.08);
+      expect(Math.abs(cur.night - prev.night)).toBeLessThan(0.08);
+      expect(cur.lightDir.y).toBeGreaterThan(0.2);
+      prev = cur;
+    }
+  });
+
+  it('car meshes are valid and stand on the road', () => {
+    for (const k of ['sedan', 'suv'] as const) {
+      const g = buildCarGeometry(k).body;
+      g.computeBoundingBox();
+      expect(g.boundingBox!.min.y).toBeGreaterThan(-0.02);
+      expect(g.boundingBox!.max.y).toBeLessThan(2);
+      expect(Array.from(g.getAttribute('position').array).every(Number.isFinite)).toBe(true);
+    }
   });
 });

@@ -1,0 +1,383 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { CITY_CELLS, type Cell } from '../systems/cityPlan';
+import { WORLD_FX } from './cinematic';
+
+const tint = (g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry => {
+  const c = new THREE.Color(hex);
+  const n = g.getAttribute('position').count;
+  const a = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) a.set([c.r, c.g, c.b], i * 3);
+  g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  return g;
+};
+
+/** Loft a car body from cross-sections so it has tumblehome and rounded shoulders instead of box sides. */
+function loftBody(sections: [number, number, number, number][], y0: number): THREE.BufferGeometry {
+  // section: z, beltY, halfWidth, noseTuck
+  const ring = 9;
+  const pos: number[] = [];
+  const idx: number[] = [];
+  for (const [z, top, hw] of sections) {
+    const pts: [number, number][] = [[-hw * 0.9, y0], [-hw, y0 + 0.16], [-hw, top - 0.2], [-hw * 0.95, top - 0.05], [0, top + 0.02], [hw * 0.95, top - 0.05], [hw, top - 0.2], [hw, y0 + 0.16], [hw * 0.9, y0]];
+    for (const [x, y] of pts) pos.push(x, y, z);
+  }
+  for (let s = 0; s < sections.length - 1; s++) for (let i = 0; i < ring; i++) {
+    const a = s * ring + i, b = s * ring + ((i + 1) % ring), c = a + ring, d = b + ring;
+    idx.push(a, c, b, b, c, d);
+  }
+  const last = (sections.length - 1) * ring;
+  for (let i = 1; i < ring - 1; i++) { idx.push(0, i, i + 1); idx.push(last, last + i + 1, last + i); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals(); // shared vertices give smooth, curved-looking panels
+  return g.toNonIndexed();
+}
+
+/** Whole car as one mesh. White areas take the instance paint colour; dark areas stay glass, rubber and trim. */
+export function buildCarGeometry(kind: 'sedan' | 'suv'): { body: THREE.BufferGeometry; lights: THREE.BufferGeometry } {
+  const suv = kind === 'suv';
+  const belt = suv ? 1.12 : 0.92;
+  const roof = suv ? 1.84 : 1.42;
+  const parts: THREE.BufferGeometry[] = [];
+  parts.push(tint(loftBody([[-2.3, belt - 0.22, 0.8], [-2.18, belt - 0.02, 0.92], [-1.3, belt, 0.96], [1.12, belt, 0.96], [1.7, belt - 0.12, 0.93], [2.2, belt - 0.24, 0.84], [2.32, belt - 0.4, 0.72]] as unknown as [number, number, number, number][], 0.24), '#ffffff'));
+  const cab = (hw0: number, hw1: number, y0: number, y1: number, zs: number[], hex: string): void => {
+    const [rb, rt, ft, fb] = zs;
+    const v = [[-hw0, y0, rb], [hw0, y0, rb], [hw0, y0, fb], [-hw0, y0, fb], [-hw1, y1, rt], [hw1, y1, rt], [hw1, y1, ft], [-hw1, y1, ft]];
+    const f = [[0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0], [4, 7, 6, 5]];
+    const p: number[] = [];
+    for (const q of f) for (const i of [0, 1, 2, 0, 2, 3]) p.push(...v[q[i]]);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+    g.computeVertexNormals();
+    parts.push(tint(g, hex));
+  };
+  const zs = suv ? [-2.1, -1.8, 0.35, 1.05] : [-1.75, -0.95, 0.15, 1.05];
+  cab(0.86, 0.68, belt - 0.04, roof - 0.05, zs, '#07090c');
+  cab(0.7, 0.66, roof - 0.07, roof, [zs[1] - 0.06, zs[1], zs[2], zs[2] + 0.08], '#ffffff');
+  const add = (g: THREE.BufferGeometry, hex: string): void => {
+    const n = g.index ? g.toNonIndexed() : g;
+    n.deleteAttribute('uv');
+    parts.push(tint(n, hex));
+  };
+  for (const sx of [-0.8, 0.8]) for (const z of [-1.42, 1.42]) {
+    const r = suv ? 0.4 : 0.34;
+    const w = new THREE.CylinderGeometry(r, r, 0.26, 12); w.rotateZ(Math.PI / 2); w.translate(sx * 1.06, r, z); add(w, '#0a0a0b');
+    const h = new THREE.CylinderGeometry(r * 0.62, r * 0.62, 0.28, 8); h.rotateZ(Math.PI / 2); h.translate(sx * 1.06, r, z); add(h, '#8d9298');
+  }
+  for (const sx of [-1, 1]) { const mir = new THREE.BoxGeometry(0.2, 0.13, 0.12); mir.translate(sx * 1.02, belt + 0.06, 0.78); add(mir, '#ffffff'); }
+  const gr = new THREE.BoxGeometry(1.15, 0.2, 0.06); gr.translate(0, 0.42, 2.3); add(gr, '#0b0c0e');
+  const li: THREE.BufferGeometry[] = [];
+  for (const sx of [-0.56, 0.56]) {
+    const f = new THREE.BoxGeometry(0.38, 0.1, 0.06); f.translate(sx, belt - 0.32, 2.27); li.push(tint(f, '#fff4dc'));
+    const b = new THREE.BoxGeometry(0.42, 0.1, 0.05); b.translate(sx, belt - 0.26, -2.3); li.push(tint(b, '#ff1420'));
+  }
+  return { body: mergeGeometries(parts, false)!, lights: mergeGeometries(li, false)! };
+}
+
+function buildPalm(): { trunk: THREE.BufferGeometry; crown: THREE.BufferGeometry } {
+  const H = 9;
+  const curve = (y: number): number => Math.pow(y / H, 2) * 0.9;
+  const trunk = new THREE.CylinderGeometry(0.15, 0.27, H, 7, 8);
+  trunk.translate(0, H / 2, 0);
+  const tp = trunk.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < tp.count; i++) tp.setX(i, tp.getX(i) + curve(tp.getY(i)));
+  trunk.computeVertexNormals();
+  const fr: THREE.BufferGeometry[] = [];
+  const N = 15;
+  for (let k = 0; k < N; k++) {
+    const seg = 5;
+    const g = new THREE.PlaneGeometry(1.5, 3.9, 2, seg);
+    g.translate(0, 1.95, 0);
+    const p = g.getAttribute('position') as THREE.BufferAttribute;
+    const lift = k % 3 === 0 ? 0.95 : k % 3 === 1 ? 0.45 : -0.05;
+    for (let i = 0; i < p.count; i++) {
+      const t = p.getY(i) / 3.9;
+      const x = p.getX(i);
+      const out = 3.7 * t;
+      p.setXYZ(i, x * (0.5 + Math.sin(Math.min(1, t * 1.1) * Math.PI) * 0.6), lift * out * 0.75 - t * t * (2.5 + lift * 1.1) - Math.abs(x) * 0.5, out * 0.92);
+    }
+    g.rotateY((k / N) * Math.PI * 2 + (k % 3) * 0.2);
+    g.translate(curve(H), H, 0);
+    fr.push(g);
+  }
+  const crown = mergeGeometries(fr, false)!;
+  crown.computeVertexNormals();
+  return { trunk, crown };
+}
+
+function frondTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 256;
+  const x = c.getContext('2d')!;
+  for (let i = 0; i < 44; i++) {
+    const y = 250 - i * 5.6;
+    for (const s of [-1, 1]) {
+      const g = 95 + ((i * 37) % 50);
+      x.strokeStyle = `rgb(${g * 0.55 | 0},${g},${g * 0.32 | 0})`;
+      x.lineWidth = 4.2;
+      x.beginPath(); x.moveTo(64, y); x.quadraticCurveTo(64 + s * 30, y - 10, 64 + s * 61, y - 26 + (i % 3) * 3); x.stroke();
+    }
+  }
+  x.strokeStyle = '#8f9a4c'; x.lineWidth = 5; x.beginPath(); x.moveTo(64, 256); x.lineTo(64, 4); x.stroke();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+
+/** Person as one mesh; the legs and arms swing in the vertex shader, so a whole crowd is one draw call. */
+function buildPersonGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const add = (g: THREE.BufferGeometry, part: number, limb: number, x: number, y: number, z = 0): void => {
+    g.translate(x, y, z);
+    const n = g.toNonIndexed();
+    const k = n.getAttribute('position').count;
+    n.setAttribute('aPart', new THREE.Float32BufferAttribute(new Float32Array(k).fill(part), 1));
+    n.setAttribute('aLimb', new THREE.Float32BufferAttribute(new Float32Array(k).fill(limb), 1));
+    n.deleteAttribute('uv');
+    parts.push(n);
+  };
+  // part 0 skin, 1 top, 2 trousers, 3 dark (hair, shoes). limb: signed swing direction; |1| leg, |2| arm
+  const torso = new THREE.CapsuleGeometry(0.19, 0.34, 4, 10); torso.scale(1.12, 1, 0.72); add(torso, 1, 0, 0, 1.2);
+  const hips = new THREE.SphereGeometry(0.19, 10, 6); hips.scale(1, 0.7, 0.8); add(hips, 2, 0, 0, 0.92);
+  add(new THREE.CylinderGeometry(0.055, 0.065, 0.12, 8), 0, 0, 0, 1.53);
+  const head = new THREE.SphereGeometry(0.115, 12, 10); head.scale(0.9, 1.16, 1); add(head, 0, 0, 0, 1.68, 0.01);
+  const hair = new THREE.SphereGeometry(0.125, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55); hair.scale(0.94, 1.12, 1.02); hair.rotateX(-0.35); add(hair, 3, 0, 0, 1.7, -0.012);
+  for (const s of [-1, 1]) {
+    const leg = new THREE.CapsuleGeometry(0.082, 0.62, 3, 8); add(leg, 2, s, s * 0.1, 0.5);
+    const shoe = new THREE.BoxGeometry(0.1, 0.08, 0.26); add(shoe, 3, s, s * 0.1, 0.05, 0.05);
+    const up = new THREE.CapsuleGeometry(0.058, 0.2, 3, 8); add(up, 1, -s * 2, s * 0.255, 1.29);
+    const lo = new THREE.CapsuleGeometry(0.044, 0.34, 3, 8); add(lo, 0, -s * 2, s * 0.262, 0.98);
+  }
+  return mergeGeometries(parts, false)!;
+}
+
+interface Spot { x: number; z: number; ry: number; s: number; c: number }
+type SpotKind = 'palm' | 'lamp' | 'sedan' | 'suv';
+const PAINT = ['#0d0f12', '#f2f2ee', '#8b9096', '#b01721', '#134a8c', '#e07b1c', '#0f7a78', '#d9b98a', '#3d4148', '#f3c1cf', '#d6d9dc', '#5a1d2a'];
+const TOPS = ['#f4f1ea', '#1c2230', '#e2574c', '#2f8f9d', '#f2b134', '#7c5cbf', '#4a7c4e', '#e99ab0', '#2b5fae', '#111'];
+const LEGS = ['#27364f', '#1b1c20', '#8d7c63', '#5b6470', '#d8cfbd', '#3a2e2a'];
+const SKIN = ['#f0c9a4', '#d9a47a', '#b87a50', '#8a5636', '#5c3822', '#e6b791'];
+
+/** Everything that makes a street feel lived in, drawn only around the player so the cost stays flat. */
+export class Streetscape {
+  private buckets = new Map<string, Record<SpotKind, Spot[]>>();
+  private meshes: Record<string, THREE.InstancedMesh> = {};
+  private lastX = 1e9;
+  private lastZ = 1e9;
+  private readonly B = 100;
+  private poolMat: THREE.MeshBasicMaterial;
+  private lampMat: THREE.MeshBasicMaterial;
+  private people!: THREE.InstancedMesh;
+  private pState: { cell: Cell; t: number; dir: number; sp: number; off: number }[] = [];
+  private near: Cell[] = [];
+  private dummy = new THREE.Object3D();
+  private phase!: THREE.InstancedBufferAttribute;
+
+  constructor(private scene: THREE.Scene) {
+    let s = 20261;
+    const r = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+    for (const c of CITY_CELLS) {
+      const palmy = c.district !== 'harbor';
+      const o = 1.35; // distance from the block edge out onto the pavement
+      const sides: [number, number, number, number, number][] = [
+        [c.x0, c.z1 + o, 1, 0, Math.PI], [c.x0, c.z0 - o, 1, 0, 0], [c.x1 + o, c.z0, 0, 1, -Math.PI / 2], [c.x0 - o, c.z0, 0, 1, Math.PI / 2],
+      ];
+      sides.forEach(([sx, sz, ax, az, face], side) => {
+        const len = ax ? c.w : c.d;
+        const n = Math.max(2, Math.floor(len / 13));
+        for (let i = 0; i <= n; i++) {
+          const t = 3 + ((len - 6) * i) / n;
+          const x = sx + ax * t, z = sz + az * t;
+          if (i % 3 === 1) this.put('lamp', { x, z, ry: face, s: 1, c: 0 });
+          else if (palmy || r() < 0.3) this.put('palm', { x: x + (r() - 0.5) * 0.3, z, ry: r() * 6.28, s: 0.8 + r() * 0.5, c: 0 });
+          if (i < n && t > 5 && t < len - 10 && r() < (c.district === 'wild' ? 0.14 : 0.42)) {
+            const k = 3.75; // parked just off the kerb
+            const px = ax ? x + 6 : side === 2 ? c.x1 + k : c.x0 - k;
+            const pz = az ? z + 6 : side === 0 ? c.z1 + k : c.z0 - k;
+            this.put(r() < 0.3 ? 'suv' : 'sedan', { x: px, z: pz, ry: (ax ? Math.PI / 2 : 0) + (r() < 0.5 ? Math.PI : 0), s: 1, c: Math.floor(r() * PAINT.length) });
+          }
+        }
+      });
+    }
+
+    const palm = buildPalm();
+    const bark = new THREE.MeshStandardMaterial({ color: '#a89478', roughness: 0.95 });
+    bark.onBeforeCompile = (sh) => { // ringed leaf scars up the trunk
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vLP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvLP = position;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLP;').replace('#include <color_fragment>', `
+        float rg = fract(vLP.y * 3.4 + sin(vLP.x * 14. + vLP.z * 11.) * .09);
+        diffuseColor.rgb *= (.62 + .5 * smoothstep(0., .35, rg) - .22 * smoothstep(.8, 1., rg)) * (.9 + .2 * fract(sin(floor(vLP.y * 3.4) * 78.2) * 437.5));`);
+    };
+    const leaf = new THREE.MeshStandardMaterial({ map: frondTexture(), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.62, color: '#dfeed2' });
+    leaf.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = WORLD_FX.uTime;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;').replace('#include <begin_vertex>', `#include <begin_vertex>
+        float ph = instanceMatrix[3].x * .13 + instanceMatrix[3].z * .17; float rr = length(position.xz) * .25;
+        transformed.y += sin(uTime * 1.7 + ph + position.x) * .16 * rr; transformed.x += sin(uTime * .9 + ph) * .14 * rr;`);
+    };
+    this.mk('trunk', palm.trunk, bark, 1100, true);
+    this.mk('crown', palm.crown, leaf, 1100, true);
+
+    const pole = mergeGeometries([
+      new THREE.CylinderGeometry(0.07, 0.12, 7.4, 7).translate(0, 3.7, 0),
+      new THREE.CylinderGeometry(0.05, 0.05, 2.6, 6).rotateX(Math.PI / 2).translate(0, 7.35, 1.2),
+      new THREE.BoxGeometry(0.34, 0.12, 0.95).translate(0, 7.36, 2.5),
+    ], false)!;
+    this.mk('pole', pole, new THREE.MeshStandardMaterial({ color: '#2b3036', roughness: 0.45, metalness: 0.7 }), 620, false);
+    this.lampMat = new THREE.MeshBasicMaterial({ color: '#ffd9a0' });
+    this.mk('head', new THREE.BoxGeometry(0.28, 0.05, 0.8).translate(0, 7.28, 2.5), this.lampMat, 620, false);
+    // Warm pool of light on the ground under each lamp: far cheaper than hundreds of real lights
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 128;
+    const x = cv.getContext('2d')!;
+    const g = x.createRadialGradient(64, 64, 2, 64, 64, 64);
+    g.addColorStop(0, 'rgba(255,196,120,0.95)'); g.addColorStop(0.35, 'rgba(255,170,90,0.42)'); g.addColorStop(1, 'rgba(255,150,70,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 128, 128);
+    const pt = new THREE.CanvasTexture(cv);
+    pt.colorSpace = THREE.SRGBColorSpace;
+    this.poolMat = new THREE.MeshBasicMaterial({ map: pt, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8, fog: false });
+    this.mk('pool', new THREE.PlaneGeometry(17, 17).rotateX(-Math.PI / 2).translate(0, 0.37, 3), this.poolMat, 620, false).receiveShadow = false;
+
+    const carMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.6, side: THREE.DoubleSide });
+    for (const k of ['sedan', 'suv'] as const) this.mk(k, buildCarGeometry(k).body, carMat, 420, true);
+    this.buildPeople(r);
+  }
+
+  private put(k: SpotKind, s: Spot): void {
+    const key = `${Math.floor(s.x / this.B)},${Math.floor(s.z / this.B)}`;
+    let b = this.buckets.get(key);
+    if (!b) this.buckets.set(key, (b = { palm: [], lamp: [], sedan: [], suv: [] }));
+    b[k].push(s);
+  }
+
+  private nearCount: Record<string, number> = {};
+
+  /** Ambient-occlusion pass: skip soft/animated things and only draw what is close enough to matter. */
+  public setDepthPass(on: boolean): void {
+    for (const k of Object.keys(this.meshes)) {
+      const m = this.meshes[k];
+      if (k === 'crown' || k === 'pool' || k === 'head') m.visible = !on && (k !== 'pool' || this.poolMat.opacity > 0.01);
+      else if (on) { m.userData.full = m.count; m.count = Math.min(m.count, this.nearCount[k] ?? 0); }
+      else m.count = m.userData.full;
+    }
+    this.people.visible = !on;
+  }
+
+  private mk(name: string, g: THREE.BufferGeometry, m: THREE.Material, n: number, cast: boolean): THREE.InstancedMesh {
+    const im = new THREE.InstancedMesh(g, m, n);
+    im.count = 0; im.frustumCulled = false; im.castShadow = cast; im.receiveShadow = true;
+    // The shadow map only covers ~125 m, so only the nearest instances are drawn into it
+    im.onBeforeShadow = () => { im.userData.sh = im.count; im.count = Math.min(im.count, this.nearCount[name] ?? 0); };
+    im.onAfterShadow = () => { im.count = im.userData.sh; };
+    this.scene.add(im);
+    return (this.meshes[name] = im);
+  }
+
+  private buildPeople(r: () => number): void {
+    const N = 110;
+    const g = buildPersonGeometry();
+    const m = new THREE.MeshStandardMaterial({ roughness: 0.8 });
+    const col3 = (list: string[]) => {
+      const a = new Float32Array(N * 3);
+      for (let i = 0; i < N; i++) { const c = new THREE.Color(list[Math.floor(r() * list.length)]); a.set([c.r, c.g, c.b], i * 3); }
+      return new THREE.InstancedBufferAttribute(a, 3);
+    };
+    g.setAttribute('iTop', col3(TOPS)); g.setAttribute('iLeg', col3(LEGS)); g.setAttribute('iSkin', col3(SKIN));
+    this.phase = new THREE.InstancedBufferAttribute(new Float32Array(N), 1);
+    g.setAttribute('iPhase', this.phase);
+    m.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nattribute float aPart, aLimb, iPhase; attribute vec3 iTop, iLeg, iSkin; varying vec3 vCol;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>
+          vCol = aPart < .5 ? iSkin : aPart < 1.5 ? iTop : aPart < 2.5 ? iLeg : vec3(.035,.028,.025);
+          if (abs(aLimb) > .5) {
+            float arm = step(1.5, abs(aLimb)); float piv = mix(.9, 1.42, arm); float sw = sin(iPhase) * sign(aLimb) * mix(.5, .42, arm);
+            float below = piv - position.y; float knee = mix(.42, .34, arm);
+            float bend = max(0., below - knee) * mix(max(0., -cos(iPhase) * sign(aLimb)) * .9, -.5, arm);
+            transformed.y = piv - below * cos(sw); transformed.z += below * sin(sw) - bend;
+          }
+          transformed.y += abs(cos(iPhase)) * .025;`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vCol;').replace('#include <color_fragment>', 'diffuseColor.rgb *= vCol;');
+    };
+    this.people = new THREE.InstancedMesh(g, m, N);
+    this.people.frustumCulled = false; this.people.castShadow = true; this.people.receiveShadow = true; this.people.count = 0;
+    this.scene.add(this.people);
+    for (let i = 0; i < N; i++) this.pState.push({ cell: CITY_CELLS[0], t: r() * 400, dir: r() < 0.5 ? 1 : -1, sp: 1.15 + r() * 0.7, off: 1.9 + r() * 0.8 });
+  }
+
+  private rebuild(px: number, pz: number): void {
+    const R = 430;
+    const counts: Record<string, number> = { trunk: 0, crown: 0, pole: 0, head: 0, pool: 0, sedan: 0, suv: 0 };
+    const d = this.dummy;
+    const col = new THREE.Color();
+    const list: Record<SpotKind, [number, Spot][]> = { palm: [], lamp: [], sedan: [], suv: [] };
+    const b0 = Math.floor((px - R) / this.B), b1 = Math.floor((px + R) / this.B), c0 = Math.floor((pz - R) / this.B), c1 = Math.floor((pz + R) / this.B);
+    for (let i = b0; i <= b1; i++) for (let j = c0; j <= c1; j++) {
+      const b = this.buckets.get(`${i},${j}`);
+      if (!b) continue;
+      for (const k of ['palm', 'lamp', 'sedan', 'suv'] as const) for (const s of b[k]) {
+        const q = (s.x - px) ** 2 + (s.z - pz) ** 2;
+        if (q < (k === 'sedan' || k === 'suv' ? 240 * 240 : R * R)) list[k].push([q, s]);
+      }
+    }
+    const place = (mesh: string, s: Spot, y: number): number => {
+      const m = this.meshes[mesh];
+      const n = counts[mesh];
+      if (n >= m.instanceMatrix.count) return -1;
+      d.position.set(s.x, y, s.z); d.rotation.set(0, s.ry, 0); d.scale.setScalar(s.s); d.updateMatrix();
+      m.setMatrixAt(n, d.matrix);
+      counts[mesh] = n + 1;
+      return n;
+    };
+    for (const k of ['palm', 'lamp', 'sedan', 'suv'] as const) {
+      list[k].sort((a, b) => a[0] - b[0]);
+      const nr = list[k].filter((e) => e[0] < 150 * 150).length;
+      for (const m of k === 'palm' ? ['trunk', 'crown'] : k === 'lamp' ? ['pole'] : [k]) this.nearCount[m] = nr;
+      for (const [, s] of list[k]) {
+        if (k === 'palm') { place('trunk', s, 0.15); place('crown', s, 0.15); }
+        else if (k === 'lamp') { place('pole', s, 0.15); place('head', s, 0.15); place('pool', s, 0); }
+        else { const n = place(k, s, 0.07); if (n >= 0) this.meshes[k].setColorAt(n, col.set(PAINT[s.c])); }
+      }
+    }
+    for (const k of Object.keys(counts)) {
+      const m = this.meshes[k];
+      m.count = counts[k]; m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    }
+    this.near = CITY_CELLS.filter((c) => c.district !== 'wild' || (c.cx + c.cz) % 2 < 1).filter((c) => Math.hypot(c.cx - px, c.cz - pz) < 210);
+  }
+
+  public update(dt: number, px: number, pz: number, night: number): void {
+    if (Math.abs(px - this.lastX) + Math.abs(pz - this.lastZ) > 24) {
+      this.lastX = px; this.lastZ = pz;
+      this.rebuild(px, pz);
+    }
+    const on = Math.min(1, Math.max(0, night * 1.6));
+    this.poolMat.opacity = on * 0.5;
+    this.meshes.pool.visible = on > 0.01;
+    this.lampMat.color.setRGB(0.35 + on * 5, 0.33 + on * 3.4, 0.3 + on * 1.7);
+    const d = this.dummy;
+    const nn = this.near.length;
+    this.people.count = nn ? this.pState.length : 0;
+    if (!nn) return;
+    for (let i = 0; i < this.pState.length; i++) {
+      const p = this.pState[i];
+      if (Math.abs(p.cell.cx - px) > 270 || Math.abs(p.cell.cz - pz) > 270) p.cell = this.near[(i * 7) % nn];
+      p.t += p.dir * p.sp * dt;
+      const c = p.cell, w = c.w + p.off * 2, h = c.d + p.off * 2, per = 2 * (w + h);
+      const t = ((p.t % per) + per) % per;
+      let x: number, z: number, ry: number;
+      if (t < w) { x = c.cx - w / 2 + t; z = c.cz - h / 2; ry = Math.PI / 2; }
+      else if (t < w + h) { x = c.cx + w / 2; z = c.cz - h / 2 + t - w; ry = 0; }
+      else if (t < 2 * w + h) { x = c.cx + w / 2 - (t - w - h); z = c.cz + h / 2; ry = -Math.PI / 2; }
+      else { x = c.cx - w / 2; z = c.cz + h / 2 - (t - 2 * w - h); ry = Math.PI; }
+      d.position.set(x, 0.17, z); d.rotation.set(0, p.dir > 0 ? ry : ry + Math.PI, 0); d.scale.setScalar(0.96 + (i % 7) * 0.02); d.updateMatrix();
+      this.people.setMatrixAt(i, d.matrix);
+      this.phase.setX(i, p.t * 3.9 * p.dir + i);
+    }
+    this.people.instanceMatrix.needsUpdate = true;
+    this.phase.needsUpdate = true;
+  }
+}

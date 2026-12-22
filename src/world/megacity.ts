@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CITY_CELLS, CORE, LINES, ROAD_W, WORLD_BOUNDS, type ArchId, type Cell } from '../systems/cityPlan';
-import { createSkyscraperFacadeTextures } from './textures';
+import { createSkyscraperFacadeTextures, createStreetTextures, type FacadeStyle } from './textures';
+import { WORLD_FX, addSurfaceDetail, addWindowScatter, createWaterMaterial, createWaterNormalTexture } from './cinematic';
+import { Streetscape, buildCarGeometry } from './streetscape';
 
 type List = THREE.BufferGeometry[];
 
@@ -25,8 +27,7 @@ function paint(g: THREE.BufferGeometry, col: THREE.Color): void {
   const pos = g.getAttribute('position');
   const arr = new Float32Array(pos.count * 3);
   for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i);
-    const sh = 0.8 + 0.2 * Math.min(1, Math.max(0, y / 9));
+    const sh = 1;
     arr[i * 3] = col.r * sh;
     arr[i * 3 + 1] = col.g * sh;
     arr[i * 3 + 2] = col.b * sh;
@@ -37,12 +38,15 @@ function paint(g: THREE.BufferGeometry, col: THREE.Color): void {
 /** Collects merged-geometry pieces per material for one chunk of the city. */
 class Chunk {
   solid: List = [];
+  /** Trees: kept apart so far-away foliage can be skipped. */
+  veg: List = [];
   fac: List[] = [[], [], [], []];
   glow: List = [];
   water: List = [];
 }
 
-const FAC_COLORS = ['#8c97a8', '#a89886', '#6f8aa5', '#b7b3a6'];
+const FAC_COLORS = ['#93a4ae', '#eebfa8', '#e9e6dc', '#a5cfc4'];
+const FAC_STYLES: FacadeStyle[] = ['glass', 'stucco', 'concrete', 'deco'];
 
 class P {
   constructor(public ch: Chunk, public cx: number, public cz: number, public colliders: THREE.Box3[]) {}
@@ -138,8 +142,29 @@ class P {
     if (pine) {
       this.cone(1.7 * s, 4.4 * s, x, z, '#2f6a3a', 2.0 * s, 7);
     } else {
-      this.sph(1.8 * s, x, 3.6 * s + 0.3, z, '#3f7d3c', 0.9);
+      const tone = ['#4a8a38', '#3c7a34', '#5a9640'][Math.abs(Math.round(x * 3 + z * 7)) % 3];
+      this.leafBlob(1.55 * s, x, 3.7 * s + 0.3, z, tone);
+      this.leafBlob(1.15 * s, x + 0.95 * s, 3.2 * s + 0.3, z + 0.4 * s, tone);
+      this.leafBlob(1.1 * s, x - 0.8 * s, 3.3 * s + 0.3, z - 0.6 * s, tone);
     }
+  }
+
+  /** Lumpy canopy clump: a sphere pushed in and out so the outline is never a clean ball. */
+  leafBlob(r: number, x: number, y: number, z: number, col: string): void {
+    const g = new THREE.SphereGeometry(r, 8, 6);
+    const p = g.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) {
+      const a = p.getX(i), b = p.getY(i), c = p.getZ(i);
+      const k = 1 + 0.2 * Math.sin(a * 5.1 / r + x) * Math.sin(b * 4.3 / r + z) + 0.14 * Math.sin(c * 7.7 / r + x + b * 3);
+      p.setXYZ(i, a * k, b * k * 0.86, c * k);
+    }
+    g.computeVertexNormals();
+    this.place(g, x, y, z);
+    paint(g, C(col));
+    // light top, dark underside
+    const cc = g.getAttribute('color') as THREE.BufferAttribute;
+    for (let i = 0; i < p.count; i++) { const f = 0.55 + 0.6 * Math.min(1, Math.max(0, (p.getY(i) - y) / r + 0.6) / 1.4); cc.setXYZ(i, cc.getX(i) * f, cc.getY(i) * f, cc.getZ(i) * f); }
+    this.ch.veg.push(g);
   }
 
   solidRect(x: number, z: number, w: number, d: number, h: number): void {
@@ -660,15 +685,15 @@ export function buildMegaCity(
   scene: THREE.Scene,
   windowMats: THREE.MeshStandardMaterial[],
   colliders: THREE.Box3[]
-): { rects: { x: number; z: number; w: number; d: number; district: string }[]; update: (dt: number, px: number, pz: number) => void } {
-  const solidMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.04, side: THREE.DoubleSide });
+): { rects: { x: number; z: number; w: number; d: number; district: string }[]; update: (dt: number, px: number, pz: number) => void; street: Streetscape } {
+  const solidMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.02, side: THREE.DoubleSide });
+  addSurfaceDetail(solidMat);
   const glowMat = new THREE.MeshStandardMaterial({ color: '#ffd9a0', emissive: '#ffb865', emissiveIntensity: 0.9, roughness: 0.3 });
-  const waterMat = new THREE.MeshStandardMaterial({ color: '#2f8fbf', roughness: 0.08, metalness: 0.35 });
+  const waterMat = createWaterMaterial('#1a8fa6', createWaterNormalTexture(128), 5);
   const facMats = FAC_COLORS.map((hex, i) => {
-    const { map, emissiveMap } = createSkyscraperFacadeTextures(500 + i * 17, hex, 4, 8);
-    map.wrapS = map.wrapT = THREE.RepeatWrapping;
-    emissiveMap.wrapS = emissiveMap.wrapT = THREE.RepeatWrapping;
-    const m = new THREE.MeshStandardMaterial({ map, emissiveMap, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.6, roughness: 0.35, metalness: 0.3 });
+    const { map, emissiveMap, ormMap } = createSkyscraperFacadeTextures(500 + i * 17, hex, 4, 8, FAC_STYLES[i], true);
+    const m = new THREE.MeshStandardMaterial({ map, emissiveMap, roughnessMap: ormMap, metalnessMap: ormMap, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.6, roughness: 1, metalness: 1, envMapIntensity: 1.35 });
+    addWindowScatter(m, 4, 8);
     windowMats.push(m);
     return m;
   });
@@ -690,6 +715,11 @@ export function buildMegaCity(
     g.translate(cell.cx, 0.15, cell.cz);
     paint(g, C(GROUND[cell.district]));
     ch.solid.push(g);
+    {
+      const wk = 2.75;
+      for (const [w, d, ox, oz] of [[cell.w + wk * 2, wk, 0, cell.d / 2 + wk / 2], [cell.w + wk * 2, wk, 0, -cell.d / 2 - wk / 2], [wk, cell.d, cell.w / 2 + wk / 2, 0], [wk, cell.d, -cell.w / 2 - wk / 2, 0]]) p.box(w, 0.17, d, ox, oz, '#c3bcae', 0);
+      for (const [w, d, ox, oz] of [[cell.w + wk * 2 + 0.3, 0.3, 0, cell.d / 2 + wk], [cell.w + wk * 2 + 0.3, 0.3, 0, -cell.d / 2 - wk], [0.3, cell.d + wk * 2, cell.w / 2 + wk, 0], [0.3, cell.d + wk * 2, -cell.w / 2 - wk, 0]]) p.box(w, 0.2, d, ox, oz, '#e2ddd2', 0);
+    }
     let s = cell.seed;
     const rnd = () => {
       s = (s * 16807) % 2147483647;
@@ -700,23 +730,29 @@ export function buildMegaCity(
   }
 
   // Roads and lane dashes and street lamps, outside the old core
-  const roadMat = new THREE.MeshStandardMaterial({ color: '#2a2e37', roughness: 0.9 });
-  const dashMat = new THREE.MeshBasicMaterial({ color: '#d8dbe0' });
+  const st = createStreetTextures();
+  const roadMat = new THREE.MeshStandardMaterial({ map: st.map, roughnessMap: st.roughnessMap, bumpMap: st.map, bumpScale: 0.6, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const plainMat = new THREE.MeshStandardMaterial({ map: st.plain, roughnessMap: st.roughnessMap, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+  const paintMat = new THREE.MeshStandardMaterial({ color: '#dcdcd6', roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -8 });
   const roads: THREE.BufferGeometry[] = [];
-  const dashes: THREE.BufferGeometry[] = [];
+  const junctions: THREE.BufferGeometry[] = [];
+  const stripes: THREE.BufferGeometry[] = [];
   const lamps = new Chunk();
+  const flat = (w: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry => {
+    const g = new THREE.PlaneGeometry(w, d);
+    g.rotateX(-Math.PI / 2);
+    g.translate(x, y, z);
+    return g;
+  };
   const addStrip = (x0: number, x1: number, z0: number, z1: number, horizontal: boolean) => {
     const w = x1 - x0;
     const d = z1 - z0;
     if (w <= 0 || d <= 0) return;
-    const g = new THREE.PlaneGeometry(w, d);
-    g.rotateX(-Math.PI / 2);
-    g.translate((x0 + x1) / 2, 0.05, (z0 + z1) / 2);
+    const g = flat(w, d, (x0 + x1) / 2, horizontal ? 0.055 : 0.05, (z0 + z1) / 2);
+    const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+    const len = (horizontal ? w : d) / 24;
+    for (let i = 0; i < 4; i++) horizontal ? uv.setXY(i, uv.getY(i), uv.getX(i) * len) : uv.setXY(i, uv.getX(i), uv.getY(i) * len);
     roads.push(g);
-    const dg = new THREE.PlaneGeometry(horizontal ? w : 0.35, horizontal ? 0.35 : d);
-    dg.rotateX(-Math.PI / 2);
-    dg.translate((x0 + x1) / 2, 0.08, (z0 + z1) / 2);
-    dashes.push(dg);
   };
   const { xs, zs } = LINES;
   const north = CORE.z0 - 4; // vertical roads start north of the core
@@ -742,42 +778,62 @@ export function buildMegaCity(
   for (const x of xs) for (const z of zs) {
     if (x < minX || x > maxX || z < minZ) continue;
     if (x > CORE.x0 - 12 && x < CORE.x1 + 12 && z > CORE.z0 - 12) continue;
-    lampP.cyl(0.14, 0.18, 7, x + 11, z + 11, '#3a3f48', 0.05, 6);
-    lampP.glowSph(0.38, x + 11, 7.4, z + 11);
+    junctions.push(flat(ROAD_W, ROAD_W, x, 0.065, z));
+    for (let k = -3; k <= 3; k++) for (const s of [-1, 1]) {
+      stripes.push(flat(0.7, 3, x + k * 1.9, 0.07, z + s * 12.4), flat(3, 0.7, x + s * 12.4, 0.07, z + k * 1.9));
+    }
+    // signal mast on one corner
+    lampP.cyl(0.1, 0.14, 6.4, x + 8.4, z + 8.4, '#23272d', 0.05, 7);
+    lampP.box(6, 0.14, 0.14, x + 5.6, z + 8.4, '#23272d', 6.2);
+    lampP.box(0.42, 1.15, 0.36, x + 3, z + 8.4, '#15181c', 5.1);
   }
   const roadsMesh = new THREE.Mesh(mergeGeometries(roads, false)!, roadMat);
   roadsMesh.receiveShadow = true;
   scene.add(roadsMesh);
-  scene.add(new THREE.Mesh(mergeGeometries(dashes, false)!, dashMat));
+  for (const [l, m] of [[junctions, plainMat], [stripes, paintMat]] as const) {
+    const jm = new THREE.Mesh(mergeGeometries(l, false)!, m);
+    jm.receiveShadow = true;
+    scene.add(jm);
+  }
   {
     const sg = mergeGeometries(lamps.solid, false);
     if (sg) scene.add(new THREE.Mesh(sg, solidMat));
-    const gg = mergeGeometries(lamps.glow, false);
+    const gg = lamps.glow.length ? mergeGeometries(lamps.glow, false) : null;
     if (gg) scene.add(new THREE.Mesh(gg, glowMat));
   }
 
+  const veg: { m: THREE.Mesh; x: number; z: number }[] = [];
   for (const ch of chunks.values()) {
-    const add = (list: List, mat: THREE.Material, shadow = false) => {
-      if (!list.length) return;
+    const add = (list: List, mat: THREE.Material, shadow = false): THREE.Mesh | null => {
+      if (!list.length) return null;
       const merged = mergeGeometries(list, false);
       list.forEach((g) => g.dispose());
-      if (!merged) return;
+      if (!merged) return null;
       const m = new THREE.Mesh(merged, mat);
       m.castShadow = shadow;
       m.receiveShadow = true;
       scene.add(m);
+      return m;
     };
-    add(ch.solid, solidMat);
-    ch.fac.forEach((l, i) => add(l, facMats[i]));
+    add(ch.solid, solidMat, true);
+    const v = add(ch.veg, solidMat, true);
+    if (v) {
+      v.geometry.computeBoundingSphere();
+      veg.push({ m: v, x: v.geometry.boundingSphere!.center.x, z: v.geometry.boundingSphere!.center.z });
+    }
+    ch.fac.forEach((l, i) => add(l, facMats[i], true));
     add(ch.glow, glowMat);
     add(ch.water, waterMat);
   }
 
   // Ambient traffic on the outer roads (instanced, cosmetic)
-  const carGeo = new THREE.BoxGeometry(1.9, 1.3, 4.3);
-  carGeo.translate(0, 0.75, 0);
+  const car = buildCarGeometry('sedan');
   const COUNT = 260;
-  const cars = new THREE.InstancedMesh(carGeo, new THREE.MeshStandardMaterial({ roughness: 0.4, metalness: 0.5 }), COUNT);
+  const cars = new THREE.InstancedMesh(car.body, new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.5 }), COUNT);
+  const lightMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  const carLights = new THREE.InstancedMesh(car.lights, lightMat, COUNT);
+  carLights.frustumCulled = false;
+  scene.add(carLights);
   const palette = ['#c0392b', '#2c3e50', '#f1f5f9', '#d4ac0d', '#1f618d', '#4a4f59', '#1e8449'];
   type Lane = { vertical: boolean; fixed: number; t: number; speed: number; len0: number; len1: number };
   const lanes: Lane[] = [];
@@ -791,7 +847,7 @@ export function buildMegaCity(
     const roadsList = vertical ? xs.filter((x) => x >= minX && x <= maxX) : zs.filter((z) => z < CORE.z0 && z >= minZ);
     const line = roadsList[Math.floor(rr() * roadsList.length)];
     const dir = rr() > 0.5 ? 1 : -1;
-    const laneOffset = dir * 3.2;
+    const laneOffset = (vertical ? -dir : dir) * (rr() > 0.6 ? 5.2 : 1.8);
     const len0 = vertical ? minZ + 20 : minX + 20;
     const len1 = vertical ? (line > CORE.x0 && line < CORE.x1 ? north - 10 : 60) : maxX - 20;
     lanes.push({ vertical, fixed: line + laneOffset, t: len0 + rr() * (len1 - len0), speed: dir * (14 + rr() * 12), len0, len1 });
@@ -800,7 +856,12 @@ export function buildMegaCity(
   cars.frustumCulled = false;
   scene.add(cars);
   const dummy = new THREE.Object3D();
+  const street = new Streetscape(scene);
   const update = (dt: number, px: number, pz: number): void => {
+    for (const v of veg) v.m.visible = Math.hypot(v.x - px, v.z - pz) < 850;
+    street.update(dt, px, pz, WORLD_FX.uNight.value);
+    lightMat.color.setScalar(0.55 + WORLD_FX.uNight.value * 5);
+    roadMat.roughness = plainMat.roughness = 1 - WORLD_FX.uWet.value * 0.72;
     for (let i = 0; i < COUNT; i++) {
       const l = lanes[i];
       l.t += l.speed * dt;
@@ -816,8 +877,10 @@ export function buildMegaCity(
       }
       dummy.updateMatrix();
       cars.setMatrixAt(i, dummy.matrix);
+      carLights.setMatrixAt(i, dummy.matrix);
     }
     cars.instanceMatrix.needsUpdate = true;
+    carLights.instanceMatrix.needsUpdate = true;
   };
-  return { rects, update };
+  return { rects, update, street };
 }

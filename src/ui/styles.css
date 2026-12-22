@@ -454,3 +454,45 @@ html, body {
 .chat-chip { background: #0f172a; border: 1px solid #334155; color: #cbd5e1; border-radius: 14px; padding: 4px 10px; font-size: 11.5px; cursor: pointer; }
 .chat-form { display: flex; gap: 6px; }
 .chat-form input { flex: 1; padding: 9px 10px; border-radius: 8px; border: 1px solid #334155; background: #0b1220; color: #e2e8f0; }
+
+
+/* ---------- Cinematic HUD: the world fills the screen, the interface stays at the edges ---------- */
+:root { --hot: linear-gradient(92deg, #ff5fa2, #ff9a5c 70%, #ffd27a); --ink: 0 1px 2px rgba(0,0,0,.9), 0 2px 12px rgba(0,0,0,.55); }
+.hud-top-bar { left: auto; right: 18px; top: 12px; transform: none; display: grid; grid-template-columns: auto auto auto; justify-items: end; gap: 0 14px; padding: 0; background: none; border: 0; box-shadow: none; backdrop-filter: none; }
+.stat-tile { min-width: 0; padding: 0; background: none; border: 0; text-align: right; }
+.stat-bar { display: none; }
+.stat-tile:first-child { grid-column: 1 / -1; }
+.stat-tile:first-child .stat-label { display: none; }
+.stat-tile:first-child .stat-val { font-size: 34px; font-weight: 900; font-style: italic; letter-spacing: -.02em; line-height: 1.05; background: var(--hot); -webkit-background-clip: text; background-clip: text; color: transparent !important; filter: drop-shadow(0 2px 4px rgba(0,0,0,.75)); }
+.stat-label { font-size: 9px; color: #f3e9e6; text-shadow: var(--ink); opacity: .8; }
+.stat-tile:not(:first-child) .stat-val { font-size: 13px; color: #fff !important; text-shadow: var(--ink); }
+.world-pill { left: auto; right: 18px; top: 84px; transform: none; padding: 0; background: none; border: 0; backdrop-filter: none; color: #ffe9d6; text-shadow: var(--ink); }
+.top-right-btns { top: 106px; right: 18px; gap: 6px; opacity: .72; transition: opacity .2s; }
+.top-right-btns:hover { opacity: 1; }
+.hud-btn, .hud-btn.primary { padding: 5px 10px; font-size: 11px; border-radius: 6px; background: rgba(14,12,22,.5); border: 1px solid rgba(255,255,255,.16); color: #fff; }
+.toast-stack { top: 142px; right: 18px; }
+.toast { background: rgba(16,13,24,.82); border-left: 3px solid #ff7f8f; border-radius: 6px; backdrop-filter: blur(8px); }
+.bottom-dock { bottom: 14px; padding: 4px; gap: 2px; background: rgba(14,12,22,.42); border: 0; border-radius: 10px; box-shadow: none; opacity: .62; transition: opacity .2s; }
+.bottom-dock:hover { opacity: 1; background: rgba(14,12,22,.8); }
+.dock-btn { padding: 6px 9px; font-size: 11px; white-space: nowrap; background: none; border-radius: 7px; color: #fff; }
+.dock-btn:hover { background: rgba(255,255,255,.14); border-color: transparent; }
+.dock-btn.active { background: var(--hot); color: #1c0d14; }
+.bottom-right-controls { opacity: .4; gap: 4px; transition: opacity .2s; }
+.bottom-right-controls:hover { opacity: 1; }
+.mini-btn { padding: 4px 8px; font-size: 10px; border-radius: 6px; background: rgba(14,12,22,.55); border: 0; color: #fff; }
+.controls-hint { top: 14px; bottom: auto; left: 14px; background: none; border: 0; backdrop-filter: none; padding: 0; color: #fff; text-shadow: var(--ink); animation: hintOut 1.5s 16s forwards; pointer-events: none; }
+@keyframes hintOut { to { opacity: 0; } }
+.minimap-box { left: 16px; bottom: 16px; border: 2px solid rgba(255,255,255,.2); border-radius: 10px; background: rgba(18,18,28,.78); box-shadow: 0 6px 24px rgba(0,0,0,.45); }
+.vitals-hud { left: 16px; top: auto; bottom: 170px; width: 148px; padding: 0; background: none; border: 0; color: #fff; text-shadow: var(--ink); }
+.vitals-hud .vbar { margin-bottom: 3px; }
+.vitals-hud .vbar i { height: 4px; background: rgba(0,0,0,.5); }
+.vchips { margin: 0 0 4px; }
+.vchips em { text-shadow: none; opacity: .9; }
+.speed-badge { left: auto; right: 132px; bottom: 56px; padding: 0; background: none; border: 0; font-size: 26px; font-weight: 900; font-style: italic; color: #fff; text-shadow: var(--ink); }
+.interact-prompt { bottom: 74px; background: rgba(14,12,22,.78); border: 1px solid rgba(255,255,255,.3); box-shadow: 0 6px 24px rgba(0,0,0,.4); color: #fff; border-radius: 9px; }
+.panel-modal { background: rgba(17,14,26,.93); border: 1px solid rgba(255,255,255,.12); border-radius: 14px; }
+.card { background: rgba(255,255,255,.055); border-color: rgba(255,255,255,.08); }
+.gps-hud { top: 16px; left: 16px; background: rgba(14,12,22,.72); }
+.job-hud { top: 78px; left: 16px; background: rgba(14,12,22,.76); }
+@media (max-width: 900px) { .bottom-dock { left: 172px; right: 12px; transform: none; overflow-x: auto; } .bottom-right-controls { bottom: 62px; } .speed-badge { right: 16px; bottom: 220px; } }
+@media (max-height: 520px) { .bottom-right-controls { display: none; } }
