@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { computeBuyTotal, computeMaxSharesForBudget, computeSellProceeds } from '../src/systems/catalogs';
 import { CITY_CELLS, CORE, cellAt } from '../src/systems/cityPlan';
-import { timeOfDay } from '../src/world/cinematic';
+import { LuminosityHighPassShader } from 'three/examples/jsm/shaders/LuminosityHighPassShader.js';
+import { capBloomInput, timeOfDay } from '../src/world/cinematic';
 import { buildCarGeometry } from '../src/world/streetscape';
 import { CONTRACTS, WantedLevel, fenceCut, kerb, payFor, pickCell, roadRoute } from '../src/systems/crime';
 import { RIVALS, undercroftDoor, undercroftOpen } from '../src/systems/crime';
@@ -384,6 +385,14 @@ describe('AVERON city life: venues & consequences', () => {
     expect(new Set(CITY_CELLS.map((c) => c.arch)).size).toBeGreaterThanOrEqual(30);
     const first = CITY_CELLS[10];
     expect(cellAt(first.cx, first.cz)?.id).toBe(first.id);
+  });
+
+  it('bloom input is capped, so low sun on wet paving cannot white out the screen', () => {
+    const src = LuminosityHighPassShader.fragmentShader;
+    const capped = capBloomInput(src);
+    expect(capped).not.toBe(src); // fails if a three.js update changes the line we patch
+    expect(capped.indexOf('min( 1.0, 1.10')).toBeGreaterThan(-1);
+    expect(capped.indexOf('min( 1.0, 1.10')).toBeLessThan(capped.indexOf('gl_FragColor'));
   });
 
   it('daylight blends smoothly around the clock with no sudden jumps', () => {

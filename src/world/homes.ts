@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LeafCards, seeded } from './foliage';
 import { HOME_SITES, type HomeSite } from '../systems/places';
 import { HOUSING } from '../systems/catalogs';
 import { createSkyscraperFacadeTextures } from './textures';
@@ -66,10 +67,13 @@ export class HomesDistrict {
     const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * s, 0.26 * s, 2.4 * s, 8), M('#5a4330', 0.9));
     trunk.position.set(x, 1.2 * s, z);
     g.add(trunk);
-    const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.7 * s, 1), M('#3f7a3a', 0.95));
+    const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.35 * s, 1), M('#2f6230', 0.95));
     crown.position.set(x, 3.4 * s, z);
     crown.scale.y = 0.9;
     crown.castShadow = true;
+    const leaves = new LeafCards();
+    leaves.clump(new THREE.Vector3(x, 3.4 * s, z), 1.7 * s, 46, 1.15 * s, new THREE.Color('#4c8a43'), new THREE.Vector3(x, 2.8 * s, z), seeded(x * 7 + z + 300));
+    g.add(leaves.mesh());
     g.add(crown);
   }
 
@@ -284,8 +288,8 @@ export class HomesDistrict {
       const spout = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.35, 2, 10), M('#e2e8f0', 0.5));
       spout.position.set(0, 1.5, site.d / 2 + 11);
       g.add(spout);
-      this.tree(g, -site.w / 2 - 4, 6, 1.2);
-      this.tree(g, site.w / 2 + 4, 6, 1.2);
+      this.tree(g, -site.w / 2 - 2, site.d / 2 + 0.6, 1.2);
+      this.tree(g, site.w / 2 + 2, site.d / 2 + 0.6, 1.2);
     }
 
     // Letterbox sign

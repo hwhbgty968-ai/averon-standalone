@@ -4,6 +4,7 @@ import { CITY_CELLS, CORE, LINES, ROAD_W, WORLD_BOUNDS, type ArchId, type Cell }
 import { createSkyscraperFacadeTextures, createStreetTextures, type FacadeStyle } from './textures';
 import { WORLD_FX, addSurfaceDetail, addWindowScatter, createWaterMaterial, createWaterNormalTexture } from './cinematic';
 import { Streetscape, buildBusGeometry, buildCarGeometry } from './streetscape';
+import { LeafCards, seeded } from './foliage';
 import { XS, ZS, isJunction, signal } from '../systems/services';
 
 type List = THREE.BufferGeometry[];
@@ -41,6 +42,7 @@ class Chunk {
   solid: List = [];
   /** Trees: kept apart so far-away foliage can be skipped. */
   veg: List = [];
+  leaves = new LeafCards();
   fac: List[] = [[], [], [], []];
   glow: List = [];
   water: List = [];
@@ -141,12 +143,16 @@ class P {
   tree(x: number, z: number, s = 1, pine = false): void {
     this.cyl(0.22 * s, 0.3 * s, 2.2 * s, x, z, '#5a4330', 0.3, 6);
     if (pine) {
-      this.cone(1.7 * s, 4.4 * s, x, z, '#2f6a3a', 2.0 * s, 7);
+      this.cone(0.95 * s, 4.2 * s, x, z, '#28573a', 1.9 * s, 7);
+      this.ch.leaves.pine(this.cx + x, 1.5 * s, this.cz + z, 1.9 * s, 4.8 * s, 6, 8, C('#3b7a4c'), seeded(this.cx + x * 3 + z));
     } else {
       const tone = ['#4a8a38', '#3c7a34', '#5a9640'][Math.abs(Math.round(x * 3 + z * 7)) % 3];
       this.leafBlob(1.55 * s, x, 3.7 * s + 0.3, z, tone);
       this.leafBlob(1.15 * s, x + 0.95 * s, 3.2 * s + 0.3, z + 0.4 * s, tone);
       this.leafBlob(1.1 * s, x - 0.8 * s, 3.3 * s + 0.3, z - 0.6 * s, tone);
+      const mid = new THREE.Vector3(this.cx + x, 2.9 * s + 0.3, this.cz + z);
+      const rnd = seeded(this.cx + x * 3 + z);
+      for (const [r, ox, oy, oz, n] of [[1.7, 0, 3.7, 0, 24], [1.28, 0.95, 3.2, 0.4, 11], [1.22, -0.8, 3.3, -0.6, 11]]) this.ch.leaves.clump(new THREE.Vector3(this.cx + x + ox * s, oy * s + 0.3, this.cz + z + oz * s), r * s, n, 1.35 * s, C(tone), mid, rnd);
     }
   }
 
@@ -809,6 +815,7 @@ export function buildMegaCity(
   }
 
   const veg: { m: THREE.Mesh; x: number; z: number }[] = [];
+  const leafy: { m: THREE.Mesh; x: number; z: number; r: number }[] = [];
   for (const ch of chunks.values()) {
     const add = (list: List, mat: THREE.Material, shadow = false): THREE.Mesh | null => {
       if (!list.length) return null;
@@ -826,6 +833,13 @@ export function buildMegaCity(
     if (v) {
       v.geometry.computeBoundingSphere();
       veg.push({ m: v, x: v.geometry.boundingSphere!.center.x, z: v.geometry.boundingSphere!.center.z });
+    }
+    if (ch.leaves.count) {
+      const l = ch.leaves.mesh();
+      l.geometry.computeBoundingSphere();
+      const b = l.geometry.boundingSphere!;
+      scene.add(l);
+      leafy.push({ m: l, x: b.center.x, z: b.center.z, r: b.radius });
     }
     ch.fac.forEach((l, i) => add(l, facMats[i], true));
     add(ch.glow, glowMat);
@@ -902,6 +916,7 @@ export function buildMegaCity(
   };
   const update = (dt: number, px: number, pz: number): void => {
     for (const v of veg) v.m.visible = Math.hypot(v.x - px, v.z - pz) < 850;
+    for (const v of leafy) v.m.visible = Math.hypot(v.x - px, v.z - pz) < v.r + 130; // single leaves only read up close; the solid crowns carry the distance
     street.update(dt, px, pz, WORLD_FX.uNight.value);
     lightMat.color.setScalar(0.55 + WORLD_FX.uNight.value * 5);
     roadMat.roughness = plainMat.roughness = 1 - WORLD_FX.uWet.value * 0.72;

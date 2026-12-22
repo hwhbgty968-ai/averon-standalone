@@ -107,7 +107,7 @@ function buildFurniture(): THREE.BufferGeometry {
   return mergeGeometries(out, false)!;
 }
 
-function buildPalm(): { trunk: THREE.BufferGeometry; crown: THREE.BufferGeometry } {
+export function buildPalm(): { trunk: THREE.BufferGeometry; crown: THREE.BufferGeometry } {
   const H = 9;
   const curve = (y: number): number => Math.pow(y / H, 2) * 0.9;
   const trunk = new THREE.CylinderGeometry(0.15, 0.27, H, 7, 8);
@@ -138,7 +138,7 @@ function buildPalm(): { trunk: THREE.BufferGeometry; crown: THREE.BufferGeometry
   return { trunk, crown };
 }
 
-function frondTexture(): THREE.CanvasTexture {
+export function frondTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 128; c.height = 256;
   const x = c.getContext('2d')!;

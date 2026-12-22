@@ -4,6 +4,8 @@ import * as THREE from 'three';
 export const WORLD_FX = {
   uTime: { value: 0 },
   uWet: { value: 0 },
+  /** 0 = bone dry midday ground, 1 = glossy: rain, or the damp sheen of evening and night. */
+  uDamp: { value: 1 },
   uNight: { value: 0 },
   uHour: { value: 12 },
 };
@@ -171,6 +173,15 @@ export const GodRayShader = {
     }`,
 };
 
+/**
+ * Limits how much light one pixel can feed into bloom. Without it, low sun mirrored in the paving is so bright that
+ * its glow whites out half the screen. Neon, windows and the sun still glow. Returns the shader unchanged if three.js
+ * ever rewrites it (a test watches for that).
+ */
+export function capBloomInput(highPassShader: string, cap = 1.1): string {
+  return highPassShader.replace(/gl_FragColor\s*=\s*mix\(\s*outputColor\s*,\s*texel\s*,\s*alpha\s*\);/, (line) => `texel.rgb *= min( 1.0, ${cap.toFixed(2)} / max( v, 0.0001 ) );\n\t\t\t${line}`);
+}
+
 export const GradeShader = {
   uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uGrain: { value: 0.012 }, uVignette: { value: 0.3 }, uAberration: { value: 0.00022 }, uNight: { value: 0 } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
@@ -278,6 +289,28 @@ export function addSurfaceDetail(m: THREE.MeshStandardMaterial): void {
         }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         if (cfGround > .5) roughnessFactor = mix(roughnessFactor, .18 + .3 * cfN(vWP.xz * .5), uWet * (1. - cfGreen * .7));`);
+  };
+}
+
+/** How damp the streets are: dry through the day, glossy from golden hour until morning, and always wet in rain. */
+export function dampness(clock: number, rain: number): number {
+  const t = ((clock % 24) + 24) % 24;
+  const evening = t < 12 ? 1 - THREE.MathUtils.smoothstep(t, 6.4, 8.2) : THREE.MathUtils.smoothstep(t, 15.8, 17.4);
+  return Math.max(evening, Math.min(1, rain * 1.4));
+}
+
+/** Lets a glossy ground material dry out: matte and paler when dry, exactly as authored when damp. */
+export function addDamp(m: THREE.MeshStandardMaterial, dryRough: number, lift: number): void {
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uDamp = WORLD_FX.uDamp;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uDamp;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        { float dl = dot(diffuseColor.rgb, vec3(.3, .59, .11));
+          vec3 dry = mix(vec3(dl) * vec3(1.03, 1., .95), diffuseColor.rgb, smoothstep(.08, .3, dl)) * ${lift.toFixed(2)};
+          diffuseColor.rgb = mix(min(dry, vec3(.8)), diffuseColor.rgb, uDamp); }`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = mix(${dryRough.toFixed(2)}, roughnessFactor, uDamp);`)
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= uDamp;');
   };
 }
 
