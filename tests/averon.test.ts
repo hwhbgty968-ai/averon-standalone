@@ -6,6 +6,8 @@ import { buildCarGeometry } from '../src/world/streetscape';
 import { CONTRACTS, WantedLevel, fenceCut, kerb, payFor, pickCell, roadRoute } from '../src/systems/crime';
 import { RIVALS, undercroftDoor, undercroftOpen } from '../src/systems/crime';
 import { PROOFS, answer, coolCase, defend, evidence, isSerious, newCase, newInterview, openTrial, recordCrime, sentence, verdictOf, vote } from '../src/systems/justice';
+import { CANDIDATES, DISTRICTS, budget, countVotes, districtShare, giveMomentum, judgeAnswer, newCivics, poll, tickCivics, QUESTIONS } from '../src/systems/civics';
+import { FUEL, METRO, signal } from '../src/systems/services';
 import { GameStore } from '../src/systems/gameStore';
 
 describe('AVERON Standalone Core Economy, Staffing & ASX', () => {
@@ -544,5 +546,67 @@ describe('AVERON city life: venues & consequences', () => {
     const iv = newInterview(c);
     expect(answer(iv, c, 'witness', 'truth')).toBe('admitted');
     expect(iv.confessed).toBe(true);
+  });
+
+  it('elections run campaign, debate, vote, result, term and back again', () => {
+    const c = newCivics();
+    const seen: string[] = [];
+    for (let i = 0; i < 1600; i++) { const e = tickCivics(c, 0, () => 0.5); if (e !== 'none') seen.push(e); }
+    expect(seen.slice(0, 5)).toEqual(['debate', 'vote', 'result', 'campaign', 'debate']);
+    expect(CANDIDATES.some((k) => k.id === c.last!.winner)).toBe(true);
+  });
+
+  it('no invented candidate is a sure thing, and vote shares add up', () => {
+    const wins = new Set<string>();
+    for (let k = 0; k < 60; k++) {
+      const c = newCivics();
+      let q = k + 1;
+      const r = () => ((q = (q * 16807) % 2147483647) / 2147483647);
+      for (let i = 0; i < 480; i++) tickCivics(c, 0, r);
+      wins.add(countVotes(c, 0, r).winner);
+    }
+    expect(wins.size).toBeGreaterThanOrEqual(3);
+    const c = newCivics();
+    for (const d of DISTRICTS) expect(Object.values(districtShare(c, d)).reduce((a, b) => a + b, 0)).toBeCloseTo(1);
+  });
+
+  it('the player can win with work, and a police record hurts', () => {
+    const c = newCivics();
+    c.running = true;
+    const cold = poll(c).you;
+    giveMomentum(c, 'you', 0.6);
+    for (const d of DISTRICTS) c.local[d] = 0.7;
+    expect(poll(c).you).toBeGreaterThan(cold);
+    expect(poll(c, 1.2).you).toBeLessThan(poll(c).you);
+    expect(countVotes(c, 0, () => 0.5).winner).toBe('you');
+    expect(budget({ tax: 0, police: 4, transit: 4, health: 4 })).toBeLessThan(0);
+    c.plan.police = 4;
+    const q = QUESTIONS.find((k) => k.lever === 'police')!;
+    expect(judgeAnswer(c, 'suburb', q, 0)).toBeGreaterThan(judgeAnswer(c, 'suburb', q, 2));
+  });
+
+  it('policies reach the wallet: tax rate, hospital bills and daily household bills', () => {
+    const s = fresh();
+    s.civics.policy.tax = 0;
+    expect(s.taxRate).toBe(0.08);
+    s.civics.policy.health = 4;
+    expect(s.hospitalFactor()).toBeLessThan(0.5);
+    s.newDay();
+    expect(s.civics.bills).toBeGreaterThan(0);
+    s.payBills();
+    expect(s.civics.bills).toBe(0);
+    s.state.cash = 9000;
+    expect(s.runForPresident()).toBe(true);
+    s.civics.president = 'you';
+    s.convict(60, 0, 'Convicted');
+    expect(s.civics.president).toBe('calder'); // impeached
+  });
+
+  it('crossing traffic never gets green together, and services sit on pavements', () => {
+    for (let t = 0; t < 48; t += 0.25) for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) {
+      expect(signal(i, j, true, t) !== 'red' && signal(i, j, false, t) !== 'red').toBe(false);
+    }
+    for (const m of [...METRO.slice(1), ...FUEL]) expect(cellAt(m.x, m.z)).toBeNull();
+    expect(new Set([...METRO, ...FUEL].map((m) => `${m.x},${m.z}`)).size).toBe(METRO.length + FUEL.length);
   });
 });

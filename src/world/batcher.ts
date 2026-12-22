@@ -12,7 +12,7 @@ const plain = (m: THREE.Material): m is THREE.MeshStandardMaterial | THREE.MeshB
  * Welds scenery that never moves into a few big meshes. Thousands of small draw calls are what makes a browser city
  * stutter; the result looks identical because untextured colours are baked into the vertices.
  */
-export function batchStatic(scene: THREE.Scene, skip: Set<THREE.Object3D>, keepMaterials: Set<THREE.Material>, tile = 170): { before: number; after: number } {
+export function batchStatic(scene: THREE.Scene, skip: Set<THREE.Object3D>, keepMaterials: Set<THREE.Material>, tile = 170, only?: THREE.Object3D[]): { before: number; after: number } {
   const groups = new Map<string, { mat: THREE.Material; cast: boolean; receive: boolean; geos: THREE.BufferGeometry[]; src: THREE.Mesh[] }>();
   const baked = new Map<string, THREE.Material>();
   const box = new THREE.Box3();
@@ -74,7 +74,7 @@ export function batchStatic(scene: THREE.Scene, skip: Set<THREE.Object3D>, keepM
     for (const c of [...o.children]) visit(c);
   };
   scene.updateMatrixWorld(true);
-  for (const c of [...scene.children]) visit(c);
+  for (const c of only ?? [...scene.children]) visit(c);
 
   let after = before;
   for (const b of groups.values()) {

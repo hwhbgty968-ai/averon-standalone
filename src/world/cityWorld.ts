@@ -17,6 +17,8 @@ import { CrimeWorld, pose } from './crimeWorld';
 import { batchStatic } from './batcher';
 import { Gunplay, aimPose } from './gunplay';
 import { undercroftDoor } from '../systems/crime';
+import { CityServices } from './cityServices';
+import { FUEL, METRO, XS, ZS, cityHallDoor, hasCamera, isJunction, signal, type Stop } from '../systems/services';
 import { LightPool, toSource, type LightSource } from './lightPool';
 import { buildCarGeometry, type Streetscape } from './streetscape';
 import { WORLD_FX, GodRayShader, GradeShader, applySky, bakeSkyEnvironment, createSkyMaterial, createWaterMaterial, createWaterNormalTexture, timeOfDay } from './cinematic';
@@ -43,10 +45,10 @@ interface CarAgent {
 
 interface WalkerAgent {
   group: THREE.Group;
-  leftArm: THREE.Mesh;
-  rightArm: THREE.Mesh;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
+  leftArm: THREE.Object3D;
+  rightArm: THREE.Object3D;
+  leftLeg: THREE.Object3D;
+  rightLeg: THREE.Object3D;
   waypoints: THREE.Vector3[];
   currentIdx: number;
   pos: THREE.Vector3;
@@ -66,10 +68,10 @@ interface DroneAgent {
   phase: number;
 }
 
-interface Vehicle { group: THREE.Group; pos: THREE.Vector3; yaw: number; hp: number; own: boolean; name: string; target: boolean }
+interface Vehicle { group: THREE.Group; pos: THREE.Vector3; yaw: number; hp: number; own: boolean; name: string; target: boolean; fuel: number }
 
 export interface WorldPrompt {
-  id: 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft';
+  id: 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft' | 'metro' | 'cityhall';
   label: string;
   venueId?: string;
   target?: string;
@@ -83,6 +85,7 @@ export interface MinimapState {
   carZ: number;
   driving: boolean;
   carName?: string;
+  fuel?: number;
   speedKmh: number;
   objX?: number;
   objZ?: number;
@@ -161,10 +164,10 @@ export class CityWorld {
 
   // Animated Third-Person Player Avatar
   private playerGroup: THREE.Group;
-  private playerLA!: THREE.Mesh;
-  private playerRA!: THREE.Mesh;
-  private playerLL!: THREE.Mesh;
-  private playerRL!: THREE.Mesh;
+  private playerLA!: THREE.Object3D;
+  private playerRA!: THREE.Object3D;
+  private playerLL!: THREE.Object3D;
+  private playerRL!: THREE.Object3D;
   private playerPos = new THREE.Vector3(-25, 0.32, 23);
   private playerYaw = Math.PI;
   private playerVelY = 0;
@@ -185,6 +188,7 @@ export class CityWorld {
 
   private keys = new Set<string>();
   private camYaw = -0.35;
+  private stride = 0;
   private camPitch = 0.14;
   private camDist = 6.4;
   private isDragging = false;
@@ -1214,7 +1218,7 @@ export class CityWorld {
 
   // ---------- Venue strip: pub, restaurant, burger bar, mart, clinic, hotel (interactive Press-E) ----------
   private venueInfo = new Map<string, { kind: string; name: string; accent: string; cx: number; outPos?: THREE.Vector3; level?: number; tier?: string }>();
-  private staff: { group: THREE.Group; arm: THREE.Mesh; phase: number }[] = [];
+  private staff: { group: THREE.Group; arm: THREE.Object3D; phase: number }[] = [];
   private venueZones: { venueId: string; label: string; pos: THREE.Vector3; radius: number }[] = [];
   private signalLamps: { r: THREE.MeshBasicMaterial; a: THREE.MeshBasicMaterial; g: THREE.MeshBasicMaterial }[] = [];
 
@@ -1296,8 +1300,8 @@ export class CityWorld {
       const staff = this.createPedestrian(20 + i);
       staff.group.position.set(cx + 2.9, 0.32, 27.2);
       staff.group.rotation.y = Math.PI;
-      const apron = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.7, 0.05), new THREE.MeshStandardMaterial({ color: v.accent, roughness: 0.6 }));
-      apron.position.set(0, 1.3, 0.22);
+      const apron = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.5, 0.02), new THREE.MeshStandardMaterial({ color: v.accent, roughness: 0.6 }));
+      apron.position.set(0, 0.98, 0.135);
       staff.group.add(apron);
       this.scene.add(staff.group);
       this.staff.push({ group: staff.group, arm: staff.rightArm, phase: i * 1.7 });
@@ -1502,7 +1506,7 @@ export class CityWorld {
     group.position.set(at.x, 0.02, at.z);
     group.rotation.y = at.ry;
     this.scene.add(group);
-    return { group, pos: new THREE.Vector3(at.x, 0.02, at.z), yaw: at.ry, hp: 100, own: false, name, target };
+    return { group, pos: new THREE.Vector3(at.x, 0.02, at.z), yaw: at.ry, hp: 100, own: false, name, target, fuel: 30 + Math.random() * 65 };
   }
 
   private useVehicle(v: Vehicle): void {
@@ -1532,7 +1536,7 @@ export class CityWorld {
     if (d(this.taken) < 4 && this.taken!.hp > 0) return { kind: 'taken', label: `Press E — Drive ${this.taken!.name}` };
     if (!this.impImpounded && d(this.ownCar) < 6.8) return { kind: 'own', label: 'Press E — Drive AVERON GT Supercar' };
     if (this.street.parkedNear(p.x, p.z, 3.3)) return { kind: 'parked', label: 'Press E — Steal parked car' };
-    if (this.traffic.near(p.x, p.z, 4)) return { kind: 'moving', label: 'Press E — Pull the driver out' };
+    if (this.traffic.near(p.x, p.z, 4, true)) return { kind: 'moving', label: 'Press E — Pull the driver out' };
     if (this.coreCarNear(4)) return { kind: 'core', label: 'Press E — Pull the driver out' };
     return null;
   }
@@ -1720,6 +1724,63 @@ export class CityWorld {
   private shake = 0;
   public addShake(v: number): void { this.shake = Math.min(0.5, this.shake + v); }
 
+  // ---------- Metro, fuel, City Hall, traffic law ----------
+  public services!: CityServices;
+  public onRedLight: (() => void) | null = null;
+  private inJunction = '';
+
+  public get fuel(): number { return this.cur.fuel; }
+  public setOwnFuel(v: number): void { this.ownCar.fuel = v; }
+  public get ownFuel(): number { return this.ownCar.fuel; }
+
+  /** The pump you are parked at, if any. */
+  public fuelStop(): Stop | null {
+    if (!this.isDriving || Math.abs(this.heroCarSpeed) > 3) return null;
+    return FUEL.find((f) => Math.abs(f.x - this.heroCarPos.x) < 8 && Math.abs(f.z - this.heroCarPos.z) < 4.6) ?? null;
+  }
+  public pump(dt: number): number {
+    const add = Math.min(100 - this.cur.fuel, dt * 16);
+    this.cur.fuel += add;
+    return add;
+  }
+
+  public metroStop(): Stop | null {
+    if (this.isDriving || this.interiorId) return null;
+    return METRO.find((m) => Math.hypot(m.x - this.playerPos.x, m.z - this.playerPos.z) < 4) ?? null;
+  }
+
+  public rideMetro(to: Stop): void {
+    if (this.cine) return;
+    this.startCine({
+      title: `METRO TO ${to.name.toUpperCase()}`, dur0: 1.4, dur1: 1.0,
+      mid: () => {
+        this.playerPos.set(to.x - 0.6, 0.32, to.z + 2.2);
+        this.playerYaw = 0;
+        this.camYaw = Math.PI * 0.12;
+        this.snapCam = true;
+        this.placeCameraBehind();
+      },
+    });
+  }
+
+  public beginEnterCityHall(): void {
+    const d = cityHallDoor();
+    this.enterRoom('cityhall', 'cityhall', 'City Hall', '#d6b465', d.x, d.z + 0.5);
+  }
+
+  /** Cameras watch about a third of the junctions. Only your own plates lead back to you. */
+  private watchLights(): void {
+    if (!this.cur.own || this.heroCarSpeed < 5) { this.inJunction = ''; return; }
+    const p = this.heroCarPos;
+    const ix = XS.findIndex((x) => Math.abs(x - p.x) < 9), iz = ZS.findIndex((z) => Math.abs(z - p.z) < 9);
+    if (ix < 0 || iz < 0 || !isJunction(XS[ix], ZS[iz])) { this.inJunction = ''; return; }
+    const k = `${ix},${iz}`;
+    if (k === this.inJunction) return;
+    this.inJunction = k;
+    const alongZ = Math.abs(Math.cos(this.heroCarYaw)) > 0.7;
+    if (hasCamera(ix, iz) && signal(ix, iz, alongZ, this.traffic.clock()) === 'red' && this.crime.wanted.stars === 0) this.onRedLight?.();
+  }
+
   // ---------- The Undercroft ----------
   public undercroftUnlocked: () => boolean = () => false;
 
@@ -1756,27 +1817,28 @@ export class CityWorld {
   }
 
   // ---------- Staged scenes: interrogation room and courtroom ----------
-  private stage: { pos: THREE.Vector3; look: THREE.Vector3; seated: boolean; o: THREE.Vector3; t: number } | null = null;
+  private stage: { pos: THREE.Vector3; look: THREE.Vector3; seated: boolean; kind: string; o: THREE.Vector3; t: number } | null = null;
   private stageDef: InteriorDef | null = null;
 
   /** Fade into a set, put the player on their mark, then call back when the room is showing. */
-  public enterStage(kind: 'interview' | 'court', title: string, then: () => void): void {
+  public enterStage(kind: 'interview' | 'court' | 'debate', title: string, then: () => void): void {
     this.cine = null;
-    this.crime.reset('You were arrested');
+    this.stageBack = this.interiorId ? this.outside.clone().setY(0.32) : (this.isDriving ? this.heroCarPos : this.playerPos).clone().setY(0.32);
+    if (kind !== 'debate') this.crime.reset('You were arrested');
     if (this.isDriving) this.haltCar(true);
     this.guns.equip(null);
     this.unlockPointer();
     const key = `stage:${kind}`;
-    if (!this.venueInfo.has(key)) this.venueInfo.set(key, { kind, name: kind === 'court' ? 'AVERON Crown Court' : 'Interview Room 2', accent: '#c9a24a', cx: 35 });
+    if (!this.venueInfo.has(key)) this.venueInfo.set(key, { kind, name: kind === 'court' ? 'AVERON Crown Court' : kind === 'debate' ? 'AVERON Decides' : 'Interview Room 2', accent: '#c9a24a', cx: 35 });
     this.startCine({
       title, dur0: 1.3, dur1: 0.6,
       mid: () => {
         const d = this.getInterior(key)!;
-        this.activateInterior(key, new THREE.Vector3(d.origin.x + (kind === 'court' ? -2.9 : 0), kind === 'court' ? 0.02 : -0.4, d.origin.z + (kind === 'court' ? -0.15 : -0.62)));
+        this.activateInterior(key, kind === 'debate' ? new THREE.Vector3(d.origin.x, 0.4, d.origin.z + 4.15) : new THREE.Vector3(d.origin.x + (kind === 'court' ? -2.9 : 0), kind === 'court' ? 0.02 : -0.4, d.origin.z + (kind === 'court' ? -0.15 : -0.62)));
         this.interiorVenueId = key;
-        this.playerYaw = 0;
+        this.playerYaw = kind === 'debate' ? Math.PI : 0;
         this.stageDef = d;
-        this.stage = { pos: new THREE.Vector3(), look: new THREE.Vector3(), seated: kind === 'interview', o: d.origin.clone(), t: 0 };
+        this.stage = { pos: new THREE.Vector3(), look: new THREE.Vector3(), seated: kind === 'interview', kind, o: d.origin.clone(), t: 0 };
         this.stageShot('wide', true);
         stopMusic();
         then();
@@ -1784,13 +1846,15 @@ export class CityWorld {
     });
   }
 
-  public stageShot(name: 'wide' | 'judge' | 'jury' | 'prosecutor' | 'you' | 'witness' | 'detective', cut = false): void {
+  public stageShot(name: 'wide' | 'judge' | 'jury' | 'prosecutor' | 'you' | 'witness' | 'detective' | 'rivals' | 'audience', cut = false): void {
     const s = this.stage;
     if (!s) return;
-    const court = !s.seated;
-    const set: Record<string, [number, number, number, number, number, number]> = court
-      ? { wide: [-7.6, 4.0, -6.2, 1.6, 1.3, 3.2], judge: [0.6, 2.6, 2.4, 0, 2.3, 6.5], jury: [2.2, 2.4, 0.4, 8.6, 0.95, 1.4], prosecutor: [1.2, 1.7, 2.9, 2.55, 1.32, -0.1], you: [-1.6, 1.7, 2.7, -3.4, 1.15, -0.2], witness: [-3.6, 1.95, 2.3, -5.6, 1.5, 5.1] }
-      : { wide: [-2.7, 2.6, -2.5, 0.35, 0.9, 1.0], detective: [-0.95, 1.35, -0.75, 0.02, 0.98, 1.95], you: [1.05, 1.35, 2.4, -0.02, 0.86, -0.6] };
+    const court = s.kind === 'court';
+    const set: Record<string, [number, number, number, number, number, number]> = s.kind === 'debate'
+      ? { wide: [-6.5, 3.4, -6.2, 0.6, 1.5, 4], you: [0.9, 1.75, 1.2, 0, 1.28, 4.15], rivals: [6.4, 2.1, 0.2, -1.4, 1.45, 4.1], audience: [2.6, 2.6, 3, -1.4, 0.7, -3] }
+      : court
+      ? { wide: [-7.6, 4.0, -6.2, 1.6, 1.3, 3.2], judge: [0.6, 2.6, 3.1, 0, 2.0, 6.5], jury: [2.2, 2.4, 0.4, 8.6, 0.95, 1.4], prosecutor: [1.4, 1.75, 2.6, 2.55, 0.95, -0.1], you: [-1.6, 1.7, 2.7, -3.4, 0.9, -0.2], witness: [-3.6, 1.95, 2.3, -5.6, 1.5, 5.1] }
+      : { wide: [-2.7, 2.6, -2.5, 0.35, 0.9, 1.0], detective: [-0.95, 1.4, -0.75, 0.02, 0.62, 1.95], you: [1.05, 1.4, 2.4, -0.02, 0.6, -0.6] };
     const v = set[name] ?? set.wide;
     s.pos.set(s.o.x + v[0], v[1], s.o.z + v[2]);
     s.look.set(s.o.x + v[3], v[4], s.o.z + v[5]);
@@ -1799,6 +1863,7 @@ export class CityWorld {
     this.stageCut = cut || this.camera.position.distanceTo(s.pos) > 0.5;
   }
   private stageCut = false;
+  private stageBack: THREE.Vector3 | null = null;
 
   /** Juror n stands for guilty, stays seated for not guilty. */
   public jurorVote(n: number, guilty: boolean): void {
@@ -1826,14 +1891,15 @@ export class CityWorld {
 
   /** Leave the set: walk free outside the police station. */
   public endStage(free: boolean, then?: () => void): void {
+    const back = this.stage?.kind === 'debate' ? this.stageBack : null;
     this.stage = null;
     if (!free) return;
     this.cine = null;
     const info = this.venueInfo.get('police_station');
     this.startCine({
-      title: 'FREE TO GO', dur0: 1.2, dur1: 1.0,
+      title: back ? '' : 'FREE TO GO', dur0: 1.2, dur1: 1.0,
       mid: () => {
-        this.leaveInterior(new THREE.Vector3(info?.cx ?? 35, 0.32, 27.0), Math.PI);
+        this.leaveInterior(back ?? new THREE.Vector3(info?.cx ?? 35, 0.32, 27.0), Math.PI);
         this.placeCameraBehind();
         then?.();
       },
@@ -1873,6 +1939,7 @@ export class CityWorld {
 
   /** Taken to the clinic after being beaten down. */
   public sendToClinic(): void {
+    if (this.stage) return;
     this.cine = null;
     this.crime.reset('You were knocked out');
     if (this.isDriving) this.haltCar(true);
@@ -1921,6 +1988,7 @@ export class CityWorld {
   }
 
   public teleportPlayer(x: number, z: number): void {
+    if (this.stage) return;
     if (this.interiorId) this.leaveInterior(new THREE.Vector3(x, 0.32, z), 0);
     if (this.isDriving) this.toggleDriveCar();
     this.playerPos.set(x, 0.32, z);
@@ -2041,6 +2109,7 @@ export class CityWorld {
   }
 
   public teleportPlayerHome(): void {
+    if (this.stage) return; // treated on the spot, the scene goes on
     if (this.interiorId) this.leaveInterior(new THREE.Vector3(-25, 0.32, 23), 0);
     if (this.isDriving) this.toggleDriveCar();
     this.playerPos.set(-25, 0.32, 23);
@@ -2219,7 +2288,7 @@ export class CityWorld {
     if (d) return d;
     const info = this.venueInfo.get(venueId);
     if (!info) return null;
-    const sub = info.kind === 'pub' ? 'PINTS · COCKTAILS' : info.kind === 'jail' ? 'PROTECT & SERVE' : 'WELCOME';
+    const sub = info.kind === 'pub' ? 'PINTS · COCKTAILS' : info.kind === 'jail' ? 'PROTECT & SERVE' : info.kind === 'debate' ? 'THE GREAT DEBATE' : info.kind === 'cityhall' ? 'OF THE PEOPLE' : 'WELCOME';
     const tex = createSignTexture(info.name.toUpperCase(), sub, '#0f172a', '#ffffff', info.accent);
     d = buildInterior(venueId, info.kind, info.name, info.accent, new THREE.Vector3(2000 + this.interiors.size * 40, 0, 0), (i, wear) => (wear ? buildHuman(i, false, wear) : this.createPedestrian(i)), tex, info.level ?? 0, info.tier ?? '');
     this.scene.add(d.group);
@@ -2299,7 +2368,7 @@ export class CityWorld {
     const gun = !inD && !!this.guns.gun;
     if (gun) dist = this.guns.aiming ? 1.9 : Math.min(this.camDist, 3.5);
     const side = gun ? (this.guns.aiming ? 0.55 : 0.62) : 0;
-    const target = new THREE.Vector3(this.playerPos.x + Math.cos(this.camYaw) * side, this.playerPos.y + (gun ? 1.72 : 1.75), this.playerPos.z - Math.sin(this.camYaw) * side);
+    const target = new THREE.Vector3(this.playerPos.x + Math.cos(this.camYaw) * side, this.playerPos.y + (gun ? 1.58 : 1.5), this.playerPos.z - Math.sin(this.camYaw) * side);
     if (gun) lerpF = 0.55;
     let cx = target.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * dist;
     let cy = target.y + Math.sin(this.camPitch) * dist;
@@ -2527,8 +2596,8 @@ export class CityWorld {
   }
 
   /** Natural gait: hip/shoulder swing plus knee and elbow bend. swing is -0.55..0.55 radians. */
-  private applyGait(la: THREE.Mesh, ra: THREE.Mesh, ll: THREE.Mesh, rl: THREE.Mesh, swing: number): void {
-    const set = (m: THREE.Mesh, rot: number, bendFn: (r: number) => number): void => {
+  private applyGait(la: THREE.Object3D, ra: THREE.Object3D, ll: THREE.Object3D, rl: THREE.Object3D, swing: number): void {
+    const set = (m: THREE.Object3D, rot: number, bendFn: (r: number) => number): void => {
       m.rotation.x = rot;
       const low = m.userData.lower as THREE.Object3D | undefined;
       if (low) low.rotation.x = bendFn(rot);
@@ -3277,14 +3346,13 @@ export class CityWorld {
 
   private createPedestrian(idx: number, isPlayer = false): {
     group: THREE.Group;
-    leftArm: THREE.Mesh;
-    rightArm: THREE.Mesh;
-    leftLeg: THREE.Mesh;
-    rightLeg: THREE.Mesh;
+    leftArm: THREE.Object3D;
+    rightArm: THREE.Object3D;
+    leftLeg: THREE.Object3D;
+    rightLeg: THREE.Object3D;
   } {
     const h = buildHuman(idx, isPlayer);
-    if (!isPlayer) h.group.scale.setScalar(0.96 + (idx % 5) * 0.025);
-    return h;
+        return h;
   }
 
   private buildAmbientTrafficAndCrowd(): void {
@@ -3293,9 +3361,12 @@ export class CityWorld {
     this.heroCarGroup.position.copy(this.heroCarPos);
     this.heroCarGroup.rotation.y = this.heroCarYaw;
     this.scene.add(this.heroCarGroup);
-    this.ownCar = this.cur = { group: this.heroCarGroup, pos: this.heroCarPos, yaw: this.heroCarYaw, hp: 100, own: true, name: 'AVERON GT', target: false };
+    this.ownCar = this.cur = { group: this.heroCarGroup, pos: this.heroCarPos, yaw: this.heroCarYaw, hp: 100, own: true, name: 'AVERON GT', target: false, fuel: 100 };
     this.setupCrime();
     this.buildUndercroftDoor();
+    this.services = new CityServices(this.scene, this.street, this.colliders, this.lights.sources);
+    batchStatic(this.scene, new Set(), new Set(this.windowMaterials), 170, this.services.statics);
+    this.services.onBurst = () => playSfx('firework');
 
     // 2. Parked Luxury Sedans (solid!)
     for (const pk of [
@@ -3480,6 +3551,10 @@ export class CityWorld {
       }
     }
     {
+      const m = this.metroStop();
+      if (m) return { id: 'metro', label: `Press E — Metro: ${m.name}`, target: m.id };
+      const h = cityHallDoor();
+      if (Math.hypot(this.playerPos.x - h.x, this.playerPos.z - h.z) < 4.4) return { id: 'cityhall', label: 'Press E — Enter City Hall' };
       const u = undercroftDoor();
       if (Math.hypot(this.playerPos.x - u.x, this.playerPos.z - u.z) < 4.2) return { id: 'undercroft', label: this.undercroftUnlocked() ? 'Press E — Enter The Undercroft' : 'Press E — Knock on the steel door' };
     }
@@ -3556,6 +3631,7 @@ export class CityWorld {
       playerYaw: pyaw,
       carX: this.ownCar.pos.x,
       carZ: this.ownCar.pos.z,
+      fuel: this.cur.fuel,
       carName: this.cur.own ? 'GT' : this.cur.target ? 'MARKED CAR' : 'STOLEN',
       driving: this.isDriving,
       speedKmh: Math.round(Math.abs(this.heroCarSpeed) * 3.8),
@@ -3620,6 +3696,7 @@ export class CityWorld {
     this.scene.environmentIntensity = st.env;
     WORLD_FX.uTime.value = this.simTime;
     WORLD_FX.uNight.value = st.night;
+    WORLD_FX.uHour.value = t;
     WORLD_FX.uWet.value = this.weatherLevel;
     if (this.gradePass) this.gradePass.uniforms.uNight.value = st.night;
     if (this.rayPass) {
@@ -3675,6 +3752,8 @@ export class CityWorld {
     if (!this.cine && !this.frozen && !this.intro) this.crime.update(clampedDt);
     this.updateRobbery(clampedDt);
     this.updateGuns(clampedDt);
+    this.services.facing = this.camYaw + Math.PI;
+    this.services.update(clampedDt, this.traffic.clock(), this.focusX, this.focusZ, WORLD_FX.uNight.value);
     if (this.interiorId) {
       this.updateInterior(clampedDt);
       const d = this.interiors.get(this.interiorId);
@@ -3709,7 +3788,9 @@ export class CityWorld {
         const throttle = lockedDrive * (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
         const steer = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) - (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) + (this.impTipsy > 20 && Math.abs(this.heroCarSpeed) > 3 ? Math.sin(this.simTime * 1.9) * this.impTipsy * 0.012 : 0);
         const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 1.45 : 1.0;
-        const maxSpd = 32 * boost * this.getWeatherGrip();
+        const maxSpd = 32 * boost * this.getWeatherGrip() * (this.cur.fuel <= 0 ? 0.2 : 1);
+        this.cur.fuel = Math.max(0, this.cur.fuel - Math.abs(this.heroCarSpeed) * clampedDt * 0.0095 * boost);
+        this.watchLights();
 
         if (throttle !== 0) {
           this.heroCarSpeed += throttle * 26 * boost * clampedDt;
@@ -3847,7 +3928,7 @@ export class CityWorld {
 
           // Animate player arms & legs smoothly!
           const freq = sprinting ? 12 : 8;
-          const swing = Math.sin(this.simTime * freq) * 0.55;
+          const swing = (this.stride = Math.sin(this.simTime * freq) * 0.55);
           this.applyGait(this.playerLA, this.playerRA, this.playerLL, this.playerRL, swing);
           this.stepTimer -= clampedDt;
           if (this.stepTimer <= 0) {
@@ -3855,8 +3936,7 @@ export class CityWorld {
             this.stepTimer = sprinting ? 0.24 : 0.37;
           }
         } else {
-          this.applyGait(this.playerLA, this.playerRA, this.playerLL, this.playerRL, this.playerLA.rotation.x * 0.82 || 0);
-          if (Math.abs(this.playerLA.rotation.x) < 0.01) this.applyGait(this.playerLA, this.playerRA, this.playerLL, this.playerRL, 0);
+          this.applyGait(this.playerLA, this.playerRA, this.playerLL, this.playerRL, (this.stride = Math.abs(this.stride) < 0.01 ? 0 : this.stride * Math.pow(0.82, clampedDt * 60)));
         }
 
         {

@@ -3,7 +3,7 @@
 export interface Place {
   id: string;
   name: string;
-  kind: 'Homes' | 'Venues' | 'Work' | 'Landmarks' | 'People' | 'Districts';
+  kind: 'Homes' | 'Venues' | 'Work' | 'Landmarks' | 'People' | 'Transport' | 'Districts';
   x: number;
   z: number;
 }

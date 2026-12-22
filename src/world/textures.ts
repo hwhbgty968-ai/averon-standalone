@@ -398,7 +398,7 @@ export function createSignTexture(
   ctx.font = '900 54px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(title, 256, subtitle ? 76 : 96);
+  ctx.fillText(title, 256, subtitle ? 76 : 96, 450);
 
   if (subtitle) {
     ctx.fillStyle = borderHex;

@@ -22,3 +22,12 @@ Your progress saves automatically to your computer's local browser storage every
 - U opens the underworld menu. Finish 2 jobs, escape the police at 2 stars, and fence $1,000 to open The Undercroft, a hidden hideout by the docks.
 - Inside: guns (keys 1 to 4), armour, bodyguards, hired hits and a cheaper fence.
 - Serious crimes go to an interrogation and then a jury trial. Read each exhibit for its weak point.
+
+## City life and elections
+
+- C opens the City panel: president, approval, laws, bills, polls and candidates.
+- Elections run in a loop: campaign, TV debate, voting, results. Vote at City Hall (it is on the GPS).
+- Run for president for a $5,000 deposit. Set your platform, hold rallies, buy adverts, win the debate. Arrests cost you votes.
+- As president you can change one law a day from the desk in City Hall. Get convicted and you are impeached.
+- Press E at a red M sign to ride the metro. Hold F beside a pump to refuel. Red light cameras fine you $80.
+- All candidates and parties are invented.

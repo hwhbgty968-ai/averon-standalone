@@ -1,6 +1,7 @@
 import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, QUIET_PRICE, RIVALS, fenceCut, payFor, rankFor, undercroftDoor, undercroftOpen, undercroftTasks } from '../systems/crime';
 import { chargeList, evidence } from '../systems/justice';
 import type { SceneNode } from './justiceFlow';
+import type { CivicUI } from './civicUI';
 import {
   BUSINESSES,
   CAREERS,
@@ -23,7 +24,7 @@ import { CONTACTS } from '../systems/phone';
 import { DISTRICT_COLOR } from '../systems/cityPlan';
 import { HOME_UPGRADES, homeEntrance } from '../systems/places';
 
-type PanelTab = 'Phone' | 'GPS' | 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'Underworld' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | 'Dialogue' | null;
+type PanelTab = 'Phone' | 'GPS' | 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'City' | 'Metro' | 'Underworld' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | 'Dialogue' | null;
 
 export class AppUI {
   private root: HTMLElement;
@@ -210,6 +211,7 @@ export class AppUI {
       { id: 'Employees', label: 'Staff' },
       { id: 'Stocks', label: 'Stocks (ASX)' },
       { id: 'Careers', label: 'Careers & Gigs' },
+      { id: 'City', label: 'City' },
       { id: 'Underworld', label: 'Underworld' },
       { id: 'BankHousing', label: 'Bank & Homes' },
       { id: 'Relationships', label: 'People' },
@@ -283,7 +285,7 @@ export class AppUI {
     // Top-left Controls Hint
     const hint = document.createElement('div');
     hint.className = 'controls-hint';
-    hint.textContent = 'E interact or take a car · Click or Q punch · U underworld · Esc settings and all controls';
+    hint.textContent = 'E interact or take a car · Click or Q punch · U underworld · C city and elections · Esc settings and all controls';
     this.hudWrapper.appendChild(hint);
 
     // Bottom-left Live GTA-style City Minimap + Speedometer
@@ -390,6 +392,11 @@ export class AppUI {
     } else if (prompt.id === 'venue' && prompt.venueId) {
       playSfx('click');
       this.world.beginEnter(prompt.venueId);
+    } else if (prompt.id === 'metro') {
+      this.togglePanel('Metro');
+    } else if (prompt.id === 'cityhall') {
+      playSfx('door');
+      this.world.beginEnterCityHall();
     } else if (prompt.id === 'undercroft') {
       if (undercroftOpen(this.store.crime)) {
         playSfx('door');
@@ -402,13 +409,14 @@ export class AppUI {
       }
     } else if (prompt.id === 'talk' && prompt.target) {
       const info = this.world.getNpcDialogueKey(prompt.target);
-      if (info?.key.startsWith('uw_')) {
+      if (info?.key === 'ch_clerk') this.openCity('city');
+      else if (info?.key.startsWith('uw_')) {
         if (info.key === 'uw_bar') {
           this.store.socialAction({ mood: 8, label: 'Juno' });
           this.store.toast('Juno', 'One on the house. Keep your voice down and your phone away.', 'info');
           return;
         }
-        this.uwTab = info.key.slice(3) as typeof this.uwTab;
+        this.uwTab = info.key.slice(3) as 'jobs' | 'fence' | 'arms' | 'crew';
         this.togglePanel('Underworld');
       } else if (info) this.openDialogue(info.key);
     } else if (prompt.id === 'spot' && prompt.target) {
@@ -561,6 +569,8 @@ export class AppUI {
         this.togglePanel('Stocks');
       } else if (e.code === 'KeyM') {
         this.togglePanel('Phone');
+      } else if (e.code === 'KeyC') {
+        this.togglePanel('City');
       } else if (e.code === 'KeyU') {
         this.togglePanel('Underworld');
       } else if (e.code === 'KeyG') {
@@ -599,6 +609,15 @@ export class AppUI {
     this.photoMode = !this.photoMode;
     this.hudWrapper.style.display = this.photoMode ? 'none' : 'block';
     this.photoBar.style.display = this.photoMode ? 'flex' : 'none';
+  }
+
+  public civic: CivicUI | null = null;
+  public close(): void { if (this.activePanel && !this.scene) this.togglePanel(null); }
+  public redraw(): void { if (this.activePanel && !this.scene) this.renderPanel(); }
+  public openCity(tab: 'city' | 'election' | 'office'): void {
+    if (this.civic) this.civic.tab = tab;
+    if (this.activePanel !== 'City') this.togglePanel('City');
+    else this.renderPanel();
   }
 
   // ---------- Scripted scenes (interrogation, court) ----------
@@ -722,6 +741,8 @@ export class AppUI {
       Businesses: 'AVERON Enterprises & Operations',
       Employees: 'Workforce & Operational Staffing',
       Careers: 'Careers & Side Hustles',
+      City: 'The Republic of AVERON',
+      Metro: 'AVERON Metro',
       Underworld: 'The Underworld',
       BankHousing: 'AVERON Bank & Real Estate',
       Relationships: 'AVERON Citizens & Relationships',
@@ -751,6 +772,8 @@ export class AppUI {
     else if (this.activePanel === 'Businesses') this.renderBusinesses(body);
     else if (this.activePanel === 'Employees') this.renderEmployees(body);
     else if (this.activePanel === 'Careers') this.renderCareers(body);
+    else if (this.activePanel === 'City') this.civic?.render(body);
+    else if (this.activePanel === 'Metro') this.civic?.renderMetro(body);
     else if (this.activePanel === 'Underworld') this.renderUnderworld(body);
     else if (this.activePanel === 'BankHousing') this.renderBankHousing(body);
     else if (this.activePanel === 'Relationships') this.renderRelationships(body);
@@ -887,7 +910,7 @@ export class AppUI {
     }
     body.appendChild(top);
     const q = this.gpsQuery.trim().toLowerCase();
-    const kinds = ['Homes', 'Venues', 'Landmarks', 'Work', 'People', 'Districts'] as const;
+    const kinds = ['Homes', 'Venues', 'Landmarks', 'Work', 'People', 'Transport', 'Districts'] as const;
     for (const k of kinds) {
       const rows = places.filter((p) => p.kind === k && (!q || p.name.toLowerCase().includes(q)));
       if (!rows.length) continue;
@@ -1306,7 +1329,8 @@ export class AppUI {
     const gun = g.gun && !ms.driving && !this.activePanel ? g.gun : null;
     const spare = gun ? this.store.crime.guns[gun.id] ?? 0 : 0;
     const arm = Math.round(this.store.crime.armour);
-    const key = [gun?.id, g.mag, spare, g.reloading > 0, g.aiming, g.recoil > 0.5, arm, w.stars, blink, Math.round(w.evade), this.store.crime.dirty, st, m && [m.label, Math.round(m.dist), Math.round(m.time), Math.round(m.hold * 20), Math.round(arrow * 10), m.hint].join(), rob && Math.round(rob.progress * 30), mug, ms.driving].join('|');
+    const pump = this.world.fuelStop();
+    const key = [ms.driving && Math.round(ms.fuel ?? 0), pump?.id, gun?.id, g.mag, spare, g.reloading > 0, g.aiming, g.recoil > 0.5, arm, w.stars, blink, Math.round(w.evade), this.store.crime.dirty, st, m && [m.label, Math.round(m.dist), Math.round(m.time), Math.round(m.hold * 20), Math.round(arrow * 10), m.hint].join(), rob && Math.round(rob.progress * 30), mug, ms.driving].join('|');
     if (key === this.crimeKey) return;
     this.crimeKey = key;
     const time = m && m.time > 0 ? `${Math.floor(m.time / 60)}:${String(Math.floor(m.time % 60)).padStart(2, '0')}` : '';
@@ -1317,6 +1341,8 @@ export class AppUI {
       ${st < 40 && !ms.driving ? `<div class="stam"><b style="width:${st * 2.5}%"></b></div>` : ''}
       ${gun ? `<div class="cross${g.aiming ? ' aim' : ''}${g.recoil > 0.5 ? ' hot' : ''}"><i></i><i></i><i></i><i></i></div><div class="ammo"><b>${g.reloading > 0 ? 'Reloading' : g.mag}</b><span>/ ${spare}</span><small>${gun.name}</small></div>` : ''}
       ${arm > 0 ? `<div class="arm"><b style="width:${arm}%"></b></div>` : ''}
+      ${ms.driving ? `<div class="fuel${ms.fuel! < 15 ? ' low' : ''}"><b style="width:${Math.round(ms.fuel!)}%"></b></div>` : ''}
+      ${pump ? `<div class="chint">Hold F: fill up at ${pump.name}</div>` : ''}
       ${rob ? `<div class="chint">Hold R: rob ${rob.name}${rob.progress > 0 ? `<div class="job-bar"><i style="width:${Math.round(rob.progress * 100)}%"></i></div>` : ''}</div>` : mug && !gun ? '<div class="chint">R mug · Q punch</div>' : ''}`;
   }
 
@@ -1764,6 +1790,12 @@ export class AppUI {
   }
 
   private handleSpot(id: string): void {
+    if (id === 'ballot') return this.civic?.ballot();
+    if (id === 'office') {
+      if (this.store.civics.president === 'you') return this.openCity('office');
+      this.store.toast('Security', 'That desk belongs to the president. Win an election first.', 'warning');
+      return;
+    }
     if (this.spotCooldown > 0 && id !== 'exit') return;
     switch (id) {
       case 'exit':

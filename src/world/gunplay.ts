@@ -19,12 +19,12 @@ export function buildGun(id: GunId): THREE.Group {
   else { add(0.045, 0.05, 0.72, 0, 0.035, 0.3, metal); add(0.05, 0.045, 0.2, 0, -0.005, 0.34, grip); add(0.045, 0.09, 0.3, 0, -0.02, -0.12, grip); }
   // The forearm hangs down -y, so turn the gun to continue out of the fist
   g.rotation.x = Math.PI / 2;
-  g.position.set(0, -0.33, 0.02);
+  g.position.set(0, -0.3, 0.015);
   return g;
 }
 
 export function aimPose(h: Human, recoil = 0): void {
-  const low = (m: THREE.Mesh, r: number): void => { const l = m.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x = r; };
+  const low = (m: THREE.Object3D, r: number): void => { const l = m.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x = r; };
   h.rightArm.rotation.x = -1.47 - recoil * 0.25;
   low(h.rightArm, -0.06);
   h.leftArm.rotation.x = -1.2;

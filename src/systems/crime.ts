@@ -40,6 +40,8 @@ export class WantedLevel {
   unseen = 0;
   evade = 0;
   stars = 0;
+  /** How hard the police look: set by the president's policing budget. */
+  vigor = 1;
 
   add(kind: CrimeKind): number {
     this.heat = Math.min(MAX_HEAT, this.heat + CRIMES[kind].heat);
@@ -51,7 +53,7 @@ export class WantedLevel {
 
   /** Seconds you must stay lost before the police give up. */
   get evadeNeeded(): number {
-    return 8 + this.stars * 8;
+    return (8 + this.stars * 8) * this.vigor;
   }
 
   get radius(): number {

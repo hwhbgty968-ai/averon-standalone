@@ -985,7 +985,7 @@ export class CrimeWorld {
 
 /** Guard stance, and a straight punch when k goes 1 -> 0. */
 export function pose(h: Human, k: number, left: boolean): void {
-  const low = (m: THREE.Mesh, r: number): void => { const l = m.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x = r; };
+  const low = (m: THREE.Object3D, r: number): void => { const l = m.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x = r; };
   const jab = k > 0 ? Math.sin(Math.min(1, k) * Math.PI) : 0;
   const a = left ? h.leftArm : h.rightArm;
   const b = left ? h.rightArm : h.leftArm;

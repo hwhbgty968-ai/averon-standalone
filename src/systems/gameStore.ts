@@ -1,5 +1,7 @@
 import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, HIT_SECONDS, QUIET_PRICE, RIVALS, fenceCut, newCrimeSave, payFor, rankFor, undercroftDoor, undercroftOpen, type ContractId, type CrimeSave, type GunId } from './crime';
-import { coolCase, newCase, recordCrime } from './justice';
+import { CANDIDATES, DEPOSIT, HEALTH_COST, TAX_RATES, dailyBill, dailyDrift, giveMomentum, newCivics, presidentName, recordPenalty, tickCivics, type CivicEvent, type Civics, type Decision, type Lever } from './civics';
+import { FUEL, METRO, cityHallDoor } from './services';
+import { coolCase, evidence, newCase, recordCrime } from './justice';
 import { CONTACTS, has, isNo, isYes, matchHome, matchUpgradeLevel, wantsBuy, wantsInsuranceTalk, wantsList, wantsRent, wantsRepair, wantsUpgrade, greeting } from './phone';
 import { CITY_CELLS, DISTRICT_NAME } from './cityPlan';
 import { HOME_SITES, HOME_UPGRADES, STATIC_PLACES, findPlaceByText, homeDoor, type Place } from './places';
@@ -373,7 +375,7 @@ export class GameStore {
       this.toast('Starving', 'You are starving. Your business suffers (-30% income). Eat something!', 'error');
     }
     if (l.health <= 0) {
-      const bill = this.chargeUpTo(400);
+      const bill = this.chargeUpTo(Math.round(400 * this.hospitalFactor()));
       l.health = 40;
       l.hunger = Math.max(l.hunger, 45);
       l.energy = Math.max(l.energy, 45);
@@ -542,6 +544,147 @@ export class GameStore {
     this.pushNews('Crime', 'Tycoon arrested', 'AVERON police arrested a local business owner this evening.');
     this.save();
     this.emit();
+  }
+
+  // ------------- The Republic: elections, policy, bills -------------
+
+  public get civics(): Civics {
+    return (this.life.civics ??= newCivics());
+  }
+
+  /** Business tax is set by whoever is president. */
+  public get taxRate(): number {
+    return TAX_RATES[this.civics.policy.tax];
+  }
+
+  public get record(): number {
+    return recordPenalty(this.life.arrests ?? 0, evidence(this.crime.case));
+  }
+
+  public tickCivicSecond(): CivicEvent {
+    const c = this.civics;
+    const ev = tickCivics(c, this.record);
+    if (ev === 'campaign') this.pushNews('Politics', 'The race for president is on', 'Candidates have started touring the districts. Polls open in a few minutes.');
+    if (ev === 'vote') this.pushNews('Politics', 'Polls are open', 'Queues are forming at City Hall.');
+    if (ev === 'result' && c.last) {
+      const w = presidentName(c.last.winner);
+      this.pushNews('Politics', c.last.winner === 'you' ? 'You are the new president' : `${w} wins the presidency`, `A margin of ${c.last.margin.toLocaleString()} votes. Business tax is now ${Math.round(this.taxRate * 100)}%.`);
+      this.save();
+      this.emit();
+    }
+    return ev;
+  }
+
+  /** Midnight: bills arrive, the papers print, the city drifts. */
+  public newDay(): void {
+    const c = this.civics;
+    dailyDrift(c, Math.min(18, (this.life.arrests ?? 0) + this.crime.jobs * 0.4));
+    const home = HOUSING.find((h) => h.id === this.state.housing.currentHomeId);
+    const bill = dailyBill(home?.valuation ?? 0, c);
+    c.bills += bill;
+    if (c.bills > bill * 4) {
+      this.life.mood = clamp(this.life.mood - 12);
+      this.toast('Final notice', `$${c.bills.toLocaleString()} of household bills are overdue. The power is off at home (-12 mood a day until you pay).`, 'error');
+    } else this.toast('Bills', `Power, water and council charge: $${bill}. Pay in City (C).`, 'info');
+    if (c.president === 'you') {
+      this.state.cash = roundCent(this.state.cash + 2500);
+      this.toast('Presidential salary', `+$2,500. Approval ${Math.round(c.approval)}%.`, 'success');
+      if (c.approval < 14) this.removeFromOffice('Recalled by voters');
+    }
+    this.pushNews('City', c.economy > 60 ? 'Shops report a strong day' : c.economy < 35 ? 'More empty shopfronts downtown' : 'Another steady day for business', `Approval of the president stands at ${Math.round(c.approval)}%. Safety index ${Math.round(c.safety)}, public mood ${Math.round(c.mood)}.`);
+    this.save();
+    this.emit();
+  }
+
+  public payBills(): void {
+    const c = this.civics;
+    if (c.bills <= 0 || !this.payFor(c.bills, 'Bills')) return;
+    this.toast('Bills paid', `-$${c.bills.toLocaleString()}. All square.`, 'success');
+    c.bills = 0;
+    this.save();
+    this.emit();
+  }
+
+  public vote(id: string): boolean {
+    const c = this.civics;
+    if (c.phase !== 'vote' || c.voted) return false;
+    c.voted = id;
+    this.life.mood = clamp(this.life.mood + 4);
+    this.toast('Vote cast', 'Your ballot is in the box.', 'success');
+    playSfx('coin');
+    this.save();
+    this.emit();
+    return true;
+  }
+
+  public donate(id: string): void {
+    if (this.civics.phase !== 'campaign' || !this.payFor(1000, 'Donation')) return;
+    giveMomentum(this.civics, id, 0.14);
+    this.toast('Donation', `$1,000 to ${CANDIDATES.find((k) => k.id === id)?.name}. Their posters go up overnight.`, 'success');
+    this.save();
+    this.emit();
+  }
+
+  public runForPresident(): boolean {
+    const c = this.civics;
+    if (c.phase !== 'campaign' || c.running || (this.life.jailSec ?? 0) > 0 || !this.payFor(DEPOSIT, 'Candidate deposit')) return false;
+    c.running = true;
+    this.pushNews('Politics', 'Business owner enters the race', this.record > 0.4 ? 'Opponents were quick to bring up the police record.' : 'An outsider with money and a plan.');
+    this.toast('You are on the ballot', 'Set your platform, hold rallies and win the debate.', 'success');
+    this.save();
+    this.emit();
+    return true;
+  }
+
+  public setLever(k: Lever, v: number): void {
+    const c = this.civics;
+    v = Math.max(0, Math.min(4, v));
+    if (c.phase !== 'term' && c.running) c.plan[k] = v;
+    else if (c.president === 'you' && c.changedAt >= 1) {
+      c.policy[k] = v;
+      c.changedAt = 0;
+      this.toast('Signed into law', 'It takes a few days for the city to feel it.', 'success');
+    } else return;
+    this.save();
+    this.emit();
+  }
+
+  public buyAds(): void {
+    if (!this.civics.running || !this.payFor(2000, 'TV adverts')) return;
+    giveMomentum(this.civics, 'you', 0.16);
+    this.toast('On air', 'Your face is on every screen tonight.', 'success');
+    this.save();
+    this.emit();
+  }
+
+  public decide(d: Decision, i: number): string {
+    const o = d.options[i];
+    const c = this.civics;
+    for (const k of Object.keys(o.fx) as (keyof typeof o.fx)[]) c[k] = Math.max(0, Math.min(100, c[k] + (o.fx[k] ?? 0)));
+    this.save();
+    this.emit();
+    return o.say;
+  }
+
+  public removeFromOffice(why: string): void {
+    const c = this.civics;
+    if (c.president !== 'you') return;
+    c.president = 'calder';
+    c.approval = 50;
+    c.t = Math.min(c.t, 60);
+    this.toast(why, 'You are no longer president. A new election is called.', 'error');
+    this.pushNews('Politics', `President out: ${why.toLowerCase()}`, 'Ines Calder returns as caretaker until the vote.');
+    this.save();
+    this.emit();
+  }
+
+  /** Buy fuel a little at a time while the pump runs. */
+  public payFuel(cost: number): boolean {
+    return this.spendCashOrBank(roundCent(cost));
+  }
+
+  public hospitalFactor(): number {
+    return HEALTH_COST[this.civics.policy.health];
   }
 
   // ------------- Underworld: dirty cash, respect, injuries -------------
@@ -743,6 +886,7 @@ export class GameStore {
     c.case = newCase();
     c.custody = false;
     c.busts++;
+    if (this.civics.president === 'you') this.removeFromOffice('Impeached');
     this.toast(title, `${sec}s inside, fined $${paid.toLocaleString()}.`, 'error');
     this.pushNews('Courts', `Tycoon ${title.toLowerCase()}`, `An AVERON business owner was sentenced to ${sec} seconds after a day in court.`);
     this.save();
@@ -775,7 +919,7 @@ export class GameStore {
     l.health = clamp(l.health - dmg);
     if (l.health > 0) return false;
     if (police) { l.health = 35; return true; }
-    const bill = this.chargeUpTo(350);
+    const bill = this.chargeUpTo(Math.round(350 * this.hospitalFactor()));
     l.health = 45;
     this.toast('Knocked out', `You woke up at the clinic. Bill: -$${bill.toFixed(0)}.`, 'error');
     this.save();
@@ -842,6 +986,12 @@ export class GameStore {
       if (!d) continue;
       if (h.id === 'community_shelter') continue;
       out.push({ id: `h_${h.id}`, name: h.name, kind: 'Homes', x: d.x, z: d.z });
+    }
+    {
+      const d = cityHallDoor();
+      out.push({ id: 'cityhall', name: 'City Hall', kind: 'Venues', x: d.x, z: d.z + 3 });
+      for (const m of METRO) out.push({ id: m.id, name: `Metro: ${m.name}`, kind: 'Transport', x: m.x, z: m.z + 2 });
+      for (const f of FUEL) out.push({ id: f.id, name: f.name, kind: 'Transport', x: f.x, z: f.z });
     }
     if (undercroftOpen(this.crime)) {
       const d = undercroftDoor();
@@ -1328,7 +1478,7 @@ export class GameStore {
     const l = this.life;
     if (Object.keys(this.state.businesses).length === 0) return;
     // Corporation tax accrues on profit; it is paid on tax day
-    if (profitPerSec > 0) l.taxOwed = roundCent((l.taxOwed ?? 0) + profitPerSec * GameStore.TAX_RATE);
+    if (profitPerSec > 0) l.taxOwed = roundCent((l.taxOwed ?? 0) + profitPerSec * this.taxRate);
     l.taxClock = (l.taxClock ?? GameStore.TAX_DAY_SEC) - 1;
     if (l.taxClock <= 0) {
       l.taxClock = GameStore.TAX_DAY_SEC;
@@ -1357,7 +1507,7 @@ export class GameStore {
       this.toast('TAX DAY', `You paid $${paid.toFixed(0)} but still owe $${left.toFixed(0)}. A 10% late penalty was added.`, 'error');
     } else {
       l.taxOwed = 0;
-      this.toast('Tax day', `Company tax paid: -$${paid.toFixed(0)} (${Math.round(GameStore.TAX_RATE * 100)}% of profit).`, 'info');
+      this.toast('Tax day', `Company tax paid: -$${paid.toFixed(0)} (${Math.round(this.taxRate * 100)}% of profit).`, 'info');
     }
     this.save();
     this.emit();

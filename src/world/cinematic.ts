@@ -5,6 +5,7 @@ export const WORLD_FX = {
   uTime: { value: 0 },
   uWet: { value: 0 },
   uNight: { value: 0 },
+  uHour: { value: 12 },
 };
 
 const NOISE = `

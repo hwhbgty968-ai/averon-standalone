@@ -7,6 +7,9 @@ import { undercroftOpen, type CrimeKind } from './systems/crime';
 import { isSerious, recordCrime, type Charge } from './systems/justice';
 import { JusticeFlow } from './ui/justiceFlow';
 import { Shell } from './ui/shell';
+import { CivicUI } from './ui/civicUI';
+import { MANHUNT } from './systems/civics';
+import { FUEL_PRICE } from './systems/services';
 import { playSfx, setEngine, unlockAudio } from './systems/audio';
 
 for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, () => unlockAudio(), { passive: true });
@@ -33,6 +36,17 @@ const CLOCK_SPEED_HRS_PER_SEC = 0.05;
 
 const crime = world.crime;
 const court = new JusticeFlow(ui, store, world);
+const civic = new CivicUI(ui, store, world);
+ui.civic = civic;
+world.setOwnFuel(store.life.fuel ?? 100);
+let pendingCivic: 'debate' | 'result' | null = null;
+let seasonShown = '';
+world.onRedLight = () => {
+  const paid = store.payFor(80, 'Red light camera');
+  store.life.licensePoints += paid ? 0 : 1;
+  store.toast('Flash!', paid ? 'Red light camera. $80 fine.' : 'Red light camera. You could not pay, so it is a licence point.', 'warning');
+  ui.flashHurt(0.05);
+};
 world.undercroftUnlocked = () => undercroftOpen(store.crime);
 world.guns.ammo = {
   owned: (id) => store.crime.guns[id] !== undefined,
@@ -143,7 +157,11 @@ function animate(now: number): void {
   if (!shell.started) return world.update(dt, 17.9); // title screen: always golden hour, and nothing in your save moves
   smoothDt += (dt - smoothDt) * 0.25; // evens out tiny frame-time jitter
 
-  store.clockTime = (store.clockTime + CLOCK_SPEED_HRS_PER_SEC * dt) % 24;
+  {
+    const next = store.clockTime + CLOCK_SPEED_HRS_PER_SEC * dt;
+    store.clockTime = next % 24;
+    if (next >= 24) store.newDay();
+  }
   clockUiAccum += dt;
   if (clockUiAccum >= 0.25) {
     clockUiAccum = 0;
@@ -167,6 +185,21 @@ function animate(now: number): void {
     }
     world.setHomeInfo(store.state.housing.currentHomeId, store.state.housing.ownedHomes, store.life.homeUpgrades ?? {});
     ui.updateMessageBadge();
+    {
+      const ev = civic.active || court.active ? 'none' : store.tickCivicSecond();
+      if (ev === 'debate' && store.civics.running) pendingCivic = 'debate';
+      if (ev === 'result') pendingCivic = 'result';
+      if (ev === 'campaign') store.toast('Election called', 'The race for president has begun. Press C to see the candidates, or stand yourself.', 'info');
+      if (ev === 'vote') store.toast('Polls are open', 'Vote at City Hall before they close. It is on your GPS.', 'info');
+      if (pendingCivic && !ui.busy() && !world.isBusy() && !world.isJailed() && crime.wanted.stars === 0 && !crime.mission && !store.job && !ms.driving) {
+        if (pendingCivic === 'debate') { if (store.civics.phase === 'campaign') civic.debate(); }
+        else civic.results();
+        pendingCivic = null;
+      }
+      if (store.civics.phase !== seasonShown) world.services.setSeason((seasonShown = store.civics.phase) as 'term' | 'campaign' | 'vote');
+      crime.wanted.vigor = MANHUNT[store.civics.policy.police];
+      store.life.fuel = world.ownFuel;
+    }
     if ((store.life.jailSec ?? 0) <= 0 && !court.active && !store.crime.custody) {
       const r = store.tickCrime();
       if (r.summons) {
@@ -234,6 +267,11 @@ function animate(now: number): void {
       }
       ui.updateJobHud(null);
     }
+  }
+
+  if (world.isKeyDown('KeyF') && world.fuelStop()) {
+    const want = Math.min(100 - world.fuel, dt * 16);
+    if (want > 0.001) { if (store.payFuel(want * FUEL_PRICE)) world.pump(dt); else store.toast('Declined', 'You cannot afford more fuel.', 'warning'); }
   }
 
   stockAccum += dt;

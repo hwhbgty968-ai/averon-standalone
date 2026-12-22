@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CITY_CELLS, type Cell } from '../systems/cityPlan';
 import { WORLD_FX } from './cinematic';
+import { ELBOW, HIP, KNEE, SHOULDER, crowdGeometry } from './humans';
 
 const tint = (g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry => {
   const c = new THREE.Color(hex);
@@ -76,6 +77,36 @@ export function buildCarGeometry(kind: 'sedan' | 'suv'): { body: THREE.BufferGeo
   return { body: mergeGeometries(parts, false)!, lights: mergeGeometries(li, false)! };
 }
 
+/** City bus (long, glazed) or delivery van. */
+export function buildBusGeometry(bus: boolean): THREE.BufferGeometry {
+  const L = bus ? 11 : 6.2, W = bus ? 2.5 : 2.1, H = bus ? 3.05 : 2.6;
+  const out: THREE.BufferGeometry[] = [];
+  const b = (w: number, h: number, d: number, x: number, y: number, z: number, hex: string): void => { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); g.deleteAttribute('uv'); out.push(tint(g, hex)); };
+  const body = bus ? '#e9e4da' : '#f1f1ee', trim = bus ? '#c8323f' : '#2d6f8e';
+  b(W, H - 0.5, L, 0, 0.45 + (H - 0.5) / 2, 0, body);
+  b(W + 0.02, 0.5, L + 0.02, 0, 0.95, 0, trim);
+  if (bus) { b(W + 0.03, 0.95, L - 1.1, 0, 2.1, -0.1, '#14191f'); for (let i = 0; i < 6; i++) b(W + 0.05, 0.98, 0.09, 0, 2.1, -4.4 + i * 1.72, body); }
+  else b(W + 0.03, 0.7, 1.1, 0, 1.9, L / 2 - 1.1, '#14191f');
+  b(W - 0.25, bus ? 1.3 : 0.8, 0.05, 0, bus ? 1.95 : 1.9, L / 2 + 0.01, '#14191f');
+  b(1.5, 0.28, 0.05, 0, H - 0.22, L / 2 + 0.02, bus ? '#ffb648' : trim);
+  for (const x of [-W / 2 + 0.35, W / 2 - 0.35]) { b(0.36, 0.18, 0.05, x, 0.75, L / 2 + 0.03, '#fff6dd'); b(0.3, 0.3, 0.05, x, 0.9, -L / 2 - 0.02, '#c01824'); }
+  for (const z of [L * 0.3, -L * 0.3]) for (const x of [-W / 2 + 0.14, W / 2 - 0.14]) { const g = new THREE.CylinderGeometry(0.46, 0.46, 0.3, 12); g.rotateZ(Math.PI / 2); g.translate(x, 0.46, z); g.deleteAttribute('uv'); out.push(tint(g, '#0c0c0e')); }
+  return mergeGeometries(out, false)!;
+}
+
+/** Bench, bin and planter: one piece of street furniture. */
+function buildFurniture(): THREE.BufferGeometry {
+  const out: THREE.BufferGeometry[] = [];
+  const b = (w: number, h: number, d: number, x: number, y: number, z: number, hex: string): void => { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); g.deleteAttribute('uv'); out.push(tint(g, hex)); };
+  for (let i = 0; i < 3; i++) b(1.7, 0.045, 0.12, 0, 0.46, -0.15 + i * 0.15, '#8a5f3b');
+  for (let i = 0; i < 2; i++) b(1.7, 0.1, 0.04, 0, 0.68 + i * 0.15, -0.25, '#8a5f3b');
+  for (const x of [-0.7, 0.7]) { b(0.06, 0.46, 0.42, x, 0.23, 0, '#2a2d32'); b(0.06, 0.5, 0.05, x, 0.68, -0.27, '#2a2d32'); }
+  b(0.46, 0.85, 0.46, 1.5, 0.43, -0.05, '#2f4a3c'); b(0.5, 0.08, 0.5, 1.5, 0.89, -0.05, '#1f2f27'); b(0.3, 0.12, 0.02, 1.5, 0.74, 0.19, '#0d0f0e');
+  b(1.1, 0.5, 0.5, -1.75, 0.25, -0.05, '#b9b1a2');
+  for (let i = 0; i < 4; i++) { const g = new THREE.SphereGeometry(0.24, 7, 5); g.translate(-2.1 + i * 0.24, 0.62 + (i % 2) * 0.06, -0.05); g.deleteAttribute('uv'); out.push(tint(g, ['#4d7d3a', '#5f9145', '#b5486a', '#4d7d3a'][i])); }
+  return mergeGeometries(out, false)!;
+}
+
 function buildPalm(): { trunk: THREE.BufferGeometry; crown: THREE.BufferGeometry } {
   const H = 9;
   const curve = (y: number): number => Math.pow(y / H, 2) * 0.9;
@@ -126,35 +157,8 @@ function frondTexture(): THREE.CanvasTexture {
   return t;
 }
 
-/** Person as one mesh; the legs and arms swing in the vertex shader, so a whole crowd is one draw call. */
-function buildPersonGeometry(): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  const add = (g: THREE.BufferGeometry, part: number, limb: number, x: number, y: number, z = 0): void => {
-    g.translate(x, y, z);
-    const n = g.toNonIndexed();
-    const k = n.getAttribute('position').count;
-    n.setAttribute('aPart', new THREE.Float32BufferAttribute(new Float32Array(k).fill(part), 1));
-    n.setAttribute('aLimb', new THREE.Float32BufferAttribute(new Float32Array(k).fill(limb), 1));
-    n.deleteAttribute('uv');
-    parts.push(n);
-  };
-  // part 0 skin, 1 top, 2 trousers, 3 dark (hair, shoes). limb: signed swing direction; |1| leg, |2| arm
-  const torso = new THREE.CapsuleGeometry(0.19, 0.34, 4, 10); torso.scale(1.12, 1, 0.72); add(torso, 1, 0, 0, 1.2);
-  const hips = new THREE.SphereGeometry(0.19, 10, 6); hips.scale(1, 0.7, 0.8); add(hips, 2, 0, 0, 0.92);
-  add(new THREE.CylinderGeometry(0.055, 0.065, 0.12, 8), 0, 0, 0, 1.53);
-  const head = new THREE.SphereGeometry(0.115, 12, 10); head.scale(0.9, 1.16, 1); add(head, 0, 0, 0, 1.68, 0.01);
-  const hair = new THREE.SphereGeometry(0.125, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55); hair.scale(0.94, 1.12, 1.02); hair.rotateX(-0.35); add(hair, 3, 0, 0, 1.7, -0.012);
-  for (const s of [-1, 1]) {
-    const leg = new THREE.CapsuleGeometry(0.082, 0.62, 3, 8); add(leg, 2, s, s * 0.1, 0.5);
-    const shoe = new THREE.BoxGeometry(0.1, 0.08, 0.26); add(shoe, 3, s, s * 0.1, 0.05, 0.05);
-    const up = new THREE.CapsuleGeometry(0.058, 0.2, 3, 8); add(up, 1, -s * 2, s * 0.255, 1.29);
-    const lo = new THREE.CapsuleGeometry(0.044, 0.34, 3, 8); add(lo, 0, -s * 2, s * 0.262, 0.98);
-  }
-  return mergeGeometries(parts, false)!;
-}
-
 interface Spot { x: number; z: number; ry: number; s: number; c: number; taken?: boolean }
-type SpotKind = 'palm' | 'lamp' | 'sedan' | 'suv';
+type SpotKind = 'palm' | 'lamp' | 'sedan' | 'suv' | 'furn';
 const PAINT = ['#0d0f12', '#f2f2ee', '#8b9096', '#b01721', '#134a8c', '#e07b1c', '#0f7a78', '#d9b98a', '#3d4148', '#f3c1cf', '#d6d9dc', '#5a1d2a'];
 const TOPS = ['#f4f1ea', '#1c2230', '#e2574c', '#2f8f9d', '#f2b134', '#7c5cbf', '#4a7c4e', '#e99ab0', '#2b5fae', '#111'];
 const LEGS = ['#27364f', '#1b1c20', '#8d7c63', '#5b6470', '#d8cfbd', '#3a2e2a'];
@@ -192,6 +196,7 @@ export class Streetscape {
           const x = sx + ax * t, z = sz + az * t;
           if (i % 3 === 1) this.put('lamp', { x, z, ry: face, s: 1, c: 0 });
           else if (palmy || r() < 0.3) this.put('palm', { x: x + (r() - 0.5) * 0.3, z, ry: r() * 6.28, s: 0.8 + r() * 0.5, c: 0 });
+          if (i < n && i % 2 === 0 && c.district !== 'harbor' && r() < 0.55) this.put('furn', { x: x + ax * 6.2, z: z + az * 6.2, ry: face + Math.PI, s: 1, c: 0 });
           if (i < n && t > 5 && t < len - 10 && r() < (c.district === 'wild' ? 0.14 : 0.42)) {
             const k = 3.75; // parked just off the kerb
             const px = ax ? x + 6 : side === 2 ? c.x1 + k : c.x0 - k;
@@ -242,13 +247,14 @@ export class Streetscape {
 
     const carMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.6, side: THREE.DoubleSide });
     for (const k of ['sedan', 'suv'] as const) this.mk(k, buildCarGeometry(k).body, carMat, 420, true);
+    this.mk('furn', buildFurniture(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }), 260, true);
     this.buildPeople(r);
   }
 
   private put(k: SpotKind, s: Spot): void {
     const key = `${Math.floor(s.x / this.B)},${Math.floor(s.z / this.B)}`;
     let b = this.buckets.get(key);
-    if (!b) this.buckets.set(key, (b = { palm: [], lamp: [], sedan: [], suv: [] }));
+    if (!b) this.buckets.set(key, (b = { palm: [], lamp: [], sedan: [], suv: [], furn: [] }));
     b[k].push(s);
   }
 
@@ -277,7 +283,7 @@ export class Streetscape {
 
   private buildPeople(r: () => number): void {
     const N = 110;
-    const g = buildPersonGeometry();
+    const g = crowdGeometry();
     const m = new THREE.MeshStandardMaterial({ roughness: 0.8 });
     const col3 = (list: string[]) => {
       const a = new Float32Array(N * 3);
@@ -293,8 +299,8 @@ export class Streetscape {
         .replace('#include <begin_vertex>', `#include <begin_vertex>
           vCol = aPart < .5 ? iSkin : aPart < 1.5 ? iTop : aPart < 2.5 ? iLeg : vec3(.035,.028,.025);
           if (abs(aLimb) > .5) {
-            float arm = step(1.5, abs(aLimb)); float piv = mix(.9, 1.42, arm); float sw = sin(iPhase) * sign(aLimb) * mix(.5, .42, arm);
-            float below = piv - position.y; float knee = mix(.42, .34, arm);
+            float arm = step(1.5, abs(aLimb)); float piv = mix(${HIP}, ${SHOULDER}, arm); float sw = sin(iPhase) * sign(aLimb) * mix(.5, .42, arm);
+            float below = piv - position.y; float knee = mix(${KNEE}, ${ELBOW}, arm);
             float bend = max(0., below - knee) * mix(max(0., -cos(iPhase) * sign(aLimb)) * .9, -.5, arm);
             transformed.y = piv - below * cos(sw); transformed.z += below * sin(sw) - bend;
           }
@@ -309,17 +315,17 @@ export class Streetscape {
 
   private rebuild(px: number, pz: number): void {
     const R = 430;
-    const counts: Record<string, number> = { trunk: 0, crown: 0, pole: 0, head: 0, pool: 0, sedan: 0, suv: 0 };
+    const counts: Record<string, number> = { trunk: 0, crown: 0, pole: 0, head: 0, pool: 0, sedan: 0, suv: 0, furn: 0 };
     const d = this.dummy;
     const col = new THREE.Color();
-    const list: Record<SpotKind, [number, Spot][]> = { palm: [], lamp: [], sedan: [], suv: [] };
+    const list: Record<SpotKind, [number, Spot][]> = { palm: [], lamp: [], sedan: [], suv: [], furn: [] };
     const b0 = Math.floor((px - R) / this.B), b1 = Math.floor((px + R) / this.B), c0 = Math.floor((pz - R) / this.B), c1 = Math.floor((pz + R) / this.B);
     for (let i = b0; i <= b1; i++) for (let j = c0; j <= c1; j++) {
       const b = this.buckets.get(`${i},${j}`);
       if (!b) continue;
-      for (const k of ['palm', 'lamp', 'sedan', 'suv'] as const) for (const s of b[k]) {
+      for (const k of ['palm', 'lamp', 'sedan', 'suv', 'furn'] as const) for (const s of b[k]) {
         const q = (s.x - px) ** 2 + (s.z - pz) ** 2;
-        if (!s.taken && q < (k === 'sedan' || k === 'suv' ? 240 * 240 : R * R)) list[k].push([q, s]);
+        if (!s.taken && q < (k === 'sedan' || k === 'suv' ? 240 * 240 : k === 'furn' ? 130 * 130 : R * R)) list[k].push([q, s]);
       }
     }
     const place = (mesh: string, s: Spot, y: number): number => {
@@ -331,13 +337,14 @@ export class Streetscape {
       counts[mesh] = n + 1;
       return n;
     };
-    for (const k of ['palm', 'lamp', 'sedan', 'suv'] as const) {
+    for (const k of ['palm', 'lamp', 'sedan', 'suv', 'furn'] as const) {
       list[k].sort((a, b) => a[0] - b[0]);
       const nr = list[k].filter((e) => e[0] < 150 * 150).length;
       for (const m of k === 'palm' ? ['trunk', 'crown'] : k === 'lamp' ? ['pole'] : [k]) this.nearCount[m] = nr;
       for (const [, s] of list[k]) {
         if (k === 'palm') { place('trunk', s, 0.15); place('crown', s, 0.15); }
         else if (k === 'lamp') { place('pole', s, 0.15); place('head', s, 0.15); place('pool', s, 0); }
+        else if (k === 'furn') place('furn', s, 0.17);
         else { const n = place(k, s, 0.07); if (n >= 0) this.meshes[k].setColorAt(n, col.set(PAINT[s.c])); }
       }
     }
@@ -363,7 +370,7 @@ export class Streetscape {
 
   /** Keep a patch of pavement free of lamps, palms and parked cars. */
   public clearSpots(x: number, z: number, r: number): void {
-    this.spotsNear(x, z, ['palm', 'lamp', 'sedan', 'suv'], r, (_k, s) => { s.taken = true; });
+    this.spotsNear(x, z, ['palm', 'lamp', 'sedan', 'suv', 'furn'], r, (_k, s) => { s.taken = true; });
     this.lastX = 1e9;
   }
 
@@ -442,9 +449,13 @@ export class Streetscape {
     this.lampMat.color.setRGB(0.35 + on * 5, 0.33 + on * 3.4, 0.3 + on * 1.7);
     const d = this.dummy;
     const nn = this.near.length;
-    this.people.count = nn ? this.pState.length : 0;
+    // Streets are busiest at rush hour and nearly empty before dawn
+    const h = WORLD_FX.uHour.value;
+    const busy = h < 5 ? 0.16 : h < 7 ? 0.4 : h < 9.5 ? 1 : h < 16 ? 0.78 : h < 20 ? 1 : h < 23 ? 0.6 : 0.3;
+    this.people.count = nn ? Math.round(this.pState.length * busy) : 0;
     if (!nn) return;
     for (let i = 0; i < this.pState.length; i++) {
+      if (i >= this.people.count) { this.pState[i].x = this.pState[i].z = 1e6; continue; }
       const p = this.pState[i];
       if (Math.abs(p.cell.cx - px) > 270 || Math.abs(p.cell.cz - pz) > 270) p.cell = this.near[(i * 7) % nn];
       if (p.panic > 0) p.panic -= dt;

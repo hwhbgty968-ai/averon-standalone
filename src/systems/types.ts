@@ -191,6 +191,8 @@ export interface LifeState {
   mealsTotal: number;
   blackouts: number;
   jailSec?: number; // time left on a prison sentence
+  civics?: import('./civics').Civics;
+  fuel?: number; // your GT's tank, 0-100
   noBail?: boolean; // sentenced for a killing
   fledStop?: boolean; // drove away from a traffic stop: plate is known
   crime?: import('./crime').CrimeSave;

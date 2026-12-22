@@ -7,6 +7,7 @@ export type Sfx =
   | 'shotgun'
   | 'reload'
   | 'gavel'
+  | 'firework'
   | 'buy' | 'clink' | 'siren' | 'crash' | 'blackout' | 'thunder' | 'error' | 'coin'
   | 'click' | 'door' | 'clang' | 'taser' | 'bell' | 'step' | 'cheer' | 'horn';
 
@@ -208,6 +209,10 @@ export function playSfx(name: Sfx): void {
     case 'reload':
       noise(c, 0, 0.05, 0.2, 4000, 1200);
       noise(c, 0.18, 0.06, 0.24, 3000, 900);
+      break;
+    case 'firework':
+      noise(c, 0, 0.7, 0.35, 700);
+      noise(c, 0.25, 0.7, 0.1, 6000, 2500);
       break;
     case 'gavel':
       for (const t of [0, 0.32]) { noise(c, t, 0.08, 0.6, 1400); tone(c, 210, t, 0.1, 'sine', 0.4, 110); }

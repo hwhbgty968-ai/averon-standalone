@@ -3,10 +3,10 @@ import * as THREE from 'three';
 
 export interface Person {
   group: THREE.Group;
-  leftArm: THREE.Mesh;
-  rightArm: THREE.Mesh;
-  leftLeg: THREE.Mesh;
-  rightLeg: THREE.Mesh;
+  leftArm: THREE.Object3D;
+  rightArm: THREE.Object3D;
+  leftLeg: THREE.Object3D;
+  rightLeg: THREE.Object3D;
 }
 
 export interface InteriorNpc {
@@ -99,8 +99,8 @@ export function buildInterior(
     p.group.position.set(x, 0.02, z);
     p.group.rotation.y = yaw;
     if (tint) {
-      const apron = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.05), std(tint, 0.6));
-      apron.position.set(0, 1.3, 0.22);
+      const apron = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.5, 0.02), std(tint, 0.6));
+      apron.position.set(0, 0.98, 0.135);
       p.group.add(apron);
     }
     group.add(p.group);
@@ -130,14 +130,14 @@ export function buildInterior(
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   })();
-  const floorColor = kind === 'jail' ? '#6b6e74' : kind === 'underworld' ? '#26232a' : kind === 'interview' ? '#4a4f55' : kind === 'clinic' ? '#cfd6dd' : kind === 'store' ? '#d8d4c8' : undefined;
+  const floorColor = kind === 'jail' ? '#6b6e74' : kind === 'underworld' ? '#26232a' : kind === 'cityhall' ? '#d9d3c6' : kind === 'debate' ? '#171a24' : kind === 'interview' ? '#4a4f55' : kind === 'clinic' ? '#cfd6dd' : kind === 'store' ? '#d8d4c8' : undefined;
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(W, D),
     floorColor ? std(floorColor, 0.45, 0.05) : new THREE.MeshStandardMaterial({ map: wood, roughness: 0.55, metalness: 0.08 })
   );
   floor.rotation.x = -Math.PI / 2;
   group.add(floor);
-  const wallColor = kind === 'pub' ? '#7a3b2e' : kind === 'restaurant' ? '#8a5a3c' : kind === 'fastfood' ? '#c9892f' : kind === 'clinic' ? '#e6eef2' : kind === 'store' ? '#e9e5da' : kind === 'hotel' ? '#4b3a5a' : kind === 'home' ? '#d9d2c4' : kind === 'underworld' ? '#2a1d22' : kind === 'court' ? '#cdbfa4' : kind === 'interview' ? '#59636b' : '#8d939c';
+  const wallColor = kind === 'pub' ? '#7a3b2e' : kind === 'restaurant' ? '#8a5a3c' : kind === 'fastfood' ? '#c9892f' : kind === 'clinic' ? '#e6eef2' : kind === 'store' ? '#e9e5da' : kind === 'hotel' ? '#4b3a5a' : kind === 'home' ? '#d9d2c4' : kind === 'underworld' ? '#2a1d22' : kind === 'court' ? '#cdbfa4' : kind === 'cityhall' ? '#ddd6c6' : kind === 'debate' ? '#10131f' : kind === 'interview' ? '#59636b' : '#8d939c';
   const wallMat = std(wallColor, 0.9);
   box(W + 0.8, H, 0.4, wallMat, 0, H / 2, D / 2 + 0.2); // back
   box(0.4, H, D, wallMat, -W / 2 - 0.2, H / 2, 0); // left
@@ -508,6 +508,66 @@ export function buildInterior(
     person('marlow', 'Old Marlow', 'Fence', 'uw_fence', 8.0, 6.3, Math.PI, 57, 'sway', ['Dirty in, clean out.', 'I do not ask, you do not tell.']);
     person('kane', 'Kane', 'Runs the crew', 'uw_crew', 7.2, -3.2, -0.6, 38, 'sway', ['My people are quiet. That costs extra.', 'Say a name and it is done.']);
     person('barkeep2', 'Juno', 'Bartender', 'uw_bar', -7.6, -4.4, 0, 46, 'bartender', ['On the house tonight.', 'Detectives drink next door, funny enough.']);
+  } else if (kind === 'cityhall') {
+    music = 'calm';
+    hemi = 0.8;
+    const marble = std('#e6e1d5', 0.25, 0.05);
+    const oak = std('#6a4527', 0.45);
+    const navy = std('#1d2c44', 0.7);
+    const gold = std('#c9a552', 0.3, 0.8);
+    neon(name, 0, 4.05, D / 2 - 0.2, 6);
+    for (const x of [-8.6, -3.6, 3.6, 8.6]) { cyl(0.36, 0.4, H, marble, x, H / 2, -1.8, 20); cyl(0.52, 0.52, 0.2, marble, x, 0.1, -1.8, 20); cyl(0.52, 0.52, 0.24, marble, x, H - 0.12, -1.8, 20); colliders.push(new THREE.Box3(new THREE.Vector3(origin.x + x - 0.45, 0, origin.z - 2.25), new THREE.Vector3(origin.x + x + 0.45, H, origin.z - 1.35))); }
+    box(2.4, 0.03, 12, std('#7a2430', 0.95), 0, 0.02, -1.2);
+    // Reception
+    counter(5, 0, 3.4, '#5a3a20', '#e6e1d5');
+    person('ch_clerk', 'Imani', 'City clerk', 'ch_clerk', 0, 4.6, Math.PI, 41, 'idle', ['Bills on the left, ballots on the left. Everything is on the left.', 'Do you have a form for that?', 'The president is in a meeting.']);
+    // Polling booths and ballot box
+    for (let i = 0; i < 3; i++) {
+      const bx = -9.4 + i * 1.7;
+      box(0.06, 1.9, 1.0, navy, bx - 0.75, 1.0, 5.6, true);
+      box(1.5, 0.06, 0.6, oak, bx, 1.02, 5.7);
+      box(1.5, 0.9, 0.04, navy, bx, 1.6, 6.08);
+      if (i === 2) box(0.06, 1.9, 1.0, navy, bx + 0.75, 1.0, 5.6, true);
+    }
+    box(0.62, 0.75, 0.5, std('#dfe6ea', 0.2), -7.6, 1.2, 2.6, true);
+    box(0.7, 0.8, 0.6, oak, -7.6, 0.4, 2.6, true);
+    box(0.3, 0.02, 0.05, std('#111'), -7.6, 1.585, 2.6);
+    spot('ballot', 'Press E — Polling station', -7.6, 1.5, 2.3);
+    // The president's office, behind a low rail
+    box(0.1, 1.0, 5.4, oak, 5.2, 0.5, 4.9, true);
+    box(3.2, 0.95, 1.2, oak, 8.2, 0.48, 4.6, true);
+    box(3.4, 0.07, 1.35, std('#3b2513', 0.3), 8.2, 0.98, 4.6);
+    box(0.8, 1.3, 0.7, std('#3a1620', 0.5), 8.2, 0.75, 6.2, true);
+    for (const x of [6.4, 10]) { cyl(0.035, 0.035, 3, gold, x, 1.5, 7.2, 8); box(0.8, 1.3, 0.05, x < 8 ? navy : std('#7a2430', 0.8), x + 0.42, 2.2, 7.2); }
+    cyl(0.62, 0.62, 0.06, gold, 8.2, 3.3, D / 2 - 0.2, 26).rotation.x = Math.PI / 2;
+    box(0.5, 0.36, 0.03, std('#14181e', 0.3), 7.5, 1.22, 4.5);
+    spot('office', 'Press E — The president\'s desk', 8.0, 2.9, 2.0);
+    for (const x of [-9.8, 9.8]) plant(x, -6.4);
+    for (const x of [-7, 7]) { box(2.6, 0.45, 0.7, std('#33405a', 0.8), x, 0.24, -5.4, true); }
+    light(0, 4.2, 2.6, '#fff0d4', 17, 12);
+    light(-7.6, 3.9, 3.6, '#fff2dc', 14, 9);
+    light(8.2, 3.7, 4.2, '#ffe2b4', 14, 9);
+    light(0, 4.2, -5, '#fff0d4', 13, 11);
+  } else if (kind === 'debate') {
+    hemi = 0.42;
+    const floorM = std('#141a2c', 0.25, 0.3);
+    box(17, 0.4, 5.6, floorM, 0, 0.2, 4.4);
+    box(17.1, 0.06, 0.06, new THREE.MeshBasicMaterial({ color: '#ff7f8f' }), 0, 0.36, 1.57);
+    for (let i = 0; i < 7; i++) box(2.1, 3.7, 0.12, std(i % 2 ? '#1a2546' : '#223063', 0.5), -7.2 + i * 2.4, 2.4, 7.5);
+    neon(name, 0, 3.5, 7.38, 8);
+    [-6.2, -3.1, 0, 3.1, 6.2].forEach((x, i) => {
+      const c = ['#2f8f9d', '#d99a2b', '#ff7f8f', '#a63d4a', '#5b8f3e'][i];
+      box(0.95, 1.0, 0.55, std('#e8e6e0', 0.4), x, 0.9, 3.5);
+      box(1.05, 0.06, 0.65, std('#23283a', 0.3), x, 1.43, 3.5);
+      box(0.97, 0.12, 0.57, new THREE.MeshBasicMaterial({ color: c }), x, 0.52, 3.5);
+      cyl(0.012, 0.012, 0.22, std('#111'), x + 0.2, 1.56, 3.35, 6);
+      if (i !== 2) { const q = mk([31, 52, 0, 38, 45][i], { jacket: ['#28505a', '#2c2f38', '', '#3a2026', '#31452a'][i], pants: '#1c1d22' }); q.group.position.set(x, 0.4, 4.15); q.group.rotation.y = Math.PI; group.add(q.group); cast.push(q); }
+    });
+    for (let r = 0; r < 3; r++) for (let i = 0; i < 9; i++) { const q = mk(5 + r * 9 + i * 3); q.group.position.set(-6.4 + i * 1.6 + (r % 2) * 0.5, -0.4 + r * 0.0, -2.2 - r * 1.5); sit(q); group.add(q.group); box(0.5, 0.06, 0.5, std('#2b2f3c'), -6.4 + i * 1.6 + (r % 2) * 0.5, 0.46, -2.2 - r * 1.5); }
+    light(0, 4.4, 2.2, '#fff1dc', 22, 11);
+    light(-6, 4.2, 2.4, '#dfe8ff', 15, 9);
+    light(6, 4.2, 2.4, '#dfe8ff', 15, 9);
+    light(0, 3.6, -4, '#7f93ff', 8, 10);
   } else if (kind === 'interview') {
     hemi = 0.2;
     const wall = std('#525c64', 0.95);
@@ -570,13 +630,13 @@ export function buildInterior(
       group.add(q.group);
       return q;
     };
-    put(33, 0, 1.12, 6.7, Math.PI, true, { jacket: '#101014', pants: '#101014' });
+    put(33, 0, 1.36, 6.6, Math.PI, true, { jacket: '#101014', pants: '#101014' });
     put(50, 2.6, 0.02, -0.1, 0.1, false, { jacket: '#1d2a45', pants: '#1a2338' });
     put(31, -4.1, 0.02, -0.1, 0, false, { jacket: '#4a2230', pants: '#1d1b22' });
     put(72, -10.0, 0.02, 1.5, Math.PI / 2, false, { jacket: '#1b2a4a', pants: '#151c2c', hat: '#111827', stripe: '#c8d2e0' });
     put(20, -5.6, 0.55, 5.1, Math.PI - 0.5, true); // whoever is on the stand
-    for (let i = 0; i < 12; i++) cast.push(put(61 + i * 5, i < 6 ? 7.5 : 9.0, i < 6 ? 0.78 : 1.23, -2.1 + (i % 6) * 1.32, -Math.PI / 2, true));
-    for (let i = 0; i < 9; i++) put(15 + i * 7, -8.4 + (i % 5) * 1.5 + (i > 4 ? 11.6 : 0), 0.5, i % 2 ? -3.7 : -5.2, 0, true);
+    for (let i = 0; i < 12; i++) cast.push(put(61 + i * 5, i < 6 ? 7.5 : 9.0, i < 6 ? 0.36 : 0.81, -2.1 + (i % 6) * 1.32, -Math.PI / 2, true));
+    for (let i = 0; i < 9; i++) put(15 + i * 7, -8.4 + (i % 5) * 1.5 + (i > 4 ? 11.6 : 0), 0.04, i % 2 ? -3.7 : -5.2, 0, true);
   } else {
     // jail / police station
     hemi = 0.55;
@@ -605,7 +665,7 @@ export function buildInterior(
     spot('bunk', 'Press E — Lie on the bunk', -9.0, 5.8, 2.4);
   }
 
-  if (kind !== 'court' && kind !== 'interview') exitSpot();
+  if (!['court', 'interview', 'debate'].includes(kind)) exitSpot();
 
   const mg = 0.7;
   const bounds = { minX: origin.x - W / 2 + mg, maxX: origin.x + W / 2 - mg, minZ: origin.z - D / 2 + 0.4, maxZ: origin.z + D / 2 - mg };
