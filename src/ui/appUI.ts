@@ -1,3 +1,4 @@
+import { CONTRACTS, fenceCut, payFor, rankFor } from '../systems/crime';
 import {
   BUSINESSES,
   CAREERS,
@@ -20,7 +21,7 @@ import { CONTACTS } from '../systems/phone';
 import { DISTRICT_COLOR } from '../systems/cityPlan';
 import { HOME_UPGRADES, homeEntrance } from '../systems/places';
 
-type PanelTab = 'Phone' | 'GPS' | 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | 'Dialogue' | null;
+type PanelTab = 'Phone' | 'GPS' | 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'Underworld' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | 'Dialogue' | null;
 
 export class AppUI {
   private root: HTMLElement;
@@ -207,6 +208,7 @@ export class AppUI {
       { id: 'Employees', label: 'Staff' },
       { id: 'Stocks', label: 'Stocks (ASX)' },
       { id: 'Careers', label: 'Careers & Gigs' },
+      { id: 'Underworld', label: 'Underworld' },
       { id: 'BankHousing', label: 'Bank & Homes' },
       { id: 'Relationships', label: 'People' },
       { id: 'Save', label: 'Save / Backup' },
@@ -279,7 +281,7 @@ export class AppUI {
     // Top-left Controls Hint
     const hint = document.createElement('div');
     hint.className = 'controls-hint';
-    hint.textContent = 'WASD Move/Drive · E Enter Car / Interact · Shift Boost · Drag Orbit · F8 Shots';
+    hint.textContent = 'WASD move · Shift sprint / boost · E interact or take a car · Click or Q punch · X block · R mug or rob · Space handbrake · U underworld';
     this.hudWrapper.appendChild(hint);
 
     // Bottom-left Live GTA-style City Minimap + Speedometer
@@ -418,7 +420,7 @@ export class AppUI {
     const ms = this.world.getMinimapState();
     if (ms.driving) {
       this.speedBadge.style.display = 'block';
-      this.speedBadge.textContent = `${ms.speedKmh} KM/H · GT`;
+      this.speedBadge.textContent = `${ms.speedKmh} KM/H · ${ms.carName ?? 'GT'}`;
     } else {
       this.speedBadge.style.display = 'none';
     }
@@ -499,6 +501,25 @@ export class AppUI {
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
+    {
+      const w = this.world.crime.wanted;
+      if (w.searching) {
+        const l = this.world.crime.last;
+        ctx.fillStyle = 'rgba(70,120,255,0.22)';
+        ctx.beginPath();
+        ctx.arc(toX(l.x), toY(l.z), w.radius * scale, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      const flash = Math.floor(performance.now() / 250) % 2 === 0;
+      for (const b of this.world.crime.blips()) {
+        const bx = Math.max(4, Math.min(140, toX(b.x)));
+        const by = Math.max(4, Math.min(140, toY(b.z)));
+        ctx.fillStyle = b.kind === 'thug' ? '#ff5a4a' : flash ? '#ff3344' : '#4f86ff';
+        ctx.beginPath();
+        ctx.arc(bx, by, b.kind === 'thug' ? 2.6 : 3.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     ctx.save();
     ctx.translate(72, 72);
     ctx.rotate(-ms.playerYaw + Math.PI);
@@ -520,6 +541,8 @@ export class AppUI {
         this.togglePanel('Stocks');
       } else if (e.code === 'KeyM') {
         this.togglePanel('Phone');
+      } else if (e.code === 'KeyU') {
+        this.togglePanel('Underworld');
       } else if (e.code === 'KeyG') {
         this.togglePanel('GPS');
       } else if (e.code === 'KeyE') {
@@ -642,6 +665,7 @@ export class AppUI {
       Businesses: 'AVERON Enterprises & Operations',
       Employees: 'Workforce & Operational Staffing',
       Careers: 'Careers & Side Hustles',
+      Underworld: 'The Underworld',
       BankHousing: 'AVERON Bank & Real Estate',
       Relationships: 'AVERON Citizens & Relationships',
       Save: 'Save Profile & Backup',
@@ -668,6 +692,7 @@ export class AppUI {
     else if (this.activePanel === 'Businesses') this.renderBusinesses(body);
     else if (this.activePanel === 'Employees') this.renderEmployees(body);
     else if (this.activePanel === 'Careers') this.renderCareers(body);
+    else if (this.activePanel === 'Underworld') this.renderUnderworld(body);
     else if (this.activePanel === 'BankHousing') this.renderBankHousing(body);
     else if (this.activePanel === 'Relationships') this.renderRelationships(body);
     else if (this.activePanel === 'Save') this.renderSave(body);
@@ -1198,6 +1223,86 @@ export class AppUI {
     }
   }
 
+  private crimeEl: HTMLElement | null = null;
+  private crimeKey = '';
+
+  /** Stars, dirty cash, stamina, current job and context hints. */
+  public updateCrimeHud(): void {
+    if (!this.crimeEl) {
+      this.crimeEl = document.createElement('div');
+      this.crimeEl.className = 'crime-hud';
+      this.hudWrapper.appendChild(this.crimeEl);
+    }
+    const cr = this.world.crime;
+    const w = cr.wanted;
+    const m = this.activePanel ? null : cr.hud();
+    const ms = this.world.getMinimapState();
+    const rob = this.world.robbery();
+    const st = Math.round(this.world.getStamina() * 40);
+    const v = this.world.getViewDir();
+    const arrow = m ? -(Math.atan2(m.dx, m.dz) - Math.atan2(v.x, v.z)) - Math.PI / 2 : 0;
+    const blink = w.searching && Math.floor(performance.now() / 350) % 2 === 0;
+    const mug = !rob && !this.activePanel && !ms.driving && cr.canMug();
+    const key = [w.stars, blink, Math.round(w.evade), this.store.crime.dirty, st, m && [m.label, Math.round(m.dist), Math.round(m.time), Math.round(m.hold * 20), Math.round(arrow * 10), m.hint].join(), rob && Math.round(rob.progress * 30), mug, ms.driving].join('|');
+    if (key === this.crimeKey) return;
+    this.crimeKey = key;
+    const time = m && m.time > 0 ? `${Math.floor(m.time / 60)}:${String(Math.floor(m.time % 60)).padStart(2, '0')}` : '';
+    this.crimeEl.innerHTML = `
+      ${w.stars ? `<div class="stars">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= w.stars ? (blink ? 'dim' : 'on') : ''}">★</i>`).join('')}${w.searching ? `<div class="evade"><b style="width:${Math.min(100, (w.evade / w.evadeNeeded) * 100)}%"></b></div>` : ''}</div>` : ''}
+      ${this.store.crime.dirty ? `<div class="dirty">$${this.store.crime.dirty.toLocaleString()} dirty</div>` : ''}
+      ${m ? `<div class="cjob"><div class="job-top"><b>${m.title}</b><span>${time}</span></div><div class="job-row">${m.dist ? `<div class="job-arrow" style="transform:rotate(${arrow}rad)">&#10148;</div>` : ''}<div><div class="job-leg">${m.label}</div><div class="job-sub">${[m.dist ? `${Math.round(m.dist)} m` : '', m.hint].filter(Boolean).join(' · ')}</div></div></div>${m.hold > 0 ? `<div class="job-bar"><i style="width:${Math.round(m.hold * 100)}%"></i></div>` : ''}</div>` : ''}
+      ${st < 40 && !ms.driving ? `<div class="stam"><b style="width:${st * 2.5}%"></b></div>` : ''}
+      ${rob ? `<div class="chint">Hold R: rob ${rob.name}${rob.progress > 0 ? `<div class="job-bar"><i style="width:${Math.round(rob.progress * 100)}%"></i></div>` : ''}</div>` : mug ? '<div class="chint">R mug · Q punch</div>' : ''}`;
+  }
+
+  private renderUnderworld(body: HTMLElement): void {
+    const c = this.store.crime;
+    const top = document.createElement('div');
+    top.className = 'card card-row';
+    top.innerHTML = `<div><div style="font-size:15px;font-weight:800">${rankFor(c.rep)}</div><div style="font-size:12px;color:#cbd5e1">${c.rep} respect · ${c.jobs} jobs · ${c.escapes} escapes · ${c.busts} arrests</div><div style="font-size:12px;color:#ffd27a;margin-top:3px">Dirty cash: $${c.dirty.toLocaleString()} (fence keeps ${Math.round(fenceCut(c.rep) * 100)}%)</div></div>`;
+    const f = document.createElement('button');
+    f.className = 'btn gold';
+    f.textContent = 'Fence it';
+    f.disabled = c.dirty <= 0 || this.world.crime.wanted.stars > 0;
+    f.onclick = () => this.store.fenceDirty();
+    top.appendChild(f);
+    body.appendChild(top);
+    const cr = this.world.crime;
+    if (cr.mission) {
+      const a = document.createElement('div');
+      a.className = 'card card-row';
+      a.innerHTML = `<div style="font-size:13px;font-weight:700">On a job: ${cr.mission.title}</div>`;
+      const b = document.createElement('button');
+      b.className = 'btn danger';
+      b.textContent = 'Walk away';
+      b.onclick = () => { cr.fail('You walked away.'); this.renderPanel(); };
+      a.appendChild(b);
+      body.appendChild(a);
+    }
+    for (const k of CONTRACTS) {
+      const locked = c.rep < k.rep;
+      const row = document.createElement('div');
+      row.className = 'card card-row';
+      row.style.opacity = locked ? '0.55' : '1';
+      row.innerHTML = `<div style="flex:1;min-width:240px"><div style="font-size:13px;font-weight:800">${k.title}</div><div style="font-size:11.5px;color:#cbd5e1">${k.brief}</div><div style="font-size:11px;color:#ff9a8a;margin-top:2px">${k.risk}</div></div>`;
+      const b = document.createElement('button');
+      b.className = 'btn';
+      b.textContent = locked ? `Needs ${k.rep} respect` : `Take it ($${payFor(k, c.rep).toLocaleString()})`;
+      b.disabled = locked || !!cr.mission;
+      b.onclick = () => {
+        const err = this.store.job ? 'Finish your shift first.' : cr.start(k.id);
+        if (err) this.store.toast('Not now', err, 'warning');
+        else this.togglePanel(null);
+      };
+      row.appendChild(b);
+      body.appendChild(row);
+    }
+    const tip = document.createElement('div');
+    tip.style.cssText = 'font-size:11.5px;color:#cbd5e1;line-height:1.5';
+    tip.innerHTML = 'Crimes only count if someone sees them. To lose the police: break line of sight, leave the blue circle, swap cars while unseen, or lie low at home. Get arrested and all dirty cash is gone.';
+    body.appendChild(tip);
+  }
+
   private renderCareers(body: HTMLElement): void {
     const activeId = this.store.state.activeCareerId;
     if (activeId) {
@@ -1457,7 +1562,7 @@ export class AppUI {
       case 'flee':
         this.store.startWanted();
         this.closeDialogue();
-        this.world.startChase();
+        this.world.crime.commit('fled_stop', true);
         return;
       case 'bail':
         if (this.store.payBail()) {

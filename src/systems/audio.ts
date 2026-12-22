@@ -1,5 +1,7 @@
 // Synthesized sound (no audio files). Safe in non-browser environments (tests).
 export type Sfx =
+  | 'punch'
+  | 'whoosh'
   | 'buy' | 'clink' | 'siren' | 'crash' | 'blackout' | 'thunder' | 'error' | 'coin'
   | 'click' | 'door' | 'clang' | 'taser' | 'bell' | 'step' | 'cheer' | 'horn';
 
@@ -173,6 +175,13 @@ export function playSfx(name: Sfx): void {
       break;
     case 'thunder':
       noise(c, 0, 2.6, 0.9, 300);
+      break;
+    case 'punch':
+      noise(c, 0, 0.09, 0.55, 900);
+      tone(c, 130, 0, 0.12, 'sine', 0.4, 55);
+      break;
+    case 'whoosh':
+      noise(c, 0, 0.13, 0.12, 2400, 700);
       break;
     case 'error':
       tone(c, 220, 0, 0.2, 'square', 0.14);

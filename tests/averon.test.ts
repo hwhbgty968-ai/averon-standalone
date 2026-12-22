@@ -3,6 +3,7 @@ import { computeBuyTotal, computeMaxSharesForBudget, computeSellProceeds } from 
 import { CITY_CELLS, CORE, cellAt } from '../src/systems/cityPlan';
 import { timeOfDay } from '../src/world/cinematic';
 import { buildCarGeometry } from '../src/world/streetscape';
+import { CONTRACTS, WantedLevel, fenceCut, kerb, payFor, pickCell, roadRoute } from '../src/systems/crime';
 import { GameStore } from '../src/systems/gameStore';
 
 describe('AVERON Standalone Core Economy, Staffing & ASX', () => {
@@ -172,8 +173,8 @@ describe('AVERON city life: venues & consequences', () => {
   it('escaping a chase costs a fine and points; sentences count down to release', () => {
     const s = fresh();
     s.startWanted();
-    expect(s.life.wantedSec).toBe(30);
-    s.escapeChase();
+    s.crimeEscaped(2);
+    expect(s.crime.escapes).toBe(1);
     expect(s.life.licensePoints).toBe(2);
     s.arrest('chase');
     s.life.jailSec = 2;
@@ -400,6 +401,62 @@ describe('AVERON city life: venues & consequences', () => {
       expect(g.boundingBox!.min.y).toBeGreaterThan(-0.02);
       expect(g.boundingBox!.max.y).toBeLessThan(2);
       expect(Array.from(g.getAttribute('position').array).every(Number.isFinite)).toBe(true);
+    }
+  });
+
+  it('wanted level rises with crimes and only clears by staying out of sight', () => {
+    const w = new WantedLevel();
+    w.add('assault');
+    expect(w.stars).toBe(0);
+    w.add('robbery');
+    expect(w.stars).toBe(3);
+    for (let i = 0; i < 600; i++) w.tick(0.1, { seen: true, fromLast: 0, hiding: 'none' });
+    expect(w.stars).toBe(3); // never drops while they can see you
+    let t = 0;
+    while (w.tick(0.1, { seen: false, fromLast: 500, hiding: 'none' }) !== 'escaped' && t < 200) t += 0.1;
+    expect(t).toBeGreaterThan(12);
+    expect(t).toBeLessThan(60);
+    expect(w.stars).toBe(0);
+  });
+
+  it('hiding at home is quicker than waiting inside the search area', () => {
+    const run = (hiding: 'none' | 'home') => {
+      const w = new WantedLevel();
+      w.add('robbery');
+      let t = 0;
+      while (w.tick(0.1, { seen: false, fromLast: 0, hiding }) !== 'escaped') t += 0.1;
+      return t;
+    };
+    expect(run('home')).toBeLessThan(run('none') / 2);
+  });
+
+  it('police routes stay on streets and end at the target', () => {
+    for (const [a, b] of [[{ x: 700, z: -800 }, { x: -600, z: -1500 }], [{ x: 500, z: -700 }, { x: 0, z: 0 }], [{ x: -44, z: 20 }, { x: 900, z: -400 }]]) {
+      const r = roadRoute(a, b);
+      expect(r[r.length - 1]).toEqual(b);
+      for (let i = 1; i < r.length; i++) expect(Math.min(Math.abs(r[i].x - r[i - 1].x), Math.abs(r[i].z - r[i - 1].z))).toBeLessThan(10);
+      for (const p of r.slice(1, -2)) expect(cellAt(p.x, p.z)).toBeNull();
+    }
+  });
+
+  it('dirty cash is fenced at a cut and lost on arrest; jobs raise respect', () => {
+    const s = fresh();
+    const cash = s.state.cash;
+    s.addDirty(1000, 'test');
+    expect(s.state.cash).toBe(cash);
+    expect(s.fenceDirty()).toBe(Math.round(1000 * (1 - fenceCut(0))));
+    s.addDirty(500, 'test');
+    s.arrest('chase', 3);
+    expect(s.crime.dirty).toBe(0);
+    s.contractDone('parcel');
+    expect(s.crime.rep).toBe(CONTRACTS[0].gain);
+    expect(payFor(CONTRACTS[0], 100)).toBeGreaterThan(payFor(CONTRACTS[0], 0));
+  });
+
+  it('job pick-ups are always outside buildings', () => {
+    for (let i = 0; i < 40; i++) {
+      const k = kerb(pickCell(['warehouses', 'containers', 'houses'], { x: i * 30 - 600, z: -i * 40 }, 180, 620));
+      expect(cellAt(k.x, k.z)).toBeNull();
     }
   });
 });

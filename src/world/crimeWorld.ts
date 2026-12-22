@@ -1,0 +1,818 @@
+import * as THREE from 'three';
+import { playSfx, startSiren, stopSiren } from '../systems/audio';
+import {
+  CONTRACTS, CRIMES, RESPONSE, WantedLevel, kerb, nearestRoad, pickCell, roadRoute, roadSpotsAround,
+  type ContractId, type CrimeKind, type Pt,
+} from '../systems/crime';
+import { buildHuman, type Human, type Uniform } from './humans';
+
+/** What the crime layer needs from the city. */
+export interface CrimeHost {
+  scene: THREE.Scene;
+  player: () => { x: number; y: number; z: number; yaw: number; driving: boolean; speed: number; inCar: string; indoors: 'none' | 'indoors' | 'home' };
+  camera: () => { x: number; z: number; dx: number; dz: number };
+  lineClear: (ax: number, az: number, bx: number, bz: number, y: number) => boolean;
+  blocked: (x: number, z: number, r: number) => boolean;
+  gait: (h: Human, swing: number) => void;
+  police: () => { group: THREE.Group; lights: THREE.MeshBasicMaterial[] };
+  key: (code: string) => boolean;
+  /** Pull a background pedestrian out of the crowd so they can react. */
+  takePerson: (x: number, z: number, r: number) => { x: number; z: number; ry: number } | null;
+  witnesses: (x: number, z: number, r: number) => number;
+  panic: (x: number, z: number, r: number) => void;
+  marker: (p: { x: number; z: number; label: string } | null) => void;
+  spawnTarget: (x: number, z: number, yaw: number) => void;
+  slowPlayer: (sec: number) => void;
+  shoveCar: (dx: number, dz: number, hard?: boolean) => void;
+  night: () => number;
+}
+
+type Role = 'civ' | 'thug' | 'cop' | 'hostage' | 'crew';
+type Mood = 'flee' | 'fight' | 'down' | 'follow' | 'idle' | 'gone' | 'held';
+
+export interface Fighter {
+  h: Human;
+  role: Role;
+  mood: Mood;
+  x: number;
+  z: number;
+  yaw: number;
+  hp: number;
+  t: number;
+  swing: number;
+  stagger: number;
+  atk: number;
+  phase: number;
+  vx: number;
+  vz: number;
+  grab: number;
+  tase: number;
+  home: number; // index of the police car they came from
+}
+
+interface CopCar {
+  group: THREE.Group;
+  lights: THREE.MeshBasicMaterial[];
+  x: number;
+  z: number;
+  yaw: number;
+  speed: number;
+  stuck: number;
+  out: boolean;
+  block: boolean;
+  route: Pt[];
+  rethink: number;
+  wander: Pt | null;
+}
+
+interface Step {
+  kind: 'goto' | 'drive' | 'steal' | 'fight' | 'free' | 'lose';
+  x: number;
+  z: number;
+  label: string;
+  onDone?: () => void;
+}
+export interface Mission { id: ContractId; title: string; steps: Step[]; i: number; time: number; hold: number }
+export interface MissionHud { title: string; label: string; dist: number; dx: number; dz: number; time: number; hold: number; hint: string }
+
+const COP: Uniform = { jacket: '#1b2a4a', pants: '#151c2c', hat: '#111827', stripe: '#c8d2e0' };
+const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+
+export class CrimeWorld {
+  readonly wanted = new WantedLevel();
+  mission: Mission | null = null;
+  readonly fighters: Fighter[] = [];
+  readonly cars: CopCar[] = [];
+  last: Pt = { x: 0, z: 0 };
+  seen = false;
+  private pool: Fighter[] = [];
+  private carPool: CopCar[] = [];
+  private seeT = 0;
+  /** Seconds left of witnesses and cameras feeding your position to dispatch after a call. */
+  private tracked = 0;
+  private reports: { t: number; kind: CrimeKind }[] = [];
+  private combo = 0;
+  private comboT = 0;
+  private punchCd = 0;
+  punchAnim = 0;
+  private boxed = 0;
+  private spawnT = 0;
+  private blockT = 0;
+  private bumpCd = 0;
+  private sirenOn = false;
+  private time = 0;
+  private heli: THREE.Group | null = null;
+  private rotor!: THREE.Mesh;
+  private beam!: THREE.Mesh;
+  private heliPos = new THREE.Vector3(0, -99, 0);
+
+  // Wired up by main
+  onToast: (title: string, msg: string, kind: 'info' | 'success' | 'warning' | 'error') => void = () => {};
+  onHurt: (dmg: number, by: string) => void = () => {};
+  onBusted: (stars: number) => void = () => {};
+  onEscaped: () => void = () => {};
+  onLoot: (cash: number, what: string) => void = () => {};
+  onMission: (id: ContractId, ok: boolean, why: string) => void = () => {};
+
+  constructor(private host: CrimeHost) {}
+
+  // ---------- Heat ----------
+  /** A crime only matters if somebody saw it. Witnesses need a few seconds to call it in; officers do not. */
+  commit(kind: CrimeKind, instant = false): void {
+    const p = this.host.player();
+    const copNear = this.fighters.some((f) => f.role === 'cop' && f.mood !== 'down' && Math.hypot(f.x - p.x, f.z - p.z) < 40);
+    if (instant || copNear || this.wanted.stars > 0) this.report(kind);
+    else if (this.host.witnesses(p.x, p.z, 32) + this.fighters.filter((f) => f.role === 'civ' && f.mood !== 'down').length > 0) {
+      if (!this.reports.length) this.onToast('Witness', 'Someone saw that and is calling the police. Get out of here.', 'warning');
+      this.reports.push({ t: 4.5, kind });
+    }
+    if (p.indoors === 'none') this.host.panic(p.x, p.z, 34);
+  }
+
+  private report(kind: CrimeKind): void {
+    const p = this.host.player();
+    const up = this.wanted.add(kind);
+    this.last = { x: p.x, z: p.z };
+    if (this.wanted.stars > 0) this.tracked = Math.max(this.tracked, up > 0 ? 9 + this.wanted.stars : 4);
+    if (up > 0) {
+      this.onToast(`${'★'.repeat(this.wanted.stars)} WANTED`, `${CRIMES[kind].label}. Break line of sight and get out of the search area.`, 'error');
+      this.spawnT = 0;
+    }
+  }
+
+  clearHeat(): void {
+    this.wanted.clear();
+    this.reports = [];
+    this.boxed = 0;
+    this.tracked = 0;
+    this.seen = false;
+    for (const c of [...this.cars]) this.dropCar(c);
+    for (const f of [...this.fighters]) if (f.role === 'cop') this.drop(f);
+    if (this.heli) this.heli.visible = false;
+    if (this.sirenOn) stopSiren();
+    this.sirenOn = false;
+  }
+
+  /** Everything back to calm (arrest, hospital). */
+  reset(why: string): void {
+    if (this.mission) this.fail(why);
+    this.clearHeat();
+    for (const f of [...this.fighters]) this.drop(f);
+  }
+
+  // ---------- People ----------
+  spawn(role: Role, x: number, z: number, mood: Mood, hp: number, idx = Math.floor(Math.random() * 60)): Fighter {
+    if (role !== 'civ' && idx % 6 === 4) idx++; // that body carries a shopping bag
+    let f = this.pool.find((q) => q.role === role);
+    if (f) this.pool.splice(this.pool.indexOf(f), 1);
+    else {
+      const uni = role === 'cop' ? COP : role === 'thug' ? { jacket: ['#26262b', '#3b1f1f', '#20302a'][idx % 3], pants: '#1b1d22' } : undefined;
+      const h = buildHuman(idx, false, uni);
+      this.host.scene.add(h.group);
+      f = { h, role, mood, x, z, yaw: 0, hp, t: 0, swing: 0, stagger: 0, atk: 0, phase: Math.random() * 6, vx: 0, vz: 0, grab: 0, tase: 0, home: -1 };
+    }
+    Object.assign(f, { mood, x, z, hp, t: 0, swing: 0, stagger: 0, atk: 0.8 + Math.random(), vx: 0, vz: 0, grab: 0, tase: 0, home: -1 });
+    f.h.group.visible = true;
+    f.h.group.rotation.set(0, f.yaw, 0);
+    f.h.group.position.set(x, 0.17, z);
+    this.fighters.push(f);
+    return f;
+  }
+
+  private drop(f: Fighter): void {
+    f.h.group.visible = false;
+    f.mood = 'gone';
+    const i = this.fighters.indexOf(f);
+    if (i >= 0) this.fighters.splice(i, 1);
+    this.pool.push(f);
+  }
+
+  private closest(r: number, want: (f: Fighter) => boolean, coneYaw?: number): Fighter | null {
+    const p = this.host.player();
+    let best: Fighter | null = null;
+    let bd = r;
+    for (const f of this.fighters) {
+      if (!want(f)) continue;
+      const dx = f.x - p.x;
+      const dz = f.z - p.z;
+      const d = Math.hypot(dx, dz);
+      if (coneYaw !== undefined && d > 0.8 && Math.abs(wrap(Math.atan2(dx, dz) - coneYaw)) > 1.5) continue;
+      if (d < bd) { bd = d; best = f; }
+    }
+    return best;
+  }
+
+  /** Anyone in reach, turning a bystander into someone who can react. */
+  private reach(r: number, yaw?: number): Fighter | null {
+    const f = this.closest(r, (q) => q.mood !== 'down' && q.role !== 'hostage' && q.role !== 'crew', yaw);
+    if (f) return f;
+    const p = this.host.player();
+    const t = this.host.takePerson(p.x, p.z, r);
+    if (!t) return null;
+    const n = this.spawn('civ', t.x, t.z, 'idle', 34);
+    n.yaw = t.ry;
+    return n;
+  }
+
+  get blocking(): boolean {
+    const p = this.host.player();
+    return !p.driving && this.host.key('KeyX') && this.punchAnim <= 0;
+  }
+
+  /** Throw a punch. Every third one in a row lands heavy. Returns the yaw to face, or null if on cooldown. */
+  punch(): number | null {
+    const p = this.host.player();
+    if (p.driving || p.indoors !== 'none' || this.punchCd > 0) return null;
+    this.combo = this.comboT > 0 ? (this.combo + 1) % 3 : 0;
+    const heavy = this.combo === 2;
+    this.comboT = 0.9;
+    this.punchCd = heavy ? 0.62 : 0.36;
+    this.punchAnim = heavy ? 0.42 : 0.28;
+    const f = this.closest(2.2, (q) => q.mood !== 'down' && (q.role === 'thug' || q.role === 'cop' || q.mood === 'fight'), p.yaw) ?? this.closest(1.9, (q) => q.mood === 'fight') ?? this.reach(2.1, p.yaw);
+    playSfx('whoosh');
+    if (!f) return p.yaw;
+    const yaw = Math.atan2(f.x - p.x, f.z - p.z);
+    this.hit(f, heavy ? 22 : 12, yaw, heavy ? 5.5 : 2);
+    if (f.role === 'cop') this.commit('hit_officer', true);
+    else if (f.role === 'civ') this.commit(f.hp <= 0 ? 'knockout' : 'assault');
+    return yaw;
+  }
+
+  private hit(f: Fighter, dmg: number, yaw: number, push: number): void {
+    f.hp -= dmg;
+    f.stagger = 0.45;
+    f.grab = 0;
+    f.atk = Math.max(f.atk, 0.7);
+    f.vx += Math.sin(yaw) * push;
+    f.vz += Math.cos(yaw) * push;
+    playSfx('punch');
+    if (f.hp <= 0) {
+      f.mood = 'down';
+      f.t = 0;
+    } else if (f.role === 'civ' && f.mood !== 'fight') {
+      f.mood = Math.random() < 0.3 ? 'fight' : 'flee';
+      f.t = 0;
+    }
+  }
+
+  /** Mug the nearest bystander. They may pay up, run, or swing at you. */
+  mug(): boolean {
+    const p = this.host.player();
+    if (p.driving || p.indoors !== 'none') return false;
+    const f = this.reach(2.6);
+    if (!f || f.role !== 'civ') return false;
+    f.yaw = Math.atan2(p.x - f.x, p.z - f.z);
+    f.t = 0;
+    const r = Math.random();
+    if (r < 0.55) {
+      this.onLoot(20 + Math.floor(Math.random() * 160), 'Wallet');
+      f.mood = 'flee';
+    } else if (r < 0.82) {
+      f.mood = 'flee';
+      this.onToast('They ran', 'No money, and now they are shouting for help.', 'warning');
+    } else {
+      f.mood = 'fight';
+      this.onToast('Wrong target', 'This one fights back.', 'warning');
+    }
+    this.commit('mugging');
+    return true;
+  }
+
+  canMug(): boolean {
+    const p = this.host.player();
+    return !p.driving && p.indoors === 'none' && (!!this.closest(2.6, (f) => f.role === 'civ' && f.mood !== 'down') || this.host.witnesses(p.x, p.z, 2.4) > 0);
+  }
+
+  /** A driver pulled out of their car: most run, some want it back. */
+  ejectDriver(x: number, z: number): void {
+    const f = this.spawn('civ', x, z, Math.random() < 0.25 ? 'fight' : 'flee', 34);
+    f.stagger = 0.8;
+  }
+
+  /** Car knocks a pedestrian down. No gore: they tumble, lie there, and get up. */
+  runOver(): void {
+    const p = this.host.player();
+    if (!p.driving || Math.abs(p.speed) < 5) return;
+    const f = this.closest(1.9, (q) => q.mood !== 'down' && q.role !== 'hostage' && q.role !== 'crew') ?? (this.host.witnesses(p.x, p.z, 1.7) > 0 ? this.reach(1.9) : null);
+    if (!f) return;
+    this.hit(f, 200, p.yaw, Math.min(13, Math.abs(p.speed) * 0.5));
+    this.commit(f.role === 'cop' ? 'hit_officer' : 'hit_ped', f.role === 'cop');
+  }
+
+  /** Only two people swing at you at once; the rest hang back and circle, so a group fight stays readable. */
+  private attackers = new Set<Fighter>();
+  private pickAttackers(): void {
+    const p = this.host.player();
+    const d = (f: Fighter): number => Math.hypot(f.x - p.x, f.z - p.z) - (this.attackers.has(f) ? 1 : 0);
+    const l = this.fighters.filter((f) => f.mood === 'fight' && f.role !== 'cop').sort((a, b) => d(a) - d(b));
+    this.attackers = new Set(l.slice(0, 2));
+    for (let i = 0; i < this.fighters.length; i++) for (let j = i + 1; j < this.fighters.length; j++) {
+      const a = this.fighters[i], b = this.fighters[j];
+      if (a.mood === 'down' || b.mood === 'down' || !a.h.group.visible || !b.h.group.visible) continue;
+      const dx = a.x - b.x, dz = a.z - b.z, q = Math.hypot(dx, dz);
+      if (q > 0.95) continue;
+      const ux = q > 0.01 ? dx / q : Math.sin(i), uz = q > 0.01 ? dz / q : Math.cos(i), k = (0.95 - q) * 0.3;
+      a.x += ux * k; a.z += uz * k; b.x -= ux * k; b.z -= uz * k;
+    }
+  }
+
+  private stepFighter(f: Fighter, dt: number): void {
+    const p = this.host.player();
+    f.t += dt;
+    f.stagger = Math.max(0, f.stagger - dt);
+    const g = f.h.group;
+    const dx = p.x - f.x;
+    const dz = p.z - f.z;
+    const d = Math.hypot(dx, dz) || 0.001;
+    let speed = 0;
+    let want = f.yaw;
+
+    if (f.mood === 'down') {
+      g.rotation.x += (-Math.PI / 2 - g.rotation.x) * Math.min(1, dt * 7);
+      if (f.t > (f.role === 'cop' ? 11 : 16)) {
+        if (f.role === 'civ' || f.role === 'cop') { f.mood = f.role === 'cop' ? 'fight' : 'flee'; f.hp = 30; f.t = 0; }
+        else if (d > 40) return this.drop(f);
+      }
+    } else {
+      g.rotation.x += (0 - g.rotation.x) * Math.min(1, dt * 6);
+      if (f.stagger > 0) speed = 0;
+      else if (f.mood === 'flee') {
+        want = Math.atan2(-dx, -dz) + Math.sin(f.phase + f.t * 0.7) * 0.5;
+        speed = 6.2;
+        if (f.t > 14 || d > 90) return this.drop(f);
+      } else if (f.mood === 'follow') {
+        want = Math.atan2(dx, dz);
+        speed = d > 2.4 ? Math.min(8.5, 3 + d) : 0;
+        g.visible = !p.driving || d > 4.5;
+        if (p.driving) speed = 9.5;
+        if (p.driving && d < 5) { f.x = p.x; f.z = p.z; speed = 0; }
+      } else if (f.mood === 'fight') {
+        want = Math.atan2(dx, dz);
+        const top = f.role === 'cop' ? 7.4 : 5.2;
+        if (f.role === 'thug' && d > 34) speed = 0;
+        else if (f.role === 'civ' && d > 30) { f.mood = 'flee'; f.t = 0; }
+        else if (f.role !== 'cop' && !this.attackers.has(f)) { // waiting their turn: orbit at arm's length plus a step
+          speed = d > 3.6 ? top : 1.3;
+          if (d <= 3.6) want += d < 2.6 ? Math.PI : (Math.sin(f.phase * 0.01 + f.hp) > 0 ? 1.4 : -1.4);
+        } else speed = d > 1.25 ? top : 0;
+        if (f.role === 'cop') this.copHands(f, d, dt);
+        else if (!p.driving && d < 1.6 && this.attackers.has(f)) {
+          f.atk -= dt;
+          if (f.atk <= 0) {
+            f.atk = 1.15 + Math.random() * 0.9;
+            f.swing = 0.3;
+            playSfx('punch');
+            this.onHurt(this.blocking ? 1.5 : f.role === 'thug' ? 6 : 4, f.role === 'thug' ? 'a gang member' : 'an angry local');
+          }
+        }
+      } else if (f.role === 'thug' && d < 13 && !p.driving) {
+        for (const q of this.fighters) if (q.role === 'thug' && q.mood === 'idle') { q.mood = 'fight'; q.t = 0; }
+      }
+    }
+
+    f.yaw += wrap(want - f.yaw) * Math.min(1, dt * 9);
+    const mx = Math.sin(f.yaw) * speed + f.vx;
+    const mz = Math.cos(f.yaw) * speed + f.vz;
+    f.vx *= Math.pow(0.02, dt);
+    f.vz *= Math.pow(0.02, dt);
+    const nx = f.x + mx * dt;
+    const nz = f.z + mz * dt;
+    const stuck = this.host.blocked(f.x, f.z, 0.35);
+    let hitWall = false;
+    if (stuck || !this.host.blocked(nx, f.z, 0.35)) f.x = nx; else hitWall = true;
+    if (stuck || !this.host.blocked(f.x, nz, 0.35)) f.z = nz; else hitWall = true;
+    if (hitWall && speed > 0) { // slide along walls instead of running on the spot
+      const side = Math.sin(f.phase) > 0 ? 1 : -1;
+      const sx = f.x + Math.sin(f.yaw + side * 1.35) * speed * dt;
+      const sz = f.z + Math.cos(f.yaw + side * 1.35) * speed * dt;
+      if (!this.host.blocked(sx, sz, 0.35)) { f.x = sx; f.z = sz; }
+    }
+    g.position.set(f.x, f.mood === 'down' ? 0.34 : 0.17, f.z);
+    g.rotation.y = f.yaw;
+    f.phase += speed * dt * 1.9;
+    this.host.gait(f.h, speed > 0.2 ? Math.sin(f.phase) * Math.min(0.85, 0.3 + speed * 0.08) : 0);
+    f.swing = Math.max(0, f.swing - dt);
+    if (f.mood === 'fight' && f.role !== 'cop' && d < 7) pose(f.h, f.swing / 0.3, false);
+    if (f.mood === 'held') { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = 0.55; }
+    if (f.role === 'cop' && f.grab > 0.05) { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = -1.35; }
+  }
+
+  /** Officers grab, tase and cuff. They never use lethal force. */
+  private copHands(f: Fighter, d: number, dt: number): void {
+    const p = this.host.player();
+    const r = RESPONSE[this.wanted.stars];
+    f.tase = Math.max(0, f.tase - dt);
+    if (p.indoors !== 'none') return;
+    if (p.driving) {
+      f.grab = d < 3.1 && Math.abs(p.speed) < 3 ? f.grab + dt : Math.max(0, f.grab - dt * 2);
+      if (f.grab > 1.7) this.bust();
+      return;
+    }
+    if (d < 1.7) f.grab += dt;
+    else f.grab = Math.max(0, f.grab - dt * 1.5);
+    if (f.grab > 1.25) return this.bust();
+    if (r.taser && d > 2 && d < 7.5 && f.tase <= 0 && f.t > 2 && this.host.lineClear(f.x, f.z, p.x, p.z, 1.2)) {
+      f.tase = 9;
+      playSfx('taser');
+      this.host.slowPlayer(1.5);
+      this.onToast('Tasered', 'Your legs buckle. Keep moving!', 'warning');
+    }
+  }
+
+  private bust(): void {
+    const s = Math.max(1, this.wanted.stars);
+    this.reset('You were arrested');
+    this.onBusted(s);
+  }
+
+  // ---------- Police cars ----------
+  private addCar(at: Pt, yaw: number, block = false): CopCar {
+    const c = this.carPool.pop() ?? { ...this.host.police(), x: 0, z: 0, yaw: 0, speed: 0, stuck: 0, out: false, block: false, route: [], rethink: 0, wander: null };
+    Object.assign(c, { x: at.x, z: at.z, yaw, speed: block ? 0 : 12, stuck: 0, out: false, block, route: [], rethink: 0, wander: null });
+    c.group.visible = true;
+    this.cars.push(c);
+    return c;
+  }
+
+  private dropCar(c: CopCar): void {
+    c.group.visible = false;
+    this.cars.splice(this.cars.indexOf(c), 1);
+    this.carPool.push(c);
+  }
+
+  private hiddenSpot(p: Pt, dist: number): Pt | null {
+    const cam = this.host.camera();
+    const me = this.host.player();
+    if (me.driving && Math.abs(me.speed) > 14 && !this.wanted.searching && Math.random() < 0.6) { // cut you off from up ahead
+      const side = (Math.random() - 0.5) * 0.9;
+      const a = nearestRoad({ x: me.x + Math.sin(me.yaw + side) * 150, z: me.z + Math.cos(me.yaw + side) * 150 });
+      if (!this.host.blocked(a.x, a.z, 1.4)) return a;
+    }
+    const spots = roadSpotsAround(p, dist).filter((s) => !this.host.blocked(s.x, s.z, 1.4) && Math.hypot(s.x - p.x, s.z - p.z) > dist * 0.55);
+    const behind = spots.filter((s) => (s.x - cam.x) * cam.dx + (s.z - cam.z) * cam.dz < 0 || !this.host.lineClear(cam.x, cam.z, s.x, s.z, 1.5));
+    const list = behind.length ? behind : spots;
+    return list.length ? list[Math.floor(Math.random() * list.length)] : null;
+  }
+
+  private stepCar(c: CopCar, dt: number): void {
+    const p = this.host.player();
+    const goal = this.wanted.searching ? this.searchPoint(c) : { x: this.seen ? p.x : this.last.x, z: this.seen ? p.z : this.last.z };
+    const dx = goal.x - c.x;
+    const dz = goal.z - c.z;
+    const dist = Math.hypot(dx, dz);
+    const pd = Math.hypot(p.x - c.x, p.z - c.z);
+    const res = RESPONSE[this.wanted.stars];
+
+    // Get out and chase on foot
+    if (!c.out && pd < (c.block ? 16 : 13) && p.indoors === 'none' && this.seen && (!p.driving || Math.abs(p.speed) < 4)) {
+      c.out = true;
+      for (let i = 0; i < res.officers; i++) {
+        const s = i % 2 ? 1 : -1;
+        const f = this.spawn('cop', c.x + Math.cos(c.yaw) * 1.7 * s, c.z - Math.sin(c.yaw) * 1.7 * s, 'fight', 42);
+        f.home = this.cars.indexOf(c);
+      }
+    }
+    if (c.out && p.driving && pd > 26) { // back in the car once you drive off
+      c.out = false;
+      for (const f of [...this.fighters]) if (f.role === 'cop' && f.mood !== 'down' && Math.hypot(f.x - c.x, f.z - c.z) < 30) this.drop(f);
+    }
+
+    if (c.block || c.out) c.speed *= Math.pow(0.02, dt);
+    else {
+      c.rethink -= dt;
+      const direct = dist < 55 && this.host.lineClear(c.x, c.z, goal.x, goal.z, 0.8);
+      if (c.rethink <= 0) {
+        c.rethink = 1.1;
+        c.route = direct ? [goal] : roadRoute(c, goal);
+      }
+      while (c.route.length > 1 && Math.hypot(c.route[0].x - c.x, c.route[0].z - c.z) < 9) c.route.shift();
+      const w = direct ? goal : c.route[0] ?? goal;
+      const turn = wrap(Math.atan2(w.x - c.x, w.z - c.z) - c.yaw);
+      const wd = Math.hypot(w.x - c.x, w.z - c.z);
+      let top = res.speed * (this.wanted.searching ? 0.55 : 1);
+      if (p.driving && !this.wanted.searching) top += Math.min(14, Math.max(0, pd - 30) * 0.2); // units push harder to catch up
+      if (Math.abs(turn) > 0.5) top = Math.min(top, 11);
+      if (!direct && wd < 26 && c.route.length > 1) top = Math.min(top, 14); // brake for the corner
+      if (!p.driving && pd < 22) top = Math.min(top, Math.max(0, (pd - 7) * 1.5));
+      if (p.driving && pd < 9) top = Math.min(top, Math.abs(p.speed) + 5);
+      c.speed += Math.max(-34 * dt, Math.min(19 * dt, top - c.speed));
+      c.yaw += Math.max(-2.7 * dt, Math.min(2.7 * dt, turn)) * Math.min(1, c.speed / 5);
+      const nx = c.x + Math.sin(c.yaw) * c.speed * dt;
+      const nz = c.z + Math.cos(c.yaw) * c.speed * dt;
+      let bad = false;
+      const inside = this.host.blocked(c.x, c.z, 1.2);
+      if (inside || !this.host.blocked(nx, c.z, 1.2)) c.x = nx; else bad = true;
+      if (inside || !this.host.blocked(c.x, nz, 1.2)) c.z = nz; else bad = true;
+      if (bad) c.speed *= Math.pow(0.1, dt);
+      c.stuck = bad || (c.speed < 1.5 && pd > 20) ? c.stuck + dt : 0;
+      // Lost or wedged units radio in; a fresh one arrives from out of view
+      if (c.stuck > 2.5 || pd > (this.wanted.searching ? 330 : 185)) {
+        const s = this.hiddenSpot(this.wanted.searching ? this.last : p, 110);
+        if (s) Object.assign(c, { x: s.x, z: s.z, yaw: Math.atan2(p.x - s.x, p.z - s.z), stuck: 0, speed: 10, route: [], rethink: 0 });
+      }
+    }
+
+    for (const o of this.cars) { // units keep apart
+      if (o === c) continue;
+      const ox = c.x - o.x, oz = c.z - o.z, od = Math.hypot(ox, oz);
+      if (od < 3.4 && od > 0.01 && !c.block) { c.x += (ox / od) * (3.4 - od) * 0.4; c.z += (oz / od) * (3.4 - od) * 0.4; }
+    }
+    if (c.block && p.driving && pd < 7) { // a parked unit is as solid as a wall, end to end
+      const sx = Math.sin(c.yaw), sz = Math.cos(c.yaw), hx = Math.sin(p.yaw), hz = Math.cos(p.yaw);
+      for (const a of [-1.6, 0, 1.6]) for (const b of [-1.5, 1.5]) {
+        const ex = p.x + hx * b - (c.x + sx * a), ez = p.z + hz * b - (c.z + sz * a), ed = Math.hypot(ex, ez) || 0.01;
+        if (ed > 2.1) continue;
+        this.host.shoveCar((ex / ed) * (2.1 - ed), (ez / ed) * (2.1 - ed), true);
+        if (this.bumpCd <= 0 && Math.abs(p.speed) > 8) { this.bumpCd = 1.4; this.commit('ram_police', true); }
+        break;
+      }
+    } else if (p.driving && pd < 3.5 && pd > 0.01) { // contact with your car
+      const nx = (p.x - c.x) / pd, nz = (p.z - c.z) / pd;
+      const push = 3.5 - pd;
+      this.host.shoveCar(nx * push * (c.block ? 0.9 : 0.6), nz * push * (c.block ? 0.9 : 0.6));
+      if (!c.block) { c.x -= nx * push * 0.4; c.z -= nz * push * 0.4; }
+      if (this.bumpCd <= 0) {
+        this.bumpCd = 1.4;
+        playSfx('crash');
+        if (Math.abs(p.speed) > c.speed + 6) this.commit('ram_police', true);
+      }
+      c.speed *= Math.pow(0.3, dt);
+    }
+    const on = Math.floor(this.time * 7) % 2 === 0;
+    c.lights[0].color.setRGB(on ? 6 : 0.2, on ? 0.2 : 0.02, 0.05);
+    c.lights[1].color.setRGB(0.05, 0.1, on ? 0.25 : 7);
+    c.group.position.set(c.x, 0.05, c.z);
+    c.group.rotation.y = c.yaw;
+  }
+
+  /** While searching, units sweep random streets around the last sighting, wider as time passes. */
+  private searchPoint(c: CopCar): Pt {
+    if (!c.wander || Math.hypot(c.wander.x - c.x, c.wander.z - c.z) < 12) {
+      const r = Math.min(this.wanted.radius, 25 + this.wanted.unseen * 5);
+      const a = Math.random() * Math.PI * 2;
+      c.wander = nearestRoad({ x: this.last.x + Math.cos(a) * r, z: this.last.z + Math.sin(a) * r });
+      c.rethink = 0;
+    }
+    return c.wander;
+  }
+
+  private look(): boolean {
+    const p = this.host.player();
+    if (p.indoors !== 'none') return false;
+    const k = 1 - this.host.night() * 0.28;
+    for (const c of this.cars) {
+      const d = Math.hypot(c.x - p.x, c.z - p.z);
+      if (d < 78 * k && this.host.lineClear(c.x, c.z, p.x, p.z, 1.4)) return true;
+    }
+    for (const f of this.fighters) if (f.role === 'cop' && f.mood !== 'down' && Math.hypot(f.x - p.x, f.z - p.z) < 48 * k && this.host.lineClear(f.x, f.z, p.x, p.z, 1.5)) return true;
+    // The helicopter only loses you once you leave its light
+    return !!this.heli?.visible && Math.hypot(this.heliPos.x - p.x, this.heliPos.z - p.z) < 34;
+  }
+
+  private stepHeli(dt: number, on: boolean): void {
+    if (on && !this.heli) this.buildHeli();
+    if (!this.heli) return;
+    if (!on) { this.heli.visible = false; return; }
+    const p = this.host.player();
+    if (!this.heli.visible) this.heliPos.set(p.x + 150, 46, p.z + 120);
+    this.heli.visible = true;
+    const g = this.wanted.searching
+      ? { x: this.last.x + Math.cos(this.time * 0.35) * this.wanted.radius * 0.7, z: this.last.z + Math.sin(this.time * 0.35) * this.wanted.radius * 0.7 }
+      : { x: p.x + Math.cos(this.time * 0.3) * 18, z: p.z + Math.sin(this.time * 0.3) * 18 };
+    const dx = g.x - this.heliPos.x, dz = g.z - this.heliPos.z, d = Math.hypot(dx, dz) || 1;
+    const v = Math.min(30, d * 0.9) * dt;
+    this.heliPos.x += (dx / d) * v;
+    this.heliPos.z += (dz / d) * v;
+    this.heli.position.set(this.heliPos.x, 46 + Math.sin(this.time * 0.9) * 1.2, this.heliPos.z);
+    this.heli.rotation.y += wrap(Math.atan2(dx, dz) - this.heli.rotation.y) * Math.min(1, dt * 1.5);
+    this.rotor.rotation.y += dt * 38;
+  }
+
+  private buildHeli(): void {
+    const g = new THREE.Group();
+    const m = new THREE.MeshStandardMaterial({ color: '#16233f', roughness: 0.35, metalness: 0.5 });
+    const body = new THREE.Mesh(new THREE.SphereGeometry(1.5, 16, 12), m);
+    body.scale.set(0.85, 0.9, 1.6);
+    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.4, 5, 8), m);
+    tail.rotation.x = Math.PI / 2;
+    tail.position.set(0, 0.3, -4.2);
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.1, 1.5, 0.8), m);
+    fin.position.set(0, 0.9, -6.4);
+    this.rotor = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.05, 0.34), new THREE.MeshStandardMaterial({ color: '#111' }));
+    this.rotor.position.y = 1.6;
+    this.beam = new THREE.Mesh(new THREE.ConeGeometry(11, 46, 28, 1, true), new THREE.MeshBasicMaterial({ color: '#dfe9ff', transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    this.beam.position.y = -23;
+    const spot = new THREE.Mesh(new THREE.CircleGeometry(11, 32), new THREE.MeshBasicMaterial({ color: '#eaf1ff', transparent: true, opacity: 0.26, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    spot.rotation.x = -Math.PI / 2;
+    spot.position.y = -45.5;
+    g.add(body, tail, fin, this.rotor, this.beam, spot);
+    this.heli = g;
+    g.visible = false;
+    this.host.scene.add(g);
+  }
+
+  private stepPolice(dt: number): void {
+    for (const r of [...this.reports]) {
+      r.t -= dt;
+      if (r.t <= 0) { this.reports.splice(this.reports.indexOf(r), 1); this.report(r.kind); }
+    }
+    const p = this.host.player();
+    const s = this.wanted.stars;
+    this.seeT -= dt;
+    if (this.seeT <= 0) {
+      this.seeT = 0.2;
+      this.seen = s > 0 && (this.look() || (this.tracked > 0 && p.indoors === 'none'));
+    }
+    this.tracked = Math.max(0, this.tracked - dt);
+    if (this.seen) this.last = { x: p.x, z: p.z };
+    const ev = this.wanted.tick(dt, { seen: this.seen, fromLast: Math.hypot(p.x - this.last.x, p.z - this.last.z), hiding: p.indoors });
+    if (ev === 'spotted') this.onToast('Spotted', 'They have eyes on you again.', 'error');
+    if (ev === 'escaped') {
+      this.clearHeat();
+      this.onToast('You lost them', 'The search has been called off.', 'success');
+      this.onEscaped();
+    }
+    const res = RESPONSE[this.wanted.stars];
+    const patrol = this.cars.filter((c) => !c.block);
+    this.spawnT -= dt;
+    if (patrol.length < res.cars && this.spawnT <= 0) {
+      this.spawnT = 2.2;
+      const at = this.hiddenSpot(this.wanted.searching ? this.last : p, 90 + Math.random() * 50);
+      if (at) this.addCar(at, Math.atan2(p.x - at.x, p.z - at.z));
+    }
+    // Roadblock: two cars across the street ahead of where you are driving
+    this.blockT -= dt;
+    if (res.roadblock && this.blockT <= 0 && p.driving && Math.abs(p.speed) > 12 && this.seen) {
+      this.blockT = 26;
+      for (const c of this.cars.filter((q) => q.block)) this.dropCar(c);
+      const a = nearestRoad({ x: p.x + Math.sin(p.yaw) * 135, z: p.z + Math.cos(p.yaw) * 135 });
+      const alongZ = Math.abs(Math.cos(p.yaw)) > 0.7;
+      if (!this.host.blocked(a.x, a.z, 1.4)) for (const o of [-3.1, 3.1]) this.addCar(alongZ ? { x: a.x + o, z: a.z } : { x: a.x, z: a.z + o }, alongZ ? Math.PI / 2 : 0, true);
+    }
+    for (const c of [...this.cars]) {
+      this.stepCar(c, dt);
+      if (c.block && Math.hypot(c.x - p.x, c.z - p.z) > 220) this.dropCar(c);
+    }
+    this.stepHeli(dt, res.heli);
+    const loud = this.cars.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < 130) && p.indoors === 'none';
+    if (loud !== this.sirenOn) { this.sirenOn = loud; if (loud) startSiren(); else stopSiren(); }
+    // Boxed in: two or more units pinning a stopped car
+    const pin = p.driving && Math.abs(p.speed) < 3 ? this.cars.filter((c) => Math.hypot(c.x - p.x, c.z - p.z) < 6).length : 0;
+    this.boxed = pin >= 2 ? this.boxed + dt : 0;
+    if (this.boxed > 2.6) this.bust();
+  }
+
+  // ---------- Jobs ----------
+  start(id: ContractId): string | null {
+    if (this.mission) return 'Finish the job you are on first.';
+    if (this.wanted.stars > 0) return 'Lose the police first.';
+    const p = this.host.player();
+    if (p.indoors !== 'none') return 'Step outside first.';
+    const far = pickCell(['warehouses', 'containers', 'harbor', 'factory', 'power'], p, 180, 620);
+    const a = kerb(far);
+    const steps: Step[] = [];
+    let time = 0;
+    if (id === 'parcel') {
+      const to = pickCell(['hotel', 'station', 'fairground', 'resort', 'market', 'mall'], a, 350, 900);
+      const b = kerb(to);
+      steps.push({ kind: 'goto', ...a, label: `Collect the crate at ${far.name}`, onDone: () => {
+        this.onToast('Crate loaded', 'Now move. Somebody talked, so expect company.', 'warning');
+        for (let i = 0; i < 2; i++) this.spawn('thug', a.x + (i ? 5 : -5), a.z - 3.6, 'fight', 40);
+        this.reports.push({ t: 14, kind: 'tip' });
+        this.mission!.time = 150 + Math.hypot(b.x - a.x, b.z - a.z) / 5;
+      } });
+      steps.push({ kind: 'goto', ...b, label: `Deliver to ${to.name}` });
+    } else if (id === 'boost') {
+      const src = pickCell(['hotel', 'resort', 'golf', 'tower', 'opera'], p, 180, 620);
+      const s = nearestRoad({ x: src.cx, z: src.z1 + 10 });
+      const at = { x: src.cx, z: src.z1 + 3.8 };
+      this.host.spawnTarget(at.x, at.z, Math.PI / 2);
+      steps.push({ kind: 'steal', ...at, label: `Steal the marked car at ${src.name}`, onDone: () => this.commit('theft', true) });
+      steps.push({ kind: 'lose', x: s.x, z: s.z, label: 'Lose the police' });
+      steps.push({ kind: 'drive', ...a, label: `Bring the car to the chop shop, ${far.name}` });
+    } else if (id === 'getaway') {
+      const src = pickCell(['museum', 'mall', 'tower', 'twin'], p, 150, 560);
+      const s = kerb(src);
+      steps.push({ kind: 'drive', ...s, label: `Park outside ${src.name}`, onDone: () => {
+        for (let i = 0; i < 2; i++) this.spawn('crew', s.x + (i ? 3 : -3), s.z - 3.5, 'follow', 60, 20 + i);
+        this.onToast('Go go go', 'Crew is in. Every unit in the city is on its way.', 'error');
+        this.commit('robbery', true);
+      } });
+      steps.push({ kind: 'lose', ...s, label: 'Lose the police' });
+      steps.push({ kind: 'drive', ...a, label: `Safe house at ${far.name}` });
+    } else {
+      const to = pickCell(['houses', 'apartments', 'church'], a, 250, 800);
+      const n = 3 + Math.floor(Math.random() * 3);
+      let host: Fighter | null = null;
+      const hold = { x: far.cx, z: far.z1 + 1.4 };
+      steps.push({ kind: 'goto', x: a.x + 24, z: a.z, label: `Scout ${far.name}`, onDone: () => {
+        for (let i = 0; i < n; i++) this.spawn('thug', hold.x + (i - (n - 1) / 2) * 2.6, hold.z + (i % 2 ? 1.6 : 0.4), 'idle', 38);
+        host = this.spawn('hostage', hold.x, hold.z - 0.3, 'held', 100, 31);
+        this.onToast('There they are', `${n} guards. Click or Q to punch, hold X to block.`, 'warning');
+      } });
+      steps.push({ kind: 'fight', ...hold, label: 'Take down the guards' });
+      steps.push({ kind: 'free', ...hold, label: 'Hold F to cut him loose', onDone: () => { if (host) host.mood = 'follow'; this.onToast('He is free', 'Keep him close and get him home.', 'success'); } });
+      steps.push({ kind: 'goto', ...kerb(to), label: `Take him home, ${to.name}` });
+    }
+    const def = CONTRACTS.find((c) => c.id === id)!;
+    this.mission = { id, title: def.title, steps, i: 0, time, hold: 0 };
+    this.mark();
+    return null;
+  }
+
+  private mark(): void {
+    const s = this.mission?.steps[this.mission.i];
+    this.host.marker(s && s.kind !== 'lose' ? { x: s.x, z: s.z, label: s.label } : null);
+  }
+
+  fail(why: string): void {
+    const m = this.mission;
+    if (!m) return;
+    this.mission = null;
+    this.host.marker(null);
+    for (const f of [...this.fighters]) if (f.role !== 'cop' && f.role !== 'civ') this.drop(f);
+    this.onMission(m.id, false, why);
+  }
+
+  private advance(): void {
+    const m = this.mission!;
+    const s = m.steps[m.i];
+    m.i++;
+    m.hold = 0;
+    s.onDone?.();
+    if (!this.mission) return;
+    if (m.i >= m.steps.length) {
+      this.mission = null;
+      this.host.marker(null);
+      for (const f of [...this.fighters]) if (f.role === 'crew' || f.role === 'hostage') { f.mood = 'flee'; f.t = 8; f.h.group.visible = true; }
+      this.onMission(m.id, true, '');
+    } else this.mark();
+  }
+
+  private stepMission(dt: number): void {
+    const m = this.mission;
+    if (!m) return;
+    if (m.time > 0) {
+      m.time -= dt;
+      if (m.time <= 0) return this.fail('Too slow. The buyer walked.');
+    }
+    const s = m.steps[m.i];
+    const p = this.host.player();
+    const d = Math.hypot(s.x - p.x, s.z - p.z);
+    const out = p.indoors === 'none';
+    if (s.kind === 'goto' && out && d < 6.5) {
+      const ward = this.fighters.find((f) => f.role === 'hostage' && f.mood === 'follow');
+      if (!ward || Math.hypot(ward.x - p.x, ward.z - p.z) < 14) this.advance();
+    } else if (s.kind === 'drive' && out && p.driving && d < 7.5 && Math.abs(p.speed) < 6) {
+      if (m.id !== 'boost' || p.inCar === 'target') this.advance();
+    } else if (s.kind === 'steal' && p.inCar === 'target') this.advance();
+    else if (s.kind === 'lose' && this.wanted.stars === 0 && !this.reports.length) this.advance();
+    else if (s.kind === 'fight' && !this.fighters.some((f) => f.role === 'thug' && f.mood !== 'down')) this.advance();
+    else if (s.kind === 'free') {
+      m.hold = d < 3 && !p.driving && this.host.key('KeyF') ? m.hold + dt / 2.2 : Math.max(0, m.hold - dt);
+      if (m.hold >= 1) this.advance();
+    }
+  }
+
+  hud(): MissionHud | null {
+    const m = this.mission;
+    if (!m) return null;
+    const s = m.steps[m.i];
+    const p = this.host.player();
+    const dx = s.x - p.x, dz = s.z - p.z;
+    const left = this.fighters.filter((f) => f.role === 'thug' && f.mood !== 'down').length;
+    const hint = s.kind === 'fight' ? `${left} guard${left === 1 ? '' : 's'} left` : s.kind === 'drive' ? (p.driving ? 'Pull up and slow down' : 'You need a car') : s.kind === 'lose' ? 'Stay out of sight' : s.kind === 'steal' ? 'Press E at the car' : '';
+    return { title: m.title, label: s.label, dist: s.kind === 'lose' ? 0 : Math.hypot(dx, dz), dx, dz, time: m.time, hold: m.hold, hint };
+  }
+
+  blips(): { x: number; z: number; kind: 'cop' | 'thug' }[] {
+    const out: { x: number; z: number; kind: 'cop' | 'thug' }[] = this.cars.map((c) => ({ x: c.x, z: c.z, kind: 'cop' }));
+    for (const f of this.fighters) if (f.mood !== 'down' && (f.role === 'cop' || (f.role === 'thug'))) out.push({ x: f.x, z: f.z, kind: f.role });
+    return out;
+  }
+
+  update(dt: number): void {
+    this.time += dt;
+    this.punchCd = Math.max(0, this.punchCd - dt);
+    this.punchAnim = Math.max(0, this.punchAnim - dt);
+    this.comboT = Math.max(0, this.comboT - dt);
+    this.bumpCd = Math.max(0, this.bumpCd - dt);
+    this.runOver();
+    this.pickAttackers();
+    for (const f of [...this.fighters]) this.stepFighter(f, dt);
+    this.stepPolice(dt);
+    this.stepMission(dt);
+  }
+}
+
+/** Guard stance, and a straight punch when k goes 1 -> 0. */
+export function pose(h: Human, k: number, left: boolean): void {
+  const low = (m: THREE.Mesh, r: number): void => { const l = m.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x = r; };
+  const jab = k > 0 ? Math.sin(Math.min(1, k) * Math.PI) : 0;
+  const a = left ? h.leftArm : h.rightArm;
+  const b = left ? h.rightArm : h.leftArm;
+  a.rotation.x = -0.75 - jab * 0.85;
+  low(a, -1.9 + jab * 1.85);
+  b.rotation.x = -0.85;
+  low(b, -1.9);
+}

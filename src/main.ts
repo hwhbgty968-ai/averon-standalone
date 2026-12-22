@@ -27,12 +27,32 @@ try {
 // Smoothly moving 24-hour day-night cycle (~20 real sec per in-game hour = 8-min full day)
 const CLOCK_SPEED_HRS_PER_SEC = 0.05;
 
-world.onBusted = () => {
+const crime = world.crime;
+let topStars = 0;
+crime.onToast = (t, m, k) => store.toast(t, m, k);
+crime.onBusted = (stars) => {
   if (store.life.jailSec && store.life.jailSec > 0) return;
-  store.arrest('chase');
+  topStars = 0;
+  store.arrest('chase', stars);
   world.sendToJail();
 };
-store.life.wantedSec = 0;
+crime.onEscaped = () => {
+  store.crimeEscaped(topStars);
+  topStars = 0;
+};
+crime.onHurt = (dmg) => {
+  ui.flashHurt(Math.min(0.7, 0.15 + dmg * 0.05));
+  if (store.takeHit(dmg)) {
+    topStars = 0;
+    world.sendToClinic();
+  }
+};
+crime.onLoot = (cash, what) => store.addDirty(cash, what);
+crime.onMission = (id, ok, why) => {
+  if (ok) store.contractDone(id);
+  else store.toast('Job failed', why, 'error');
+};
+world.onRob = () => store.addDirty(180 + Math.floor(Math.random() * 420), 'Till emptied');
 world.setCarHealth(store.getCarHealth());
 
 let lawsuitShown = false;
@@ -50,6 +70,13 @@ world.onSceneEvent = (e) => {
 };
 
 function handleCrash(kmh: number, preset?: { severity: 'none' | 'minor' | 'major' | 'severe'; fire: boolean; injured: boolean; wrecked: boolean }): void {
+  if (!preset && world.inTakenCar()) { // not your car: no insurance or lawyers, but it still hurts
+    playSfx('crash');
+    ui.flashHurt(Math.min(0.8, kmh / 160));
+    world.damageTaken(kmh);
+    if (kmh > 70 && store.takeHit((kmh - 60) * 0.25)) world.sendToClinic();
+    return;
+  }
   const r = preset ?? store.applyImpact(kmh);
   if (r.severity === 'none') return;
   playSfx('crash');
@@ -116,7 +143,6 @@ function animate(now: number): void {
         world.spawnPoliceStop();
         ui.openDialogue('officer');
       }
-      if (e.type === 'chase_escaped') world.endChase();
       if (e.type === 'released') world.releaseFromJail();
       if (e.type === 'crash') handleCrash(0, e.impact);
       if (e.type === 'impound' || e.type === 'blackout') world.haltCar(e.type === 'impound');
@@ -130,6 +156,8 @@ function animate(now: number): void {
   }
 
   {
+    topStars = Math.max(topStars, crime.wanted.stars);
+    if (store.job && crime.mission) crime.fail('You walked away for a day job.');
     const j = store.job;
     if (j && ((store.life.jailSec ?? 0) > 0 || store.life.tipsy >= 70)) store.abandonJob();
     const leg = store.currentLeg();
@@ -177,6 +205,7 @@ function animate(now: number): void {
   world.setImpairment(store.life.tipsy, blackoutLockSec > 0, store.life.impoundSec > 0);
   world.update(dt, store.clockTime);
   ui.updateGpsHud();
+  ui.updateCrimeHud();
   {
     const m = world.getMinimapState();
     setEngine(m.driving ? Math.min(1, m.speedKmh / 130) : null);

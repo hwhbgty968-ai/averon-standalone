@@ -680,12 +680,20 @@ const B: Record<ArchId, Builder> = {
   },
 };
 
+export interface Traffic {
+  /** Moving car close to a point, if any. */
+  near: (x: number, z: number, r: number) => { x: number; z: number; ry: number; color: string } | null;
+  take: (x: number, z: number, r: number) => { x: number; z: number; ry: number; color: string } | null;
+  /** Something to brake for (the player, or the car they are in). */
+  obstacle: { x: number; z: number };
+}
+
 /** Builds the whole outer city and returns the colliders and block rects for it. */
 export function buildMegaCity(
   scene: THREE.Scene,
   windowMats: THREE.MeshStandardMaterial[],
   colliders: THREE.Box3[]
-): { rects: { x: number; z: number; w: number; d: number; district: string }[]; update: (dt: number, px: number, pz: number) => void; street: Streetscape } {
+): { rects: { x: number; z: number; w: number; d: number; district: string }[]; update: (dt: number, px: number, pz: number) => void; street: Streetscape; traffic: Traffic } {
   const solidMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.02, side: THREE.DoubleSide });
   addSurfaceDetail(solidMat);
   const glowMat = new THREE.MeshStandardMaterial({ color: '#ffd9a0', emissive: '#ffb865', emissiveIntensity: 0.9, roughness: 0.3 });
@@ -835,7 +843,7 @@ export function buildMegaCity(
   carLights.frustumCulled = false;
   scene.add(carLights);
   const palette = ['#c0392b', '#2c3e50', '#f1f5f9', '#d4ac0d', '#1f618d', '#4a4f59', '#1e8449'];
-  type Lane = { vertical: boolean; fixed: number; t: number; speed: number; len0: number; len1: number };
+  type Lane = { vertical: boolean; fixed: number; t: number; speed: number; len0: number; len1: number; v: number; x: number; z: number; ry: number };
   const lanes: Lane[] = [];
   let seed = 77;
   const rr = () => {
@@ -850,13 +858,32 @@ export function buildMegaCity(
     const laneOffset = (vertical ? -dir : dir) * (rr() > 0.6 ? 5.2 : 1.8);
     const len0 = vertical ? minZ + 20 : minX + 20;
     const len1 = vertical ? (line > CORE.x0 && line < CORE.x1 ? north - 10 : 60) : maxX - 20;
-    lanes.push({ vertical, fixed: line + laneOffset, t: len0 + rr() * (len1 - len0), speed: dir * (14 + rr() * 12), len0, len1 });
+    lanes.push({ vertical, fixed: line + laneOffset, t: len0 + rr() * (len1 - len0), speed: dir * (14 + rr() * 12), len0, len1, v: 1, x: 1e6, z: 1e6, ry: 0 });
     cars.setColorAt(i, C(palette[i % palette.length]));
   }
   cars.frustumCulled = false;
   scene.add(cars);
   const dummy = new THREE.Object3D();
   const street = new Streetscape(scene);
+  const nearest = (x: number, z: number, r: number): number => {
+    let best = -1;
+    let bd = r * r;
+    lanes.forEach((l, i) => { const q = (l.x - x) ** 2 + (l.z - z) ** 2; if (q < bd) { bd = q; best = i; } });
+    return best;
+  };
+  const describe = (i: number) => ({ x: lanes[i].x, z: lanes[i].z, ry: lanes[i].ry, color: palette[i % palette.length] });
+  const traffic: Traffic = {
+    near: (x, z, r) => { const i = nearest(x, z, r); return i < 0 ? null : describe(i); },
+    take: (x, z, r) => {
+      const i = nearest(x, z, r);
+      if (i < 0) return null;
+      const d = describe(i);
+      lanes[i].t = lanes[i].t - lanes[i].len0 > (lanes[i].len1 - lanes[i].len0) / 2 ? lanes[i].len0 : lanes[i].len1; // rejoins far away
+      lanes[i].x = lanes[i].z = 1e6;
+      return d;
+    },
+    obstacle: { x: 1e6, z: 1e6 },
+  };
   const update = (dt: number, px: number, pz: number): void => {
     for (const v of veg) v.m.visible = Math.hypot(v.x - px, v.z - pz) < 850;
     street.update(dt, px, pz, WORLD_FX.uNight.value);
@@ -864,16 +891,29 @@ export function buildMegaCity(
     roadMat.roughness = plainMat.roughness = 1 - WORLD_FX.uWet.value * 0.72;
     for (let i = 0; i < COUNT; i++) {
       const l = lanes[i];
-      l.t += l.speed * dt;
+      {
+        // Drivers brake for whatever is in their lane ahead
+        const s = Math.sign(l.speed);
+        const o = traffic.obstacle;
+        const ahead = ((l.vertical ? o.z : o.x) - l.t) * s;
+        const side = Math.abs((l.vertical ? o.x : o.z) - l.fixed);
+        const want = side < 2.3 && ahead > -1 && ahead < 17 ? Math.max(0, (ahead - 6.5) / 10.5) : 1;
+        l.v += Math.max(-2.6 * dt, Math.min(0.8 * dt, want - l.v));
+      }
+      l.t += l.speed * l.v * dt;
       if (l.t > l.len1) l.t = l.len0;
       if (l.t < l.len0) l.t = l.len1;
       const x = l.vertical ? l.fixed : l.t;
       const z = l.vertical ? l.t : l.fixed;
       if (Math.abs(x - px) > 600 || Math.abs(z - pz) > 600) {
         dummy.position.set(0, -50, 0);
+        l.x = l.z = 1e6;
       } else {
         dummy.position.set(x, 0, z);
         dummy.rotation.y = l.vertical ? (l.speed > 0 ? 0 : Math.PI) : l.speed > 0 ? Math.PI / 2 : -Math.PI / 2;
+        l.ry = dummy.rotation.y;
+        l.x = x;
+        l.z = z;
       }
       dummy.updateMatrix();
       cars.setMatrixAt(i, dummy.matrix);
@@ -882,5 +922,5 @@ export function buildMegaCity(
     cars.instanceMatrix.needsUpdate = true;
     carLights.instanceMatrix.needsUpdate = true;
   };
-  return { rects, update, street };
+  return { rects, update, street, traffic };
 }

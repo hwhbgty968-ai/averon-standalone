@@ -1,3 +1,4 @@
+import { CONTRACTS, fenceCut, newCrimeSave, payFor, rankFor, type ContractId, type CrimeSave } from './crime';
 import { CONTACTS, has, isNo, isYes, matchHome, matchUpgradeLevel, wantsBuy, wantsInsuranceTalk, wantsList, wantsRent, wantsRepair, wantsUpgrade, greeting } from './phone';
 import { CITY_CELLS, DISTRICT_NAME } from './cityPlan';
 import { HOME_SITES, HOME_UPGRADES, STATIC_PLACES, findPlaceByText, homeDoor, type Place } from './places';
@@ -88,7 +89,7 @@ export interface CrashImpact {
 
 export interface LifeEvent {
   impact?: CrashImpact;
-  type: 'police_stop' | 'crash' | 'impound' | 'blackout' | 'released' | 'chase_escaped' | 'lawsuit_judgement';
+  type: 'police_stop' | 'crash' | 'impound' | 'blackout' | 'released' | 'lawsuit_judgement';
 }
 
 const clamp = (v: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
@@ -384,13 +385,6 @@ export class GameStore {
         events.push({ type: 'released' });
       }
     }
-    if ((l.wantedSec ?? 0) > 0) {
-      l.wantedSec = Math.max(0, (l.wantedSec ?? 0) - 1);
-      if (l.wantedSec === 0) {
-        this.escapeChase();
-        events.push({ type: 'chase_escaped' });
-      }
-    }
 
     // Blackout
     if (l.tipsy >= 100) {
@@ -408,7 +402,7 @@ export class GameStore {
 
     // Drink driving: police stops, crashes, impound
     if (ctx.driving && l.tipsy >= 25) {
-      if (l.policeCooldownSec <= 0 && ctx.speedKmh > 15 && (l.wantedSec ?? 0) <= 0 && (l.jailSec ?? 0) <= 0 && Math.random() < 0.012 + l.tipsy * 0.0004) {
+      if (l.policeCooldownSec <= 0 && ctx.speedKmh > 15 && (l.jailSec ?? 0) <= 0 && Math.random() < 0.012 + l.tipsy * 0.0004) {
         l.policeCooldownSec = 60;
         this.toast('Police Stop!', 'Blue lights behind you. Pull over and talk to the officer.', 'error');
         events.push({ type: 'police_stop' });
@@ -504,13 +498,12 @@ export class GameStore {
   }
 
   public startWanted(): void {
-    this.life.wantedSec = 30;
-    this.toast('WANTED', 'You fled a police stop! Lose them for 30 seconds, or you will be arrested.', 'error');
+    this.life.fledStop = true;
   }
 
   public escapeChase(): void {
     const l = this.life;
-    l.wantedSec = 0;
+    l.fledStop = false;
     l.licensePoints += 2;
     const paid = this.chargeUpTo(500);
     l.totalFines += paid;
@@ -524,18 +517,91 @@ export class GameStore {
     this.emit();
   }
 
-  public arrest(reason: string): void {
+  public arrest(reason: string, stars = 0): void {
     const l = this.life;
-    l.wantedSec = 0;
-    l.jailSec = 40 + (l.tipsy >= 70 ? 20 : 0) + (reason === 'chase' ? 20 : 0);
+    l.fledStop = false;
+    l.jailSec = Math.min(100, 40 + (l.tipsy >= 70 ? 20 : 0) + (reason === 'chase' ? 10 : 0) + stars * 9);
+    const c = this.crime;
+    if (stars > 0) c.busts++;
+    if (c.dirty > 0) {
+      this.toast('Evidence seized', `Police took $${c.dirty.toLocaleString()} in dirty cash.`, 'error');
+      c.dirty = 0;
+    }
     l.arrests = (l.arrests ?? 0) + 1;
     l.tipsy = Math.min(l.tipsy, 25);
-    const paid = this.chargeUpTo(400);
+    const paid = this.chargeUpTo(400 + stars * 150);
     l.totalFines += paid;
     this.toast('ARRESTED', `You were arrested (${reason}). Sentence ${l.jailSec}s, fine -$${paid.toFixed(0)}. Your empire keeps running, but you are not there to run it.`, 'error');
     this.pushNews('Crime', 'Tycoon arrested', 'AVERON police arrested a local business owner this evening.');
     this.save();
     this.emit();
+  }
+
+  // ------------- Underworld: dirty cash, respect, injuries -------------
+
+  public get crime(): CrimeSave {
+    return (this.life.crime ??= newCrimeSave());
+  }
+
+  public addDirty(amount: number, what: string): void {
+    this.crime.dirty += amount;
+    this.toast(what, `+$${amount.toLocaleString()} dirty cash. Take it to the fence before the police take it off you.`, 'success');
+    playSfx('coin');
+    this.save();
+    this.emit();
+  }
+
+  /** Turn dirty cash into spendable money, minus the fence's cut. */
+  public fenceDirty(): number {
+    const c = this.crime;
+    if (c.dirty <= 0) return 0;
+    const clean = Math.round(c.dirty * (1 - fenceCut(c.rep)));
+    c.dirty = 0;
+    this.state.cash = roundCent(this.state.cash + clean);
+    this.toast('Fenced', `+$${clean.toLocaleString()} clean cash.`, 'success');
+    playSfx('buy');
+    this.save();
+    this.emit();
+    return clean;
+  }
+
+  public contractDone(id: ContractId): void {
+    const def = CONTRACTS.find((k) => k.id === id)!;
+    const c = this.crime;
+    const pay = payFor(def, c.rep);
+    const before = rankFor(c.rep);
+    c.rep += def.gain;
+    c.jobs++;
+    if (def.clean) {
+      this.state.cash = roundCent(this.state.cash + pay);
+      this.life.mood = clamp(this.life.mood + 15);
+      this.toast(`${def.title}: done`, `The family paid you $${pay.toLocaleString()}. +${def.gain} respect.`, 'success');
+    } else this.addDirty(pay, `${def.title}: done, +${def.gain} respect`);
+    if (rankFor(c.rep) !== before) this.toast('New reputation', rankFor(c.rep), 'success');
+    playSfx('cheer');
+    this.save();
+    this.emit();
+  }
+
+  public crimeEscaped(stars: number): void {
+    const c = this.crime;
+    c.escapes++;
+    c.rep += 1;
+    c.bestStars = Math.max(c.bestStars, stars);
+    if (this.life.fledStop) this.escapeChase();
+    this.save();
+  }
+
+  /** Returns true when the player goes down. */
+  public takeHit(dmg: number): boolean {
+    const l = this.life;
+    l.health = clamp(l.health - dmg);
+    if (l.health > 0) return false;
+    const bill = this.chargeUpTo(350);
+    l.health = 45;
+    this.toast('Knocked out', `You woke up at the clinic. Bill: -$${bill.toFixed(0)}.`, 'error');
+    this.save();
+    return true;
   }
 
   // ------------- Crashes, car damage, emergency services, insurance and lawyers -------------

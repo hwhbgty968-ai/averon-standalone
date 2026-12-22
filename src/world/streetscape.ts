@@ -153,7 +153,7 @@ function buildPersonGeometry(): THREE.BufferGeometry {
   return mergeGeometries(parts, false)!;
 }
 
-interface Spot { x: number; z: number; ry: number; s: number; c: number }
+interface Spot { x: number; z: number; ry: number; s: number; c: number; taken?: boolean }
 type SpotKind = 'palm' | 'lamp' | 'sedan' | 'suv';
 const PAINT = ['#0d0f12', '#f2f2ee', '#8b9096', '#b01721', '#134a8c', '#e07b1c', '#0f7a78', '#d9b98a', '#3d4148', '#f3c1cf', '#d6d9dc', '#5a1d2a'];
 const TOPS = ['#f4f1ea', '#1c2230', '#e2574c', '#2f8f9d', '#f2b134', '#7c5cbf', '#4a7c4e', '#e99ab0', '#2b5fae', '#111'];
@@ -170,7 +170,7 @@ export class Streetscape {
   private poolMat: THREE.MeshBasicMaterial;
   private lampMat: THREE.MeshBasicMaterial;
   private people!: THREE.InstancedMesh;
-  private pState: { cell: Cell; t: number; dir: number; sp: number; off: number }[] = [];
+  private pState: { cell: Cell; t: number; dir: number; sp: number; off: number; x: number; z: number; ry: number; panic: number; gone: number }[] = [];
   private near: Cell[] = [];
   private dummy = new THREE.Object3D();
   private phase!: THREE.InstancedBufferAttribute;
@@ -304,7 +304,7 @@ export class Streetscape {
     this.people = new THREE.InstancedMesh(g, m, N);
     this.people.frustumCulled = false; this.people.castShadow = true; this.people.receiveShadow = true; this.people.count = 0;
     this.scene.add(this.people);
-    for (let i = 0; i < N; i++) this.pState.push({ cell: CITY_CELLS[0], t: r() * 400, dir: r() < 0.5 ? 1 : -1, sp: 1.15 + r() * 0.7, off: 1.9 + r() * 0.8 });
+    for (let i = 0; i < N; i++) this.pState.push({ cell: CITY_CELLS[0], t: r() * 400, dir: r() < 0.5 ? 1 : -1, sp: 1.15 + r() * 0.7, off: 1.9 + r() * 0.8, x: 1e6, z: 1e6, ry: 0, panic: 0, gone: 0 });
   }
 
   private rebuild(px: number, pz: number): void {
@@ -319,7 +319,7 @@ export class Streetscape {
       if (!b) continue;
       for (const k of ['palm', 'lamp', 'sedan', 'suv'] as const) for (const s of b[k]) {
         const q = (s.x - px) ** 2 + (s.z - pz) ** 2;
-        if (q < (k === 'sedan' || k === 'suv' ? 240 * 240 : R * R)) list[k].push([q, s]);
+        if (!s.taken && q < (k === 'sedan' || k === 'suv' ? 240 * 240 : R * R)) list[k].push([q, s]);
       }
     }
     const place = (mesh: string, s: Spot, y: number): number => {
@@ -349,6 +349,78 @@ export class Streetscape {
     this.near = CITY_CELLS.filter((c) => c.district !== 'wild' || (c.cx + c.cz) % 2 < 1).filter((c) => Math.hypot(c.cx - px, c.cz - pz) < 210);
   }
 
+  // ---------- Things the player can interact with ----------
+  public countPeople(x: number, z: number, r: number): number {
+    if (!this.people.count) return 0;
+    let n = 0;
+    for (const p of this.pState) if ((p.x - x) ** 2 + (p.z - z) ** 2 < r * r) n++;
+    return n;
+  }
+
+  /** Remove the closest bystander from the crowd and say where they stood. */
+  public takePerson(x: number, z: number, r: number): { x: number; z: number; ry: number } | null {
+    let best: (typeof this.pState)[number] | null = null;
+    let bd = r * r;
+    for (const p of this.pState) { const q = (p.x - x) ** 2 + (p.z - z) ** 2; if (q < bd) { bd = q; best = p; } }
+    if (!best) return null;
+    const out = { x: best.x, z: best.z, ry: best.ry };
+    best.gone = 45;
+    best.x = best.z = 1e6;
+    return out;
+  }
+
+  public panic(x: number, z: number, r: number): void {
+    for (const p of this.pState) {
+      if ((p.x - x) ** 2 + (p.z - z) ** 2 > r * r) continue;
+      if (p.panic <= 0 && Math.sin(p.ry) * (x - p.x) + Math.cos(p.ry) * (z - p.z) > 0) p.dir *= -1; // turn and run
+      p.panic = 7 + Math.random() * 5;
+    }
+  }
+
+  private spotsNear(x: number, z: number, kinds: SpotKind[], r: number, f: (k: SpotKind, s: Spot, d: number) => void): void {
+    const bx = Math.floor(x / this.B), bz = Math.floor(z / this.B);
+    for (let i = bx - 1; i <= bx + 1; i++) for (let j = bz - 1; j <= bz + 1; j++) {
+      const b = this.buckets.get(`${i},${j}`);
+      if (b) for (const k of kinds) for (const s of b[k]) {
+        if (s.taken) continue;
+        const d = Math.hypot(s.x - x, s.z - z);
+        if (d < r) f(k, s, d);
+      }
+    }
+  }
+
+  public parkedNear(x: number, z: number, r: number): Spot | null {
+    let best: Spot | null = null;
+    let bd = r;
+    this.spotsNear(x, z, ['sedan', 'suv'], r, (_k, s, d) => { if (d < bd) { bd = d; best = s; } });
+    return best;
+  }
+
+  public takeParked(x: number, z: number, r: number): { x: number; z: number; ry: number; color: string; suv: boolean } | null {
+    const s = this.parkedNear(x, z, r);
+    if (!s) return null;
+    let suv = false;
+    this.spotsNear(x, z, ['suv'], r + 1, (_k, q) => { if (q === s) suv = true; });
+    s.taken = true;
+    this.lastX = 1e9; // redraw without it
+    return { x: s.x, z: s.z, ry: s.ry, color: PAINT[s.c], suv };
+  }
+
+  /** Solid things a moving car can hit: parked cars, palms and lamp posts. Pushes back as {x, z, soft}. */
+  public carContact(x: number, z: number, body = 0.95): { x: number; z: number; depth: number } | null {
+    let out: { x: number; z: number; depth: number } | null = null;
+    this.spotsNear(x, z, ['sedan', 'suv', 'palm', 'lamp'], 4, (k, s) => {
+      const car = k === 'sedan' || k === 'suv';
+      // A parked car is two circles along its length; a trunk or post is one small one
+      for (const o of car ? [-1.15, 1.15] : [0]) {
+        const cx = s.x + Math.sin(s.ry) * o * (car ? 1 : 0), cz = s.z + Math.cos(s.ry) * o * (car ? 1 : 0);
+        const dx = x - cx, dz = z - cz, d = Math.hypot(dx, dz) || 0.01, need = (car ? 1.1 : 0.3) + body;
+        if (d < need && (!out || need - d > out.depth)) out = { x: dx / d, z: dz / d, depth: need - d };
+      }
+    });
+    return out;
+  }
+
   public update(dt: number, px: number, pz: number, night: number): void {
     if (Math.abs(px - this.lastX) + Math.abs(pz - this.lastZ) > 24) {
       this.lastX = px; this.lastZ = pz;
@@ -365,7 +437,15 @@ export class Streetscape {
     for (let i = 0; i < this.pState.length; i++) {
       const p = this.pState[i];
       if (Math.abs(p.cell.cx - px) > 270 || Math.abs(p.cell.cz - pz) > 270) p.cell = this.near[(i * 7) % nn];
-      p.t += p.dir * p.sp * dt;
+      if (p.panic > 0) p.panic -= dt;
+      if (p.gone > 0) {
+        p.gone -= dt;
+        p.x = p.z = 1e6;
+        d.position.set(0, -60, 0); d.updateMatrix();
+        this.people.setMatrixAt(i, d.matrix);
+        continue;
+      }
+      p.t += p.dir * p.sp * (p.panic > 0 ? 4 : 1) * dt;
       const c = p.cell, w = c.w + p.off * 2, h = c.d + p.off * 2, per = 2 * (w + h);
       const t = ((p.t % per) + per) % per;
       let x: number, z: number, ry: number;
@@ -374,8 +454,9 @@ export class Streetscape {
       else if (t < 2 * w + h) { x = c.cx + w / 2 - (t - w - h); z = c.cz + h / 2; ry = -Math.PI / 2; }
       else { x = c.cx - w / 2; z = c.cz + h / 2 - (t - 2 * w - h); ry = Math.PI; }
       d.position.set(x, 0.17, z); d.rotation.set(0, p.dir > 0 ? ry : ry + Math.PI, 0); d.scale.setScalar(0.96 + (i % 7) * 0.02); d.updateMatrix();
+      p.x = x; p.z = z; p.ry = d.rotation.y;
       this.people.setMatrixAt(i, d.matrix);
-      this.phase.setX(i, p.t * 3.9 * p.dir + i);
+      this.phase.setX(i, p.t * (p.panic > 0 ? 2.4 : 3.9) * p.dir + i);
     }
     this.people.instanceMatrix.needsUpdate = true;
     this.phase.needsUpdate = true;

@@ -496,3 +496,25 @@ html, body {
 .job-hud { top: 78px; left: 16px; background: rgba(14,12,22,.76); }
 @media (max-width: 900px) { .bottom-dock { left: 172px; right: 12px; transform: none; overflow-x: auto; } .bottom-right-controls { bottom: 62px; } .speed-badge { right: 16px; bottom: 220px; } }
 @media (max-height: 520px) { .bottom-right-controls { display: none; } }
+
+.crime-hud { position: fixed; inset: 0; pointer-events: none; color: #fff; }
+.crime-hud .stars { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); text-align: center; font-size: 30px; line-height: 1; letter-spacing: 3px; text-shadow: var(--ink); }
+.crime-hud .stars i { font-style: normal; color: rgba(255,255,255,.22); }
+.crime-hud .stars i.on { color: #fff; }
+.crime-hud .stars i.dim { color: #6f9bff; }
+.crime-hud .evade { height: 3px; margin-top: 5px; background: rgba(0,0,0,.5); border-radius: 2px; }
+.crime-hud .evade b { display: block; height: 100%; background: #6f9bff; border-radius: 2px; }
+.crime-hud .dirty { position: absolute; top: 140px; right: 18px; font-size: 14px; font-weight: 800; color: #ff8d7a; text-shadow: var(--ink); }
+.crime-hud .cjob { position: absolute; top: 16px; left: 16px; width: 290px; background: rgba(14,12,22,.8); border-radius: 10px; padding: 10px 12px; }
+.crime-hud .cjob .job-top { color: #ffb38a; }
+.crime-hud .cjob .job-arrow { background: rgba(255,154,92,.18); color: #ff9a5c; }
+.crime-hud .stam { position: absolute; left: 16px; bottom: 8px; width: 144px; height: 4px; background: rgba(0,0,0,.5); border-radius: 2px; }
+.crime-hud .stam b { display: block; height: 100%; background: #f4e9d8; border-radius: 2px; }
+.crime-hud .chint { position: absolute; left: 50%; bottom: 116px; transform: translateX(-50%); font-size: 12px; font-weight: 700; background: rgba(14,12,22,.72); padding: 6px 12px; border-radius: 8px; }
+.toast-stack { top: 164px; }
+.btn:disabled { opacity: .5; cursor: default; }
+
+div:has(> .crime-hud .cjob) .controls-hint { display: none; }
+
+.toast-stack { pointer-events: none; }
+.toast:nth-last-child(n+4) { display: none; }
