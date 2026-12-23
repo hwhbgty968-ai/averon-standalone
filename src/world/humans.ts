@@ -283,9 +283,12 @@ class Tailor {
   private si: number[] = []; private sw: number[] = []; private slot: number[] = []; private bk: number[] = []; private idx: number[] = [];
 
   /** `fx` is two spare numbers for the shader: skin [beard shadow, lip colour], hair [coverage, -], cloth [knit, -]. */
-  sheet(s: Sheet, hex: string, stuff: Stuff, slot: Slot, o: { fx?: (q: V3, i: number) => [number, number]; tint?: (q: V3, i: number) => number; q?: (i: number) => V3; blink?: (i: number) => V3; phase?: number; ao?: number } = {}): void {
+  sheet(...a: Parameters<Tailor['pieces']>): void { const g = this.pieces(...a); while (!g.next().done); }
+  /** The same, a slice at a time, for the big ones. */
+  *pieces(s: Sheet, hex: string, stuff: Stuff, slot: Slot, o: { fx?: (q: V3, i: number) => [number, number]; tint?: (q: V3, i: number) => number; q?: (i: number) => V3; blink?: (i: number) => V3; phase?: number; ao?: number } = {}): Generator<void, void> {
     const base = this.pos.length / 3, c = new THREE.Color(hex), soft = o.ao ?? 1;
     for (let i = 0; i < s.count; i++) {
+      if (i % 1200 === 1199) yield;
       const q = s.at(i), k = o.tint ? o.tint(q, i) : 1, a = 1 - (1 - s.ao[i]) * soft;
       this.pos.push(s.p[i * 3], s.p[i * 3 + 1], s.p[i * 3 + 2]); this.nor.push(s.n[i * 3], s.n[i * 3 + 1], s.n[i * 3 + 2]);
       // Shadowed skin keeps its red, as light travels through it
@@ -428,27 +431,35 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
   const loose = style === 2 ? 0.1 : fem ? 0.04 + o.slim * 0.1 : 0.08 + o.slim * 0.1;
   if (style !== 4) {
     const leg = drape((q) => 0.06 + loose * 0.4 + (0.32 + loose * 1.4) * ss(-3.6, -7.2, q[1]) * 0.42 + loose * 0.7 * ss(-0.8, -2.5, q[1])).cut(([, y], a) => (a > 0.3 ? -1 : 2.05 - y));
+    yield;
     const hemY = style === 2 ? -7.55 : -7.35;
     const pants = leg.cut(([, y]) => y - hemY);
+    yield;
     const denim = !uniform && style !== 2 && ['#2a3a55', '#3f4d66', '#1f2c44'].includes(o.legs);
     // Denim fades on the thighs and seat
     T.sheet(finish(pants.copy()), o.legs, 1, 2, { fx: knit(denim ? 1 : 0.3), tint: (q) => wear(q) * (denim ? 0.9 + 0.55 * ss(-3.4, -1.6, q[1]) * ss(0.4, -0.9, q[1]) * ss(0.2, 0.9, q[2]) : 1) });
+    yield;
     if (!far) {
       T.sheet(pants.band(1.56, 2.0).lift(0.004).even().hem(0.005), style === 5 || style === 6 ? '#17161a' : shade(o.legs, 0.9), style === 5 || style === 6 ? 3 : 1, 3);
+      yield;
       if (style === 5 || style === 6) { const h = pants.spot(0, 1.78); if (h) { const g = new THREE.BoxGeometry(0.036, 0.028, 0.004); g.translate(h.p[0], h.p[1], h.p[2] + 0.008); T.solid(g, '#a9a7a0', 3, 3, B.body); } }
       if (near) { // fly, side pockets and seat pockets
         panel(pants, 0.1, 1.5, () => -0.02, () => 0.16, 0.0012, o.legs, 1, 2, 1, 2, 0.93);
+        yield;
         for (const s of [-1, 1]) { panel(pants, 0.55, 1.5, (y) => s * (1.2 + (1.5 - y) * 0.2), (y) => s * (1.25 + (1.5 - y) * 0.2), 0.002, shade(o.legs, 0.6), 1, 2, 1, 1); if (style !== 2) panel(pants, -0.1, 0.95, () => s * 0.38, () => s * 1.18, 0.0018, o.legs, 1, 2, -1, 4, 0.94); }
       }
     }
   } else {
     const len = [-2.9, -2.2, -4.6][idx % 3];
     const skirt = Sheet.of(shape, ['skirt'], lod).relax(soft).lift((q) => (0.2 + 0.08 * ss(1, -3, q[1]) * (1 + Math.sin(Math.atan2(q[2] - 0.2, q[0]) * 9)) ) * k).normals().cut(([, y]) => Math.min(y - len, 1.72 - y));
+    yield;
     T.sheet(finish(skirt), o.top, 1, 1, { fx: knit(0.2), tint: (q) => wear(q) * (0.9 + 0.12 * Math.sin(Math.atan2(q[2] - 0.2, q[0]) * 9)) });
+    yield;
     if (!far) T.sheet(cloth.copy().relax(soft).cut((_, a) => 0.4 - a).band(1.49, 1.75).lift(0.29 * k).even().hem(0.01), idx % 2 && idx % 3 ? '#2a1d16' : shade(o.top, 0.8), idx % 2 && idx % 3 ? 3 : 1, 1);
     if (!far) T.sheet(cloth.cut((q, a) => Math.min(0.3 - a, q[2] - 0.35)).band(-1.8, 1.2).lift(0.005), shade(o.top, 0.62), 1, 1); // a slip, for sitting down
     const legs = Sheet.of(shape, ['leg'], Math.min(1, lod)).lift(0.001);
     T.sheet(legs, o.skin, 0, 0, { fx: () => [0, 0] });
+    yield;
   }
 
   yield;
@@ -457,16 +468,21 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
     const ground = J.sole[1] - 0.12 * k, sport = o.shoe === '#dfe0e2' || o.shoe === '#8d8f93' || o.shoe === '#26364c' || (style === 3 && !fem);
     const low = fem && style === 4;
     const foot = cloth.copy().relax(near ? 4 : 1, (i) => (cloth.q[i * 3 + 1] < -7 ? 0.5 : 0)).cut(([, y], a) => (a > 0.3 ? -1 : -7.0 - y)).lift(((sport ? 0.13 : 0.08)) * k).normals();
+    yield;
     const line = low ? -7.86 : -8.02;
     const upper = foot.cut(([, y, z]) => (low ? -7.62 - ss(0, 0.9, z) * 0.2 : sport ? -7.32 : -7.3) - y).cut(([, y]) => y - line);
+    yield;
     T.sheet(finish(upper, 0.004), o.shoe, 3, 3, { tint: (q) => (near ? 0.94 + 0.06 * Math.sin(q[2] * 9) : 1) });
+    yield;
     const sole = foot.cut(([, y]) => line - y);
+    yield;
     for (let i = 0; i < sole.count; i++) { // flat on the ground, standing a little proud of the upper
       const y = sole.p[i * 3 + 1] - ground, e = 1 - ss(0, 0.028, y);
       sole.p[i * 3 + 1] = ground + (y < 0.012 ? 0 : y);
       sole.p[i * 3] += sole.n[i * 3] * 0.004 * (1 - e * 0.3); sole.p[i * 3 + 2] += sole.n[i * 3 + 2] * 0.004 * (1 - e * 0.3);
     }
     T.sheet(sole.normals(), sport ? '#e6e5e0' : '#141416', 3, 3, { ao: 0.4 });
+    yield;
     if (near && !low) for (const s of [-1, 1]) for (let i = 0; i < 5; i++) { // laces
       const z = 0.75 + i * 0.16, a = foot.top(s * 1.33, z);
       if (!a) continue;
@@ -482,6 +498,7 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
   const fit = fem ? 0.75 : 1;
   /** Shirt or tee: also what shows beneath an open jacket. */
   const tee = drape(([, y, z], a) => 0.07 + (a > 0.5 ? 0.07 : (0.05 + 0.1 * ss(4.2, 1.4, y)) * fit + (z < 0 ? 0.05 : 0)) * (style === 6 || style === 5 ? 1.15 : 1));
+  yield;
   const sleeve = style === 0 ? 3.45 - o.slim * 0.4 : style === 4 ? 4.0 : 0.92;
   const teeC = under ? (style === 2 ? '#e9e8e4' : o.under) : o.top;
   let shirt = tee.cut(neck);
@@ -500,12 +517,15 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
     if (style === 3) T.sheet(tee.cut(neck).cut((q) => 0.17 - neck(q)).cut(([, , z]) => z - 0.1).lift(0.002).even().hem(0.004), shade(teeC, 0.92), 1, 1, { fx: knit(0.9) });
     if (style === 6 || style === 5) {
       panel(shirt, teeHem + 0.05, 5.4, () => -0.13, () => 0.13, 0.0025, o.top, 1, 1, 1, 2, 1.04);
+      yield;
       if (near) for (let i = 0; i < 7; i++) button(shirt, 0, 2.0 + i * 0.52, 0.0052, style === 5 ? '#b9bcc2' : '#ece9e2', 0.0045);
       collar(tee, shade(o.top, 1.05), 0.05, 0.24, 0.12, 0.06);
+      yield;
       for (const s of [-1, 1]) if (near || style === 5) { panel(shirt, 3.35, 4.1, () => s * 0.42, () => s * 1.02, 0.003, o.top, 1, 1, 1, 3, 0.97); if (style === 5) panel(shirt, 3.95, 4.18, () => s * 0.4, () => s * 1.04, 0.006, o.top, 1, 1, 1, 3, 0.9); }
       yield;
       if (uniform) { const h = shirt.spot(0.72, 4.45); if (h) { const g = new THREE.SphereGeometry(1, 10, 6); g.scale(0.019, 0.024, 0.005); g.translate(h.p[0], h.p[1], h.p[2] + 0.004); T.solid(g, '#c9ccd1', 3, 3, B.body); } }
       T.sheet(shirt.cut((q, a) => (isArm(q, a) ? 1.3 - q[1] : -1)).lift(0.002).even().hem(0.005), shade(o.top, 0.96), 1, 1, { fx: knit(0.2) });
+      yield;
     }
   }
   yield;
@@ -514,6 +534,7 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
   if (style === 1 || style === 2 || style === 3) {
     const thick = style === 1 ? 0.15 : 0.17;
     const body = drape(([, y], a) => thick + (a > 0.5 ? 0.02 + 0.03 * ss(3.4, 1.2, y) : 0.1 * ss(4.3, 1.4, y) * fit));
+    yield;
     const hem = style === 2 ? -0.35 : style === 1 ? 0.45 : 0.6, cuff = style === 2 ? 0.98 : 0.86;
     const open = style === 1 ? null : style === 2 ? (y: number): number => (y > 2.5 ? (y - 2.5) * 0.235 : Math.max(0, 1.5 - y) * 0.12) : (y: number): number => 0.36 + Math.max(0, y - 3.4) * 0.1;
     yield;
@@ -521,11 +542,13 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
     if (open) coat = coat.cut(([x, y, z]) => (z > 0.15 ? Math.abs(x) - open(y) : 1));
     yield;
     T.sheet(finish(coat.copy(), 0.009), o.top, 1, 1, { fx: knit(style === 1 ? 0.8 : style === 2 ? 0.1 : 0.35), tint: wear });
+    yield;
     if (!far) {
       if (style === 1) {
         for (const f of [(q: V3, a: number): number => (isArm(q, a) ? 1.2 - q[1] : -1), (q: V3, a: number): number => (isArm(q, a) ? -1 : 0.85 - q[1])]) T.sheet(coat.cut(f).lift(-0.004).even().hem(0.006), shade(o.top, 0.88), 1, 1, { fx: knit(1) });
         yield;
         panel(coat, 1.0, 2.35, (y) => -0.92 + Math.max(0, y - 1.6) * 0.4, (y) => 0.92 - Math.max(0, y - 1.6) * 0.4, 0.004, o.top, 1, 1, 1, 6, 0.95);
+        yield;
         for (const s of [-1, 1]) { panel(coat, 4.15 - (s > 0 ? 0.12 : 0), 5.3, () => s * 0.2 - 0.022, () => s * 0.2 + 0.022, 0.005, '#dcdbd6', 1, 1, 1, 1); if (near) button(coat, s * 0.2, 5.28, 0.006, '#9b9a96', 0.003); }
         // The hood, folded down behind the neck
         const c: V3 = [0, J.neck[1] - 0.012, J.neck[2] + 0.018], R = near ? 26 : 14, S = near ? 10 : 7, g = new THREE.BufferGeometry(), v: number[] = [], t: number[] = [];
@@ -538,23 +561,32 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
         T.solid(g, shade(o.top, 0.93), 1, 1, B.body);
       } else if (style === 2) {
         collar(tee, '#f0efec', 0.03, 0.2, 0.16, 0.05);
+        yield;
         panel(shirt, 2.5, 5.42, (y) => -along([[1.6, 0], [1.85, 0.17], [4.9, 0.09], [5.25, 0.06], [5.3, 0.11], [5.42, 0.1]], y), (y) => along([[1.6, 0], [1.85, 0.17], [4.9, 0.09], [5.25, 0.06], [5.3, 0.11], [5.42, 0.1]], y), 0.007, o.tie, 1, 1, 1, 2);
+        yield;
         for (const s of [-1, 1]) { // notched lapels
           panel(coat, 2.55, 4.72, (y) => s * (open!(y) + 0.012), (y) => s * (open!(y) + 0.02 + Math.pow((y - 2.55) / 2.17, 0.8) * 0.42), 0.006, o.top, 1, 1, 1, 3, 1.12);
+          yield;
           panel(coat, 4.8, 5.5, (y) => s * (open!(y) + 0.012), (y) => s * (open!(y) + 0.36 - (y - 4.8) * 0.25), 0.007, o.top, 1, 1, 1, 3, 1.08);
+          yield;
           panel(coat, 0.95, 1.22, () => s * 0.62, () => s * 1.3, 0.005, o.top, 1, 1, 1, 4, 0.9);
+          yield;
         }
         T.sheet(body.cut((q) => neck(q) + 0.24).cut((q) => 0.42 - neck(q)).cut(([, , z]) => 0.55 - z).lift(0.007).even().hem(0.008), o.top, 1, 1, { tint: () => 1.06 });
         yield;
         panel(coat, 3.85, 4.02, () => 0.75, () => 1.15, 0.005, '#eceae4', 1, 1, 1, 2);
+        yield;
         if (near) { button(coat, 0.05, 2.42, 0.0085, '#101114', 0.003); button(coat, 0.14, 1.5, 0.0085, '#101114', 0.003); }
         T.sheet(tee.cut((q, a) => (isArm(q, a) ? Math.min(q[1] - 0.8, 1.25 - q[1]) : -1)).lift(0.004).even().hem(0.004), '#f0efec', 1, 1);
+        yield;
       } else {
         collar(body, shade(o.top, 1.08), 0.32, 0.3, 0.14, 0.04);
         yield;
         for (const s of [-1, 1]) { // zip, pocket welts
           panel(coat, hem + 0.05, 5.45, (y) => s * (open!(y) + 0.012), (y) => s * (open!(y) + 0.06), 0.003, '#8f9196', 3, 1, 1, 1, 0.8);
+          yield;
           panel(coat, 1.35, 2.25, (y) => s * (0.98 + (2.25 - y) * 0.22), (y) => s * (1.07 + (2.25 - y) * 0.22), 0.004, shade(o.top, 0.8), 1, 1, 1, 1);
+          yield;
         }
         for (const f of [(q: V3, a: number): number => (isArm(q, a) ? 1.18 - q[1] : -1), (q: V3, a: number): number => (isArm(q, a) ? -1 : 0.92 - q[1])]) T.sheet(coat.cut(f).lift(0.0015).even().hem(0.007), shade(o.top, 0.86), 1, 1, { fx: knit(1) });
       }
@@ -574,6 +606,7 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
   yield;
   // ---------- Skin ----------
   const face = Sheet.of(shape, ['head'], lod), A = bodies();
+  yield;
   const bare = style === 0 || style === 4;
   const eye = (side: number): V3 => [side * Math.abs(J.eye[0]), J.eye[1], J.eye[2]];
   /** Where a lid or lash vertex goes when the eye shuts, as an offset. */
@@ -586,10 +619,15 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
   };
   const phase = hash(idx + 5) * 40;
   const headSkin = face.cut((q) => (bare || style === 3 ? 0.32 : 0.5) - neck(q));
-  T.sheet(headSkin, o.skin, 0, 0, { fx: () => [o.beard, o.lips], phase, blink: near ? shut(headSkin) : undefined });
+  yield;
+  yield* T.pieces(headSkin, o.skin, 0, 0, { fx: () => [o.beard, o.lips], phase, blink: near ? shut(headSkin) : undefined });
+  yield;
   const arms = Sheet.of(shape, ['arm'], lod).cut((q) => (bare ? sleeve + 0.14 : 1.25) - q[1]);
+  yield;
   if (arms.count) T.sheet(arms, o.skin, 0, 0);
+  yield;
   const hands = Sheet.of(shape, ['hand'], Math.min(2, lod + 1));
+  yield;
   for (let i = 0; i < hands.count; i++) { // fingers bend at two joints; the thumb stays with the palm
     const [x, y, z] = hands.at(i);
     if (y > 0.08 || (y > -0.14 && z > 1 && Math.abs(x) < 1.82)) continue;
@@ -597,8 +635,10 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
     [r ? B.raLow : B.laLow, r ? B.rk : B.lk, r ? B.rt : B.lt, 0, Math.round((1 - m) * 255), Math.round((m - t) * 255), Math.round(t * 255), 0].forEach((v, k) => { hands.w[i * 8 + k] = v; });
   }
   T.sheet(hands, o.skin, 0, 0, { ao: 0.8 });
+  yield;
   if (!far) {
     const eyes = Sheet.of(shape, ['eye'], 0), look: V3[] = [];
+    yield;
     for (const s of [-1, 1]) {
       const c: V3 = [0, 0, 0]; let m = 0;
       for (let i = 0; i < eyes.count; i++) if (Math.sign(eyes.q[i * 3]) === s) { m++; for (let a = 0; a < 3; a++) c[a] += eyes.p[i * 3 + a]; }
@@ -606,9 +646,11 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
     }
     eyes.ao.fill(1);
     T.sheet(eyes, o.eye, 4, 3, { q: (i) => look[i] });
+    yield;
     if (near) {
       const lash = Sheet.of(shape, ['lash'], 0);
       T.sheet(lash, fem ? '#0c0908' : shade(o.hair, 0.5), 5, 3, { q: (i) => [A.lash[lash.id[i]] / 255, A.lash[A.n + lash.id[i]] / 255, lash.q[i * 3 + 1] > 7.28 ? 1 : 0], phase, blink: shut(lash), ao: 0 });
+      yield;
     }
   }
 
@@ -667,7 +709,7 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
     for (let i = 0; i < s.t.length; i += 3) { const [a, b, c] = [s.t[i] * 3, s.t[i + 1] * 3, s.t[i + 2] * 3], u = [0, 1, 2].map((k) => s.p[b + k] - s.p[a + k]), v = [0, 1, 2].map((k) => s.p[c + k] - s.p[a + k]); area.push((sum += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]))); }
     let j = 0;
     for (let i = 0; i < count; i++) {
-      if (i % 160 === 159) yield;
+      if (i % 40 === 0) yield;
       const g = ((i + R()) / count) * sum; while (area[j] < g && j < area.length - 1) j++;
       let u = R(), v = R(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
       const [a, b, c] = [s.t[j * 3] * 3, s.t[j * 3 + 1] * 3, s.t[j * 3 + 2] * 3], m = (l: number[]): V3 => [0, 1, 2].map((k) => l[a + k] * (1 - u - v) + l[b + k] * u + l[c + k] * v) as V3;
@@ -683,13 +725,16 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
   const c = o.cut, more = near ? 1 : far ? 0.16 : 0.42, wider = near ? 1 : far ? 2.6 : 1.6;
   if (c === 6 || c === 7) { // clipper cut: a painted base and a few layers of short bristle
     cap(0.0004, 0.12, 0.85);
-    if (!far) for (let i = 1, N = near ? 6 : 2; i <= N; i++) cap((c === 7 ? 0.0022 : 0.0075) * (i / N), 0.2 + 0.55 * (i / N), 0.7 + 0.4 * (i / N));
+    yield;
+    if (!far) for (let i = 1, N = near ? 6 : 2; i <= N; i++) { cap((c === 7 ? 0.0022 : 0.0075) * (i / N), 0.2 + 0.55 * (i / N), 0.7 + 0.4 * (i / N)); yield; }
     else if (c === 6) cap(0.006, 0, 0.95, true);
   } else if (c === 4) { // curls
     cap(0.016, 0, 0.62, true);
+    yield;
     yield* roots(Math.round(620 * more), (p, n, q) => { const l = 0.03 + 0.03 * ss(0, 0.6, scalp(q)); lock(p, n, (_, t) => [n[0] + Math.sin(t * 7 + p[0] * 90) * 0.9, n[1] + 0.15 + Math.cos(t * 6 + p[2] * 90) * 0.6, n[2] + Math.cos(t * 8 + p[1] * 90) * 0.9], l, 0.017 * wider, near ? 5 : 3, 0.004, 0, 0.5); });
   } else {
     cap(c === 1 || c === 8 || c === 2 || c === 3 ? 0.005 : 0.004, 0, 0.6, far);
+    yield;
     const part = (idx % 3 === 0 ? -1 : 1) * 0.03;
     if (c === 0 || c === 5) yield* roots(Math.round((c === 5 ? 760 : 800) * more), (p, n, q) => {
       const crown = ss(7.75, 8.15, q[1]), side: number = idx % 2 ? 1 : -1;
@@ -719,12 +764,13 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
       if (c === 2) {
         const g = new THREE.SphereGeometry(0.03, 14, 10); g.scale(1.1, 1, 0.85); g.translate(tie[0], tie[1] + 0.006, tie[2] - 0.022); T.solid(g, o.hair, 3, 3, B.head, 0.55);
         const n0 = Math.round(90 * more) + 8;
-        for (let i = 0; i < n0; i++) { const a = (i / n0) * 6.28 * 5, e = Math.sin(i * 1.7) * 0.9, m: V3 = [Math.cos(a) * Math.cos(e), Math.sin(a) * Math.cos(e), -Math.abs(Math.sin(e)) - 0.15], cx: V3 = [tie[0], tie[1] + 0.006, tie[2] - 0.022]; lock([cx[0] + m[0] * 0.034, cx[1] + m[1] * 0.031, cx[2] + m[2] * 0.029], m, (r) => { const v = [r[0] - cx[0], r[1] - cx[1]]; return [-v[1] - v[0] * 0.5, v[0] - v[1] * 0.5, -0.15 * (r[2] - cx[2] + 0.025)]; }, 0.055, 0.014 * wider, 5, 0.001, 0); }
-      } else for (let i = 0, N = Math.round(90 * more) + 10; i < N; i++) { const a = R() * 6.28, r = R() * 0.016; lock([tie[0] + Math.cos(a) * r, tie[1] + Math.sin(a) * r, tie[2] - 0.004], [Math.cos(a) * 0.5, 0.2, -1], (_, t) => [Math.cos(a) * 0.16, -0.6 - t, -0.75 + t * 0.9], 0.24 + R() * 0.07, 0.022 * wider, near ? 9 : 5, 0.01 + R() * 0.008, 0.5, 0.04); }
+        for (let i = 0; i < n0; i++) { if (i % 30 === 0) yield; const a = (i / n0) * 6.28 * 5, e = Math.sin(i * 1.7) * 0.9, m: V3 = [Math.cos(a) * Math.cos(e), Math.sin(a) * Math.cos(e), -Math.abs(Math.sin(e)) - 0.15], cx: V3 = [tie[0], tie[1] + 0.006, tie[2] - 0.022]; lock([cx[0] + m[0] * 0.034, cx[1] + m[1] * 0.031, cx[2] + m[2] * 0.029], m, (r) => { const v = [r[0] - cx[0], r[1] - cx[1]]; return [-v[1] - v[0] * 0.5, v[0] - v[1] * 0.5, -0.15 * (r[2] - cx[2] + 0.025)]; }, 0.055, 0.014 * wider, 5, 0.001, 0); }
+      } else for (let i = 0, N = Math.round(90 * more) + 10; i < N; i++) { if (i % 30 === 0) yield; const a = R() * 6.28, r = R() * 0.016; lock([tie[0] + Math.cos(a) * r, tie[1] + Math.sin(a) * r, tie[2] - 0.004], [Math.cos(a) * 0.5, 0.2, -1], (_, t) => [Math.cos(a) * 0.16, -0.6 - t, -0.75 + t * 0.9], 0.24 + R() * 0.07, 0.022 * wider, near ? 9 : 5, 0.01 + R() * 0.008, 0.5, 0.04); }
     }
   }
   yield;
   if (near) for (const s of [-1, 1]) for (let i = 0; i < 120; i++) { // eyebrows, hair by hair
+    if (i % 30 === 0) yield;
     const t = (i + R()) / 120, x = 0.125 + t * 0.43, y = 7.44 + 0.068 * Math.sin(Math.min(1, t * 1.25) * 1.9) - 0.035 * t + (R() - 0.5) * 0.062 * (1 - t * 0.65), h = face.spot(s * x, y);
     if (!h) continue;
     const l = 0.0068 * (0.8 + R() * 0.5), up = 0.9 * (1 - t) - 0.25 * t, d: V3 = [s * (0.8 + t * 0.6), up * 0.75, -0.35 * t], dl = Math.hypot(...d), w = 0.00026, base = hs.count;
@@ -732,10 +778,11 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
     hs.t.push(base, base + 1, base + 2);
   }
   yield;
-  if (hs.count) T.sheet(hs, o.hair, 2, 3, { fx: (_, i) => [cover[i], 0], tint: (_, i) => shine[i] });
+  if (hs.count) yield* T.pieces(hs, o.hair, 2, 3, { fx: (_, i) => [cover[i], 0], tint: (_, i) => shine[i] });
   if (o.beard > 0.5 && !far) for (let i = 1, N = near ? 5 : 2; i <= N; i++) {
     const s = face.cut((q) => jaw(q) + 0.03).lift((q) => (0.0008 + 0.0075 * (i / N) * o.beard * ss(-0.02, 0.2, jaw(q))));
     T.sheet(s, o.hair, 2, 0, { tint: () => 0.62 + 0.4 * (i / N), fx: (q) => [clamp((jaw(q) + 0.03) / 0.13), 0.2 + 0.5 * (i / N)], ao: 0.4 });
+    yield;
   }
 
   yield;
@@ -743,6 +790,7 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
   if (o.hat) {
     const rim = (q: V3): number => q[1] - 7.8 + 0.12 * clamp((0.6 - q[2]) / 1.0), s = face.cut(rim).relax(near ? 4 : 1).lift((q) => 0.011 + 0.012 * ss(8, 8.5, q[1])).normals();
     T.sheet(finish(s, 0.004), o.hat, 1, 3, { fx: () => [0.4, 0], ao: 0.3 });
+    yield;
     const brow = face.spot(0, 7.82)?.p ?? [0, skull.y + skull.ry * 0.45, fore];
     const g = new THREE.CircleGeometry(1, 20, 0, Math.PI), p = g.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i); p.setXYZ(i, x * (skull.rx + 0.004), brow[1] + 0.004 - 0.014 * y * y - 0.018 * x * x, brow[2] - 0.035 + Math.sqrt(Math.max(0, 1 - x * x)) * 0.03 + y * 0.075); }
@@ -857,14 +905,35 @@ function material(): THREE.MeshStandardMaterial {
 // ---------- People ----------
 /** Detail is made a few milliseconds per frame while the simpler version is still on screen, so nobody walking up causes a hitch. */
 type Job = { work: Generator<void, THREE.BufferGeometry>; key: string };
-const jobs: Job[] = [], shapes = new Map<string, Shape>(), cache = new Map<string, THREE.BufferGeometry>();
+const jobs: Job[] = [], later: Job[] = [], shapes = new Map<string, Shape>(), cache = new Map<string, THREE.BufferGeometry>();
 let worked = -1;
 function work(frame: number): void {
-  if (frame === worked || !jobs.length) return;
+  if (frame === worked || !(jobs.length || later.length)) return;
   worked = frame;
-  const until = performance.now() + 4;
-  while (jobs.length && performance.now() < until) { const r = jobs[0].work.next(); if (r.done) { r.value.deleteAttribute('aSlot'); cache.set(jobs[0].key, r.value); jobs.shift(); } }
+  const until = performance.now() + (jobs.length ? 4 : 2.5);
+  while (performance.now() < until) {
+    const list = jobs.length ? jobs : later;
+    if (!list.length) return;
+    const r = list[0].work.next();
+    if (r.done) { r.value.deleteAttribute('aSlot'); if (!cache.has(list[0].key)) cache.set(list[0].key, r.value); list.shift(); }
+  }
 }
+
+/**
+ * Is this passer-by ready to be shown in full? If not, they are put together in spare moments, so meeting somebody new
+ * never holds up the game. Ask about everybody once behind the title screen and the whole crowd is ready early on.
+ */
+export function personReady(idx: number): boolean {
+  const id = idx % 60, key = `${id}||2`;
+  if (cache.has(key)) return true;
+  if (!later.some((j) => j.key === key)) later.push({ key, work: (function* (): Generator<void, THREE.BufferGeometry> {
+    const look = lookOf(id, false), shape = shapes.get(`${id}`) ?? crowdShape(id, look);
+    yield;
+    return yield* tailor(look, 2, shape);
+  })() });
+  return false;
+}
+function crowdShape(id: number, look: Look): Shape { const s = shapeOf(look.mix, 0.3 + hash(id + 61) * 1.1); shapes.set(`${id}`, s); return s; }
 
 /** Three levels of detail that share one skeleton. */
 class Figure extends THREE.LOD {

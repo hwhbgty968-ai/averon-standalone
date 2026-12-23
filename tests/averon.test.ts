@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { computeBuyTotal, computeMaxSharesForBudget, computeSellProceeds } from '../src/systems/catalogs';
 import { CITY_CELLS, CORE, cellAt } from '../src/systems/cityPlan';
-import { LuminosityHighPassShader } from 'three/examples/jsm/shaders/LuminosityHighPassShader.js';
-import { capBloomInput, timeOfDay } from '../src/world/cinematic';
+import { ShaderChunk } from 'three';
+import { installLightSkip, installNearShadow, timeOfDay } from '../src/world/cinematic';
 import { buildCar, buildTruck } from '../src/world/cars';
 import { CONTRACTS, WantedLevel, fenceCut, kerb, payFor, pickCell, roadRoute } from '../src/systems/crime';
 import { RIVALS, undercroftDoor } from '../src/systems/crime';
@@ -387,12 +387,12 @@ describe('AVERON city life: venues & consequences', () => {
     expect(cellAt(first.cx, first.cz)?.id).toBe(first.id);
   });
 
-  it('bloom input is capped, so low sun on wet paving cannot white out the screen', () => {
-    const src = LuminosityHighPassShader.fragmentShader;
-    const capped = capBloomInput(src);
-    expect(capped).not.toBe(src); // fails if a three.js update changes the line we patch
-    expect(capped.indexOf('min( 1.0, 1.10')).toBeGreaterThan(-1);
-    expect(capped.indexOf('min( 1.0, 1.10')).toBeLessThan(capped.indexOf('gl_FragColor'));
+  it('lamps that are off cost nothing, and a three.js update that breaks the shader patches is noticed', () => {
+    installNearShadow();
+    installLightSkip();
+    expect(ShaderChunk.lights_fragment_begin).toContain('lampOn');
+    expect(ShaderChunk.lights_fragment_begin).toContain('nearK');
+    expect(ShaderChunk.lights_pars_begin).toMatch(/light\.visible = \( light\.color != vec3\( 0\.0 \) \)/);
   });
 
   it('daylight blends smoothly around the clock with no sudden jumps', () => {

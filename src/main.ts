@@ -289,8 +289,7 @@ let jobLegKey = '';
 function animate(now: number): void {
   requestAnimationFrame(animate);
   world.tuneResolution((now - lastTime) / 1000);
-  ui.autoTuneGraphics((now - lastTime) / 1000);
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  const dt = Math.max(0, Math.min(0.05, (now - lastTime) / 1000)); // a slow start can put the first frame before "now"
   lastTime = now;
   shell.tick(dt);
   if (shell.paused) return world.renderStill();

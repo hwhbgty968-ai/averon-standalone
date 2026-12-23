@@ -165,63 +165,6 @@ export function bakeSkyEnvironment(renderer: THREE.WebGLRenderer, clock: number)
   return tex;
 }
 
-/** Screen-space sun shafts. Buildings block them because only bright sky near the sun feeds the blur. */
-export const GodRayShader = {
-  uniforms: { tDiffuse: { value: null }, uSun: { value: new THREE.Vector2(0.5, 0.5) }, uStrength: { value: 0 }, uColor: { value: new THREE.Color('#ffc890') }, uAspect: { value: 1.7 } },
-  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
-  fragmentShader: `
-    uniform sampler2D tDiffuse; uniform vec2 uSun; uniform float uStrength, uAspect; uniform vec3 uColor; varying vec2 vUv;
-    float n(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(.06711056,.00583715)))); }
-    void main(){
-      vec4 base = texture2D(tDiffuse, vUv);
-      if (uStrength > .001) {
-        vec2 d = (uSun - vUv) / 26. * .9;
-        vec2 p = vUv + d * n(gl_FragCoord.xy);
-        float acc = 0., w = 1.;
-        for (int i = 0; i < 26; i++) {
-          vec2 sp = clamp(p, .001, .999);
-          vec3 s = min(texture2D(tDiffuse, sp).rgb, vec3(6.));
-          float near = smoothstep(.42, .0, length((sp - uSun) * vec2(uAspect, 1.)));
-          acc += max(0., dot(s, vec3(.3,.5,.2)) - .75) * near * w;
-          w *= .955; p += d;
-        }
-        base.rgb += uColor * min(acc / 26., 1.2) * uStrength;
-      }
-      gl_FragColor = base;
-    }`,
-};
-
-/**
- * Limits how much light one pixel can feed into bloom. Without it, low sun mirrored in the paving is so bright that
- * its glow whites out half the screen. Neon, windows and the sun still glow. Returns the shader unchanged if three.js
- * ever rewrites it (a test watches for that).
- */
-export function capBloomInput(highPassShader: string, cap = 1.1): string {
-  return highPassShader.replace(/gl_FragColor\s*=\s*mix\(\s*outputColor\s*,\s*texel\s*,\s*alpha\s*\);/, (line) => `texel.rgb *= min( 1.0, ${cap.toFixed(2)} / max( v, 0.0001 ) );\n\t\t\t${line}`);
-}
-
-export const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uGrain: { value: 0.011 }, uVignette: { value: 0.28 }, uAberration: { value: 0.00024 }, uNight: { value: 0 } },
-  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
-  fragmentShader: `
-    uniform sampler2D tDiffuse; uniform float uTime, uGrain, uVignette, uAberration, uNight; varying vec2 vUv;
-    float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
-    void main(){
-      vec2 c = vUv - .5; float r2 = dot(c, c); vec2 off = c * r2 * uAberration * 18.;
-      vec3 col = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
-      float l = dot(col, vec3(.2126,.7152,.0722));
-      // GTA 6 Vice split-tone: deep cyan-violet shadows, warm sunset coral-gold highlights, crisp punchy mids
-      vec3 shadTint = mix(vec3(.93, 1.01, 1.07), vec3(.94, .95, 1.1), uNight);
-      vec3 hiTint = mix(vec3(1.07, 1.0, .93), vec3(1.06, .98, 1.04), uNight);
-      col *= mix(shadTint, hiTint, smoothstep(.02, .58, l));
-      col = mix(vec3(dot(col, vec3(.2126,.7152,.0722))), col, 1.2);
-      col = max(col, 0.); col = pow(col / .18, vec3(1.05)) * .18;
-      col *= 1. - uVignette * smoothstep(.22, .88, r2 * 2.1);
-      col += (hash(vUv * 1700. + fract(uTime)) - .5) * uGrain * (.22 + sqrt(max(l, 0.)));
-      gl_FragColor = vec4(max(col, 0.), 1.);
-    }`,
-};
-
 /** Tileable ripple normal map built from summed waves. */
 export function createWaterNormalTexture(size = 256): THREE.DataTexture {
   const waves: [number, number, number, number][] = [];
@@ -446,6 +389,14 @@ export function addWindowScatter(m: THREE.MeshStandardMaterial, cols: number, ro
           float on = step(.62 - fl * .22, k); float tint = cfH(id * 1.7 + b);
           totalEmissiveRadiance *= on * (.35 + .9 * fract(k * 37.)) * mix(vec3(1.,.72,.42), vec3(.72,.86,1.), step(.72, tint)); }`);
   };
+}
+
+/** Lamps that are off, or too far from this pixel to reach it, are skipped instead of being worked out and adding nothing. */
+export function installLightSkip(): void {
+  const src = THREE.ShaderChunk.lights_fragment_begin, call = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+  const loop = src.indexOf('NUM_POINT_LIGHTS'), at = src.indexOf(call, loop);
+  if (src.includes('lampOn') || loop < 0 || at < 0) return;
+  THREE.ShaderChunk.lights_fragment_begin = `${src.slice(0, at)}if ( directLight.visible ) { /* lampOn */ ${call} }${src.slice(at + call.length)}`;
 }
 
 /**

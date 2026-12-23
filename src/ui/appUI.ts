@@ -144,12 +144,6 @@ export class AppUI {
   private speedBadge!: HTMLElement;
   private interactPromptEl!: HTMLButtonElement;
 
-  private gfxPicked = true;
-  /** Always keeps Max graphics active automatically unless the player manually steps down. */
-  public autoTuneGraphics(_frameSec: number): void {
-    // No automatic downgrade
-  }
-
   constructor(root: HTMLElement, store: GameStore, world: CityWorld) {
     this.root = root;
     this.store = store;
@@ -269,7 +263,6 @@ export class AppUI {
     this.world.setQuality(this.qualityLevels[this.qualityIdx]);
     this.gfxBtn.textContent = `GFX: ${this.qualityLevels[this.qualityIdx]}`;
     this.gfxBtn.onclick = () => {
-      this.gfxPicked = true;
       this.cycleQuality();
     };
     const wxBtn = document.createElement('button');
@@ -808,7 +801,6 @@ export class AppUI {
     return this.qualityLevels[this.qualityIdx];
   }
   public pickQuality(): void {
-    this.gfxPicked = true;
     this.cycleQuality();
   }
 

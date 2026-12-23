@@ -148,7 +148,6 @@ export class Outlands {
   person(x: number, z: number): FarPerson | null { return this.people.find((p) => Math.hypot(p.spec.x - x, p.spec.z - z) < 2.9)?.spec ?? null; }
   pump(x: number, z: number): boolean { return FAR_PUMPS.some((p) => Math.hypot(p.x - x, p.z - z) < 6); }
   /** Everything too far away for contact shadows. */
-  distant(cam: THREE.Vector3): THREE.Object3D[] { return this.root.visible ? this.far.filter((f) => f.o.visible && Math.hypot(f.x - cam.x, f.z - cam.z) - f.r > 90).map((f) => f.o) : []; }
   crew(): THREE.Object3D[] { return this.people.map((p) => p.h.group); }
   private kind(i: number): RideKind { return i % 3 === 1 ? 'suv' : 'sedan'; }
   near(x: number, z: number, r: number): { x: number; z: number; ry: number; color: string; kind: RideKind } | null {

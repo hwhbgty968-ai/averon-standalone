@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { CITY_CELLS, type Cell } from '../systems/cityPlan';
 import { CAR_SCALE, buildCar, carMaterial } from './cars';
 import { WORLD_FX } from './cinematic';
-import { ELBOW, HIP, KNEE, SHOULDER, buildHuman, crowdGeometry, crowdLook, type Human } from './humans';
+import { ELBOW, HIP, KNEE, SHOULDER, buildHuman, personReady, crowdGeometry, crowdLook, type Human } from './humans';
 
 const tint = (g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry => {
   const c = new THREE.Color(hex);
@@ -225,18 +225,6 @@ export class Streetscape {
   }
 
   private nearCount: Record<string, number> = {};
-
-  /** Ambient-occlusion pass: skip soft/animated things and only draw what is close enough to matter. */
-  public setDepthPass(on: boolean): void {
-    for (const k of Object.keys(this.meshes)) {
-      const m = this.meshes[k];
-      if (k === 'crown' || k === 'pool' || k === 'head') m.visible = !on && (k !== 'pool' || this.poolMat.opacity > 0.01);
-      else if (on) { m.userData.full = m.count; m.count = Math.min(m.count, this.nearCount[k] ?? 0); }
-      else m.count = m.userData.full;
-    }
-    this.people.visible = this.women.visible = !on;
-    if (this.extraPools) this.extraPools.visible = !on && this.poolMat.opacity > 0.01;
-  }
 
   private mk(name: string, g: THREE.BufferGeometry, m: THREE.Material, n: number, cast: boolean): THREE.InstancedMesh {
     const im = new THREE.InstancedMesh(g, m, n);
@@ -485,8 +473,10 @@ export class Streetscape {
   /** The fully modelled people around the player right now. */
   public closeUp(): THREE.Object3D[] { return [...this.close.values()].map((h) => h.group); }
   /** Somebody from the crowd comes close: bring out the full person. */
-  private meet(i: number): Human {
-    const id = i % 60, h = this.spare.get(id)?.pop() ?? buildHuman(id, false);
+  private meet(i: number): Human | undefined {
+    const id = i % 60;
+    if (!personReady(id)) return undefined; // still a figure in the crowd for a moment
+    const h = this.spare.get(id)?.pop() ?? buildHuman(id, false);
     h.group.visible = true;
     if (!h.group.parent) this.scene.add(h.group);
     this.close.set(i, h);

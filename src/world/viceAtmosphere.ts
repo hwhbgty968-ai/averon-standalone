@@ -269,7 +269,14 @@ export class ViceAtmosphere {
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const coneGeo = new THREE.ConeGeometry(2.1, 14, 14, 1, true);
+    // Light in the air thins out with distance, towards the edge of the beam and before it meets the road
+    this.headConeMat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBeam, vBeamN, vBeamV; varying float vBeamY;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvBeam = position; vBeamN = normalMatrix * normal; vBeamV = -mvPosition.xyz; vBeamY = (modelMatrix * vec4(position, 1.)).y;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBeam, vBeamN, vBeamV; varying float vBeamY;')
+        .replace('#include <opaque_fragment>', 'float far = clamp(1. - vBeam.z / 14., 0., 1.), face = abs(dot(normalize(vBeamN), normalize(vBeamV))); diffuseColor.a *= far * far * face * face * 1.6 * smoothstep(.02, .7, vBeamY);\n#include <opaque_fragment>');
+    };
+    const coneGeo = new THREE.ConeGeometry(2.1, 14, 28, 1, true);
     coneGeo.rotateX(-Math.PI / 2);
     coneGeo.translate(0, 0, 7.0);
 
@@ -288,7 +295,12 @@ export class ViceAtmosphere {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const tailPool = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 2.6).rotateX(-Math.PI / 2), this.tailGlowMat);
+    this.tailGlowMat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vPool;').replace('#include <project_vertex>', '#include <project_vertex>\nvPool = position.xz / vec2(1.9, 1.7);');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vPool;')
+        .replace('#include <opaque_fragment>', 'float pool = max(0., 1. - dot(vPool, vPool)); diffuseColor.a *= pool * pool * 1.3;\n#include <opaque_fragment>');
+    };
+    const tailPool = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 3.4).rotateX(-Math.PI / 2), this.tailGlowMat);
     tailPool.position.set(0, 0.08, -2.9);
     g.add(tailPool);
 
