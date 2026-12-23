@@ -938,7 +938,8 @@ label.co-l { margin-top: 12px; }
 .jail-hud b { font-size: 15px; } .jail-hud span { color: #cfc6ca; } .jail-hud em { font-style: normal; font-weight: 700; color: #ffd98a; }
 .jail-hud i { font-style: normal; display: flex; justify-content: space-between; align-items: center; }
 body.in-jail .goal-hud, body.in-jail .gps-hud { display: none !important; }
-@media (min-width: 761px) { .crime-hud .dirty, .crime-hud:has(.stars) .dirty { top: 82px; right: 22px; font-size: 15px; } }
+@media (min-width: 901px) { .crime-hud .dirty { top: 92px; right: 22px; font-size: 15px; } .crime-hud:has(.stars) .dirty { top: 156px; } }
+.menu-open .crime-hud .dirty { display: none; }
 input.text-input + .co-l, input.text-input + div > .co-l, .co-map + .co-l, div > .co-l { margin-top: 14px; }
 body.in-jail .empire-chip { display: none !important; }
 
@@ -1111,4 +1112,3 @@ body.in-scene .empire-chip, body:has(.panel-modal) .empire-chip, body.touch-on .
 }
 .combo-pill b { display: block; font-size: 20px; color: #ff8558; }
 .combo-pill small { display: block; font-size: 12px; color: var(--aqua); }
-
