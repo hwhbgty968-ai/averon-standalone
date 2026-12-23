@@ -156,19 +156,12 @@ export class RacesAndModsWorld {
    * Apply visual mods (paint tint, neon underglow strip + light, carbon GT spoiler) to the player's car group.
    */
   public applyCarMods(carGroup: THREE.Group, garage: GarageState): void {
-    // 1. Update car paint uniform if present on the CarRig
-    const rig = carGroup.userData.car as { shell?: THREE.Object3D; paint?: THREE.Color } | undefined;
-    if (rig?.paint) {
-      rig.paint.set(garage.paintHex);
-    } else {
-      // Fallback: tint any StandardMaterial mesh with vertexColors=false or paint material
-      carGroup.traverse((obj) => {
-        if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
-          const u = (obj.material.userData as { shader?: { uniforms?: { uPaint?: { value: THREE.Color } } } })?.shader;
-          if (u?.uniforms?.uPaint) u.uniforms.uPaint.value.set(garage.paintHex);
-        }
-      });
-    }
+    // 1. Update car clearcoat paint material directly (leaves transparent glass untouched)
+    carGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshPhysicalMaterial && !obj.material.transparent) {
+        obj.material.color.set(garage.paintHex);
+      }
+    });
 
     // 2. Rebuild attached mod group (underglow + GT spoiler)
     const old = carGroup.getObjectByName(this.modGroupName);

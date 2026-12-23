@@ -40,6 +40,7 @@ import { CrashScene, type SceneEvent } from './crashScene';
 import { buildInterior, type InteriorDef } from './interiors';
 import { ElevationSystem } from './elevation';
 import { RacesAndModsWorld } from './racesWorld';
+import { ViceAtmosphere, loadVicePavingTextures } from './viceAtmosphere';
 import { getCarPerfMultipliers, type GarageState } from '../systems/garageAndRaces';
 import {
   createSignTexture,
@@ -280,6 +281,7 @@ export class CityWorld {
 
   public elevation!: ElevationSystem;
   public races!: RacesAndModsWorld;
+  public vice!: ViceAtmosphere;
   private camMode: 'Chase' | 'Close' | 'Hood' | 'First-Person' = 'Chase';
   private carSpeedMult = 1;
   private carGripMult = 1;
@@ -334,6 +336,7 @@ export class CityWorld {
         this.aoPass.setSize = (w: number, h: number) => full(Math.ceil(w / 2), Math.ceil(h / 2));
         this.composer.addPass(this.aoPass);
         this.mirror = new StreetReflections(this.aoPass, this.camera);
+        this.mirror.enabled = false;
         this.composer.addPass(this.mirror);
       } catch {
         this.aoPass = null;
@@ -476,6 +479,8 @@ export class CityWorld {
     this.dressBoulevard();
     this.elevation = new ElevationSystem(this.scene, this.solids);
     this.races = new RacesAndModsWorld(this.scene);
+    this.vice = new ViceAtmosphere(this.scene);
+    if (this.heroCarGroup) this.vice.attachToCar(this.heroCarGroup);
     this.planWalks();
 
     // Animated Player Avatar
@@ -736,15 +741,18 @@ export class CityWorld {
     zebra.receiveShadow = true;
     this.scene.add(zebra);
 
-    // Wet Stone Sidewalks & Central Plaza
+    // Wet Stone Sidewalks & Central Plaza (photorealistic travertine PBR albedo + baked normal map!)
     const stoneTex = createStonePavingTexture();
+    const vicePaving = loadVicePavingTextures();
     const plazaMat = new THREE.MeshStandardMaterial({
-      map: stoneTex,
-      bumpMap: stoneTex,
+      map: vicePaving?.map ?? stoneTex,
+      normalMap: vicePaving?.normalMap ?? undefined,
+      normalScale: new THREE.Vector2(0.88, 0.88),
+      bumpMap: vicePaving ? undefined : stoneTex,
       bumpScale: 1.2,
-      roughness: 0.26,
+      roughness: 0.24,
       metalness: 0.16,
-      envMapIntensity: 1.2,
+      envMapIntensity: 1.32,
     });
     addDamp(plazaMat, 0.82, 1.08);
 
@@ -2054,6 +2062,17 @@ export class CityWorld {
   public renderStill(): void {
     if (this.quality === 'High' && this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
+  }
+
+  public isSoftwareGpu(): boolean {
+    try {
+      const gl = this.renderer.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      const r = String(dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) ?? '');
+      return /SwiftShader|llvmpipe|Software|Basic Render/i.test(r);
+    } catch {
+      return false;
+    }
   }
 
   // ---------- Guns ----------
@@ -4144,7 +4163,7 @@ export class CityWorld {
     this.renderer.shadowMap.enabled = q !== 'Low';
     if (this.bloomPass) {
       this.bloomPass.enabled = q === 'High';
-      this.bloomPass.strength = 0.34;
+      this.bloomPass.strength = 0.36;
     }
     if (this.aoPass) this.aoPass.enabled = q === 'High';
     if (this.mirror) this.mirror.enabled = q === 'High';
@@ -4748,6 +4767,7 @@ export class CityWorld {
       this.waterTex.offset.x += clampedDt * 0.004;
       this.waterTex.offset.y += clampedDt * 0.0015;
     }
+    this.vice.update(this.simTime, clampedDt, WORLD_FX.uNight.value, this.isDriving, this.weatherLevel, this.quality === 'High');
     this.lights.update(clampedDt, this.interiorId ? this.playerPos : this.camera.position, WORLD_FX.uNight.value, this.interiorId ? this.interiorLights.get(this.interiorId) ?? [] : null);
     // The sharp shadow by the player is redrawn every frame; the wide one now and then
     this.sunNear.shadow.autoUpdate = !this.interiorId;

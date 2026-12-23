@@ -261,7 +261,7 @@ export class AppUI {
     this.gfxBtn = document.createElement('button');
     this.gfxBtn.className = 'mini-btn';
     this.gfxBtn.textContent = 'GFX: Med';
-    if (AppUI.wantsHighByDefault()) {
+    if (AppUI.wantsHighByDefault() && !this.world.isSoftwareGpu()) {
       this.qualityIdx = 0;
       this.gfxBtn.textContent = 'GFX: High';
       this.world.setQuality('High');

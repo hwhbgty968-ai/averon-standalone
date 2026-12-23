@@ -46,16 +46,16 @@ export class StreetReflections extends Pass {
             float park = step(-228., p.x) * step(p.x, -60.) * step(89., p.z); float beach = step(250., p.x) * step(p.x, 396.) * step(88., p.z);
             float puddle = smoothstep(.5 - uWet * .22, .72 - uWet * .2, cfN(p.xz * .16) * .65 + cfN(p.xz * .55 + 9.) * .35);
             float road = smoothstep(.16, .1, p.y);
-            gloss = mix(.14, .28, road) * uDamp + puddle * mix(.1, .5, road) * uDamp;
-            gloss = min(gloss + uWet * .3, .95) * (1. - park) * (1. - beach) * (1. - smoothstep(.0, .06 * hi + .004, green));
-            gloss *= 1. - smoothstep(150., 240., dist);
-            rip = (vec2(cfN(p.xz * 9.), cfN(p.zx * 9. + 4.)) - .5) * mix(.022, .006, puddle);
+            gloss = mix(.18, .38, road) * uDamp + puddle * mix(.14, .56, road) * uDamp;
+            gloss = min(gloss + uWet * .34, .96) * (1. - park) * (1. - beach) * (1. - smoothstep(.0, .06 * hi + .004, green));
+            gloss *= 1. - smoothstep(160., 250., dist);
+            rip = (vec2(cfN(p.xz * 9.), cfN(p.zx * 9. + 4.)) - .5) * mix(.02, .005, puddle);
           }
           if (gloss < .02) return;
           vec3 V = normalize(p - uCam);
           vec3 N = normalize(vec3(rip.x, 1., rip.y));
           vec3 R = reflect(V, N); R.y = max(R.y, .004);
-          float fres = mix(water ? .06 : .1, 1., pow(1. - clamp(-V.y, 0., 1.), water ? 4. : 3.));
+          float fres = mix(water ? .06 : .12, 1., pow(1. - clamp(-V.y, 0., 1.), water ? 4. : 2.8));
           if (fres * gloss < .018) return; // looking straight down at dry ground: nothing worth drawing
           float jit = cfH(gl_FragCoord.xy + fract(uTime) * 61.);
           float st = .26 + dist * .02, t = st * (.4 + jit * .9), hit = 0.; vec2 huv = vec2(0.); float prev = 0.;
@@ -76,15 +76,15 @@ export class StreetReflections extends Pass {
           vec3 refl = vec3(0.);
           if (hit > .5) {
             // Rough ground smears a reflection downwards, the way neon runs in wet asphalt
-            float sm = (water ? .004 : .0035) + min(t, 60.) * (water ? .00018 : .00016), w = 0.;
-            for (int i = -2; i <= 2; i++) { vec2 o = vec2(float(i) * .12, float(i) + jit - .5) * sm; float k = 1. - abs(float(i)) * .22; refl += min(texture2D(tDiffuse, clamp(huv + o, .001, .999)).rgb, vec3(5.)) * k; w += k; }
+            float sm = (water ? .004 : .0038) + min(t, 60.) * (water ? .00018 : .00018), w = 0.;
+            for (int i = -2; i <= 2; i++) { vec2 o = vec2(float(i) * .12, float(i) + jit - .5) * sm; float k = 1. - abs(float(i)) * .22; refl += min(texture2D(tDiffuse, clamp(huv + o, .001, .999)).rgb, vec3(5.5)) * k; w += k; }
             refl /= w;
             vec2 e = smoothstep(vec2(0.), vec2(.09, .06), huv) * smoothstep(vec2(0.), vec2(.09, .06), 1. - huv);
             hit = e.x * e.y;
           }
           float f = fres * gloss * hit;
           // Bright things (neon, lamps, sky-lit glass) always show; dark ones darken the sheen a little
-          gl_FragColor = vec4(mix(base.rgb, refl, f * .75) + refl * f * (.25 + uNight * .55), base.a);
+          gl_FragColor = vec4(mix(base.rgb, refl, f * .78) + refl * f * (.32 + uNight * .68), base.a);
         }`,
       depthTest: false, depthWrite: false, toneMapped: false,
     });

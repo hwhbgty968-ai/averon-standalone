@@ -8,6 +8,8 @@ export const WORLD_FX = {
   uDamp: { value: 1 },
   uNight: { value: 0 },
   uHour: { value: 12 },
+  uSunDir: { value: new THREE.Vector3(-0.6, 0.24, -0.75) },
+  uSunCol: { value: new THREE.Color('#ff9d5c') },
 };
 
 export const NOISE = `
@@ -16,19 +18,19 @@ float cfN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
   return mix(mix(cfH(i), cfH(i+vec2(1,0)), f.x), mix(cfH(i+vec2(0,1)), cfH(i+vec2(1,1)), f.x), f.y); }
 `;
 
-// ---------- Time-of-day keyframes (smoothly blended, no popping between modes) ----------
+// ---------- Time-of-day keyframes (smoothly blended, GTA 6 coastal Vice palette) ----------
 interface Key { t: number; top: string; mid: string; hor: string; lit: string; shade: string; sun: string; sunI: number; hemi: string; ground: string; hemiI: number; fog: string; dens: number; win: number; env: number; exp: number }
-const NIGHT: Omit<Key, 't'> = { top: '#050c22', mid: '#0f2348', hor: '#5b3a6e', lit: '#3f5a90', shade: '#0a1430', sun: '#a9c0e4', sunI: 1.15, hemi: '#6684b4', ground: '#3d3b48', hemiI: 1.35, fog: '#1b2747', dens: 0.0012, win: 1.45, env: 1.1, exp: 1.4 };
-const DAY: Omit<Key, 't'> = { top: '#0f5fc6', mid: '#58b0ee', hor: '#dcf0f3', lit: '#ffffff', shade: '#9db7d6', sun: '#fff0d2', sunI: 4.7, hemi: '#cfe2f4', ground: '#b09c7e', hemiI: 1.1, fog: '#bfdeeb', dens: 0.0006, win: 0.0, env: 0.75, exp: 0.92 };
+const NIGHT: Omit<Key, 't'> = { top: '#060a24', mid: '#141c4a', hor: '#6e2d6e', lit: '#564d94', shade: '#0c1130', sun: '#9cb8f0', sunI: 1.18, hemi: '#6b7ec4', ground: '#342c44', hemiI: 1.38, fog: '#1c2046', dens: 0.00115, win: 1.55, env: 1.18, exp: 1.38 };
+const DAY: Omit<Key, 't'> = { top: '#0c58c4', mid: '#48b0f2', hor: '#d8f4f6', lit: '#ffffff', shade: '#8eb2d8', sun: '#fff1d4', sunI: 4.7, hemi: '#cbe4f8', ground: '#b49c7c', hemiI: 1.12, fog: '#b8dff0', dens: 0.00058, win: 0.0, env: 0.82, exp: 0.94 };
 const KEYS: Key[] = [
   { t: 0, ...NIGHT },
   { t: 5, ...NIGHT },
-  { t: 6.1, top: '#26428c', mid: '#e58a92', hor: '#ffbe82', lit: '#ffd0a4', shade: '#8a5c8e', sun: '#ffb482', sunI: 2.4, hemi: '#a9b4e8', ground: '#51485c', hemiI: 1.3, fog: '#e0a290', dens: 0.0011, win: 0.6, env: 1.0, exp: 1.1 },
+  { t: 6.1, top: '#243a92', mid: '#e87898', hor: '#ffb472', lit: '#ffd2a6', shade: '#864e8c', sun: '#ffa874', sunI: 2.5, hemi: '#a8b0ee', ground: '#52445e', hemiI: 1.3, fog: '#de9692', dens: 0.00105, win: 0.65, env: 1.05, exp: 1.1 },
   { t: 8, ...DAY },
   { t: 15.6, ...DAY },
-  { t: 17.0, top: '#1f66c0', mid: '#7db4e2', hor: '#ffdcab', lit: '#ffeccb', shade: '#a99db4', sun: '#ffd79a', sunI: 4.5, hemi: '#b4cdf0', ground: '#8f7a62', hemiI: 1.15, fog: '#f0cfa8', dens: 0.0008, win: 0.06, env: 0.9, exp: 1.0 },
-  { t: 17.8, top: '#2f74bc', mid: '#eeab94', hor: '#ffb266', lit: '#ffd9a8', shade: '#b07a78', sun: '#ffb060', sunI: 4.8, hemi: '#a6bce2', ground: '#93765c', hemiI: 1.3, fog: '#f0b088', dens: 0.001, win: 0.26, env: 1.0, exp: 1.08 },
-  { t: 18.8, top: '#1d3a80', mid: '#d0607e', hor: '#ff8a4e', lit: '#ff9a84', shade: '#6a4070', sun: '#ff9c78', sunI: 1.6, hemi: '#8390d0', ground: '#4d3d4e', hemiI: 1.35, fog: '#b06a80', dens: 0.0011, win: 1.0, env: 1.1, exp: 1.25 },
+  { t: 17.0, top: '#1a5ac0', mid: '#78aae6', hor: '#ffd49c', lit: '#ffeac6', shade: '#9e8cb8', sun: '#ffd08e', sunI: 4.5, hemi: '#b2ccf4', ground: '#947862', hemiI: 1.18, fog: '#ecc6a4', dens: 0.00078, win: 0.12, env: 0.95, exp: 1.02 },
+  { t: 17.8, top: '#1e3a92', mid: '#ec7692', hor: '#ff964c', lit: '#ffd09c', shade: '#8a4c7a', sun: '#ff9c4e', sunI: 4.65, hemi: '#a4a4e2', ground: '#8c625e', hemiI: 1.32, fog: '#e69082', dens: 0.00095, win: 0.42, env: 1.15, exp: 1.1 },
+  { t: 18.8, top: '#16246e', mid: '#cf4886', hor: '#ff7446', lit: '#ff8a88', shade: '#5c2c6e', sun: '#ff8268', sunI: 1.75, hemi: '#847ed2', ground: '#4a324e', hemiI: 1.36, fog: '#a6547e', dens: 0.00108, win: 1.15, env: 1.18, exp: 1.24 },
   { t: 19.7, ...NIGHT },
   { t: 24, ...NIGHT },
 ];
@@ -137,8 +139,10 @@ export function applySky(m: THREE.ShaderMaterial, s: TodState): void {
   const u = m.uniforms;
   u.uTopColor.value.copy(s.top); u.uMidColor.value.copy(s.mid); u.uHorizonColor.value.copy(s.hor);
   u.uCloudLit.value.copy(s.lit); u.uCloudShade.value.copy(s.shade); u.uSunColor.value.copy(s.sun);
-  u.uSunDir.value.copy(s.sunDir); u.uNight.value = s.night; u.uCloudAmount.value = 0.9 - s.night * 0.35;
+  u.uSunDir.value.copy(s.sunDir); u.uNight.value = s.night; u.uCloudAmount.value = 0.92 - s.night * 0.34;
   u.uGlow.value = THREE.MathUtils.smoothstep(s.sunDir.y, -0.06, 0.04);
+  WORLD_FX.uSunDir.value.copy(s.sunDir);
+  WORLD_FX.uSunCol.value.copy(s.sun);
 }
 
 /** Bakes reflections from the actual sky, so glass, water and car paint mirror what is overhead. */
@@ -197,7 +201,7 @@ export function capBloomInput(highPassShader: string, cap = 1.1): string {
 }
 
 export const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uGrain: { value: 0.012 }, uVignette: { value: 0.3 }, uAberration: { value: 0.00022 }, uNight: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, uTime: { value: 0 }, uGrain: { value: 0.011 }, uVignette: { value: 0.28 }, uAberration: { value: 0.00024 }, uNight: { value: 0 } },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float uTime, uGrain, uVignette, uAberration, uNight; varying vec2 vUv;
@@ -206,12 +210,14 @@ export const GradeShader = {
       vec2 c = vUv - .5; float r2 = dot(c, c); vec2 off = c * r2 * uAberration * 18.;
       vec3 col = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b);
       float l = dot(col, vec3(.2126,.7152,.0722));
-      // Teal in the shadows, peach in the highlights, richer mids
-      col *= mix(vec3(.96, 1.0, 1.04), vec3(1.05, 1., .94), smoothstep(.02, .6, l));
-      col = mix(vec3(dot(col, vec3(.2126,.7152,.0722))), col, 1.14);
-      col = max(col, 0.); col = pow(col / .18, vec3(1.03)) * .18;   // contrast pivoting on mid grey
-      col *= 1. - uVignette * smoothstep(.2, .85, r2 * 2.2);
-      col += (hash(vUv * 1700. + fract(uTime)) - .5) * uGrain * (.25 + sqrt(max(l, 0.)));
+      // GTA 6 Vice split-tone: deep cyan-violet shadows, warm sunset coral-gold highlights, crisp punchy mids
+      vec3 shadTint = mix(vec3(.93, 1.01, 1.07), vec3(.94, .95, 1.1), uNight);
+      vec3 hiTint = mix(vec3(1.07, 1.0, .93), vec3(1.06, .98, 1.04), uNight);
+      col *= mix(shadTint, hiTint, smoothstep(.02, .58, l));
+      col = mix(vec3(dot(col, vec3(.2126,.7152,.0722))), col, 1.2);
+      col = max(col, 0.); col = pow(col / .18, vec3(1.05)) * .18;
+      col *= 1. - uVignette * smoothstep(.22, .88, r2 * 2.1);
+      col += (hash(vUv * 1700. + fract(uTime)) - .5) * uGrain * (.22 + sqrt(max(l, 0.)));
       gl_FragColor = vec4(max(col, 0.), 1.);
     }`,
 };
@@ -256,24 +262,34 @@ const SHORE = `#include <color_fragment>
           foam += smoothstep(.93, .985, roll) * smoothstep(.45, .72, lace) * smoothstep(46., 8., off) * .7;
           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.93, .97, .96), clamp(foam, 0., 1.)); }`;
 
-/** Ocean and pool surface: two ripple layers scrolling across each other in world space, turquoise shallows. */
+/** Ocean and pool surface: two ripple layers scrolling across each other in world space, turquoise shallows, and sunset sun-glitter path. */
 export function createWaterMaterial(color: string, normal: THREE.Texture, scale = 14, shoreZ?: number): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({ color, roughness: 0.09, metalness: 0.12, envMapIntensity: 1.5 });
+  const m = new THREE.MeshStandardMaterial({ color, roughness: 0.08, metalness: 0.14, envMapIntensity: 1.65 });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = WORLD_FX.uTime;
+    sh.uniforms.uSunDir = WORLD_FX.uSunDir;
+    sh.uniforms.uSunCol = WORLD_FX.uSunCol;
     sh.uniforms.uWN = { value: normal };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = (modelMatrix * vec4(position,1.)).xyz;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWP; uniform float uTime; uniform sampler2D uWN;' + (shoreZ === undefined ? '' : NOISE))
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWP; uniform float uTime; uniform vec3 uSunDir, uSunCol; uniform sampler2D uWN;' + (shoreZ === undefined ? '' : NOISE))
       .replace('#include <color_fragment>', shoreZ === undefined ? '#include <color_fragment>' : SHORE.replace(/SHORE_Z/g, shoreZ.toFixed(1)))
       .replace('#include <normal_fragment_maps>', `
+        vec3 wWorldN = vec3(0., 1., 0.);
         { vec2 p = vWP.xz / ${scale.toFixed(1)};
           vec3 a = texture2D(uWN, p + uTime * vec2(.016,.011)).xyz * 2. - 1.;
           vec3 b = texture2D(uWN, p * .37 - uTime * vec2(.009,-.006)).xyz * 2. - 1.;
           vec3 cN = texture2D(uWN, p * .061 + uTime * vec2(.002,.003)).xyz * 2. - 1.;
           float fade = 1. / (1. + length(vWP - cameraPosition) * .006);
           vec2 g = (a.xy * .2 + b.xy * .22) * fade + cN.xy * .07;
-          normal = normalize((viewMatrix * vec4(normalize(vec3(g.x, 1.6, g.y)), 0.)).xyz); }`);
+          wWorldN = normalize(vec3(g.x, 1.6, g.y));
+          normal = normalize((viewMatrix * vec4(wWorldN, 0.)).xyz); }`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        { vec3 wV = normalize(cameraPosition - vWP);
+          vec3 wH = normalize(wV + normalize(uSunDir));
+          float glint = pow(max(dot(wWorldN, wH), 0.), 260.) * 2.6 + pow(max(dot(wWorldN, wH), 0.), 36.) * .26;
+          float sunUp = smoothstep(-.03, .12, uSunDir.y);
+          reflectedLight.directSpecular += uSunCol * glint * sunUp; }`);
   };
   return m;
 }
@@ -343,16 +359,20 @@ export function addDamp(m: THREE.MeshStandardMaterial, dryRough: number, lift: n
 }
 
 /**
- * Tower glass: every pane sits at its own slight angle, so a facade breaks its reflections up the way real curtain walls
- * do, and the lower part mirrors a dark skyline instead of empty sky.
+ * Next-gen Tower Glass + 3D Parallax Interior Mapping:
+ * Every glass pane tilts slightly for realistic curtain-wall reflection breakup AND raycasts an actual 3D room
+ * (lit ceiling panel, back wall, side walls, dark floor, warm/cyan penthouse tones) behind the glass as you move past!
  */
 export function addTowerGlass(m: THREE.MeshStandardMaterial, cols: number, rows: number): void {
   const before = m.onBeforeCompile;
   m.onBeforeCompile = (sh, r) => {
     before.call(m, sh, r);
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGP; varying vec2 vGU;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGP = (modelMatrix * vec4(position,1.)).xyz; vGU = uv;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vGP; varying vec2 vGU;
+    sh.uniforms.uNight = WORLD_FX.uNight;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vGP; varying vec2 vGU; varying vec3 vGN;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGP = (modelMatrix * vec4(position,1.)).xyz; vGU = uv; vGN = normalize(mat3(modelMatrix) * normal);');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>\nuniform float uNight; varying vec3 vGP; varying vec2 vGU; varying vec3 vGN;
         float gH(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         float pane = smoothstep(.35, .6, metalnessFactor); vec2 gid = floor(vGU * vec2(${cols.toFixed(1)}, ${rows.toFixed(1)})) + floor(vGP.xz / 40.) * 7.;
@@ -364,7 +384,36 @@ export function addTowerGlass(m: THREE.MeshStandardMaterial, cols: number, rows:
           float ht = .05 + .34 * gH(vec2(b, 3.)) * step(.06, f);
           float city = smoothstep(ht + .02, ht - .02, gr.y) * pane;
           reflectedLight.indirectSpecular *= mix(1., .34 + .14 * gH(vec2(b, 8.)), city);
-          reflectedLight.indirectSpecular *= mix(1., .8 + .4 * gH(gid + 2.), pane); }`);
+          reflectedLight.indirectSpecular *= mix(1., .8 + .4 * gH(gid + 2.), pane);
+          // 3D Parallax Interior Room Raycast inside window panes
+          if (pane > .08 && abs(vGN.y) < .65) {
+            vec3 wn = normalize(vGN);
+            vec3 wt = normalize(cross(vec3(0., 1., 0.), wn));
+            vec3 wb = vec3(0., 1., 0.);
+            vec3 rv = vec3(dot(gv, wt), dot(gv, wb), -dot(gv, wn));
+            vec2 ruv = fract(vGU * vec2(${cols.toFixed(1)}, ${rows.toFixed(1)}));
+            vec3 ro = vec3(ruv.x * 2. - 1., ruv.y * 2. - 1., 0.);
+            float dRoom = .75;
+            float tx = (rv.x > 0. ? (1. - ro.x) : (-1. - ro.x)) / (rv.x + (rv.x >= 0. ? 1e-4 : -1e-4));
+            float ty = (rv.y > 0. ? (1. - ro.y) : (-1. - ro.y)) / (rv.y + (rv.y >= 0. ? 1e-4 : -1e-4));
+            float tz = dRoom / max(rv.z, .08);
+            float tHit = min(min(tx, ty), tz);
+            vec3 hp = ro + rv * tHit;
+            float isCeil = step(ty, min(tx, tz)) * step(0., rv.y);
+            float isFloor = step(ty, min(tx, tz)) * step(rv.y, 0.);
+            float isBack = step(tz, min(tx, ty));
+            float rSeed = gH(gid + 17.3);
+            float litRoom = step(.42 - uNight * .24, rSeed);
+            vec3 roomTint = rSeed > .84 ? vec3(.55, .88, 1.0) : rSeed > .72 ? vec3(1.0, .62, .78) : vec3(1.0, .82, .56);
+            float ceilLamp = smoothstep(.58, .22, length(hp.xz - vec2(0., dRoom * .5))) * isCeil;
+            float backGrad = mix(.38, .82, hp.y * .5 + .5) * isBack;
+            float wallGrad = mix(.32, .65, hp.y * .5 + .5) * (1. - isCeil) * (1. - isFloor) * (1. - isBack);
+            float floorCol = .18 * isFloor;
+            float shade = (ceilLamp * 1.45 + backGrad + wallGrad + floorCol) * mix(.18, .92, litRoom);
+            float fresOut = pow(1. - clamp(-dot(gv, wn), 0., 1.), 3.);
+            vec3 roomCol = roomTint * shade * mix(.32, 1.35, uNight);
+            reflectedLight.indirectDiffuse += roomCol * pane * (1. - fresOut * .75);
+          } }`);
   };
 }
 
