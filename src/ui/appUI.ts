@@ -64,6 +64,13 @@ export class AppUI {
   private jobKey = '';
   private hurtFlash = 0;
 
+  public onContracts?: () => void;
+  public onDealership?: () => void;
+  public onModShop?: () => void;
+  public onRaces?: () => void;
+  public onRadio?: () => void;
+  public onToggleTouch?: () => void;
+
   /** Job tracker: what to do next, distance, timer, hold progress and a compass arrow. */
   public updateJobHud(info: { dist: number; arrowRad: number; holdP: number; near: boolean } | null): void {
     const j = this.store.job;
@@ -112,14 +119,7 @@ export class AppUI {
   private savedBudgetText = '500';
   private lastBudgetMsg = '';
   private photoMode = false;
-  private qualityIdx = 1;
-  /** Phones and Safari stay on Med (stability); other desktop browsers start on High. */
-  private static wantsHighByDefault(): boolean {
-    const ua = navigator.userAgent;
-    const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
-    const safari = /Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(ua);
-    return !mobile && !safari;
-  }
+  private qualityIdx = 0;
   private readonly qualityLevels: QualityPreset[] = ['High', 'Med', 'Low'];
 
   private hudCash!: HTMLElement;
@@ -138,15 +138,10 @@ export class AppUI {
   private speedBadge!: HTMLElement;
   private interactPromptEl!: HTMLButtonElement;
 
-  private gfxPicked = false;
-  private slowSec = 0;
-  /** Steps graphics down one level when the frame rate stays low, unless the player chose a level themselves. */
-  public autoTuneGraphics(frameSec: number): void {
-    if (this.gfxPicked || document.hidden || frameSec > 1) return;
-    this.slowSec = frameSec > 1 / 27 ? this.slowSec + frameSec : Math.max(0, this.slowSec - frameSec * 2);
-    if (this.slowSec < 5 || this.qualityIdx >= 2) return;
-    this.slowSec = 0;
-    this.cycleQuality();
+  private gfxPicked = true;
+  /** Always keeps Max graphics active automatically unless the player manually steps down. */
+  public autoTuneGraphics(_frameSec: number): void {
+    // No automatic downgrade
   }
 
   constructor(root: HTMLElement, store: GameStore, world: CityWorld) {
@@ -256,12 +251,9 @@ export class AppUI {
     this.shotBtn.onclick = () => this.cycleShot();
     this.gfxBtn = document.createElement('button');
     this.gfxBtn.className = 'mini-btn';
-    this.gfxBtn.textContent = 'GFX: Med';
-    if (AppUI.wantsHighByDefault()) {
-      this.qualityIdx = 0;
-      this.gfxBtn.textContent = 'GFX: High';
-      this.world.setQuality('High');
-    }
+    this.gfxBtn.textContent = 'GFX: High';
+    this.qualityIdx = 0;
+    this.world.setQuality('High');
     this.gfxBtn.onclick = () => {
       this.gfxPicked = true;
       this.cycleQuality();
@@ -299,7 +291,42 @@ export class AppUI {
     this.hurtEl = document.createElement('div');
     this.hurtEl.className = 'hurt-overlay';
     document.body.appendChild(this.hurtEl);
-    br.append(this.shotBtn, this.gfxBtn, wxBtn, sndBtn, emBtn);
+    const contractsBtn = document.createElement('button');
+    contractsBtn.className = 'dock-btn';
+    contractsBtn.textContent = 'Contracts & XP';
+    contractsBtn.onclick = () => this.onContracts?.();
+    const dealerBtn = document.createElement('button');
+    dealerBtn.className = 'dock-btn';
+    dealerBtn.textContent = 'Dealership & Cars';
+    dealerBtn.onclick = () => this.onDealership?.();
+    const modBtn = document.createElement('button');
+    modBtn.className = 'dock-btn';
+    modBtn.textContent = 'Mod Shop';
+    modBtn.onclick = () => this.onModShop?.();
+    const raceBtn = document.createElement('button');
+    raceBtn.className = 'dock-btn';
+    raceBtn.textContent = 'Street Races';
+    raceBtn.onclick = () => this.onRaces?.();
+    dock.append(contractsBtn, dealerBtn, modBtn, raceBtn);
+
+    const camModeBtn = document.createElement('button');
+    camModeBtn.className = 'mini-btn';
+    camModeBtn.textContent = 'View: Chase (V)';
+    camModeBtn.onclick = () => {
+      const m = this.world.cycleCameraMode();
+      camModeBtn.textContent = `View: ${m} (V)`;
+      this.store.toast('Camera View', `Switched to ${m} camera.`, 'info');
+    };
+    const radioBtn = document.createElement('button');
+    radioBtn.className = 'mini-btn';
+    radioBtn.textContent = 'Radio (R)';
+    radioBtn.onclick = () => this.onRadio?.();
+    const touchBtn = document.createElement('button');
+    touchBtn.className = 'mini-btn';
+    touchBtn.textContent = 'Touch HUD';
+    touchBtn.onclick = () => this.onToggleTouch?.();
+
+    br.append(this.shotBtn, camModeBtn, radioBtn, touchBtn, this.gfxBtn, wxBtn, sndBtn, emBtn);
     // Everything that is not needed while playing lives behind one button, so the city fills the screen
     this.menuEl = document.createElement('div');
     this.menuEl.className = 'quick-menu interactive';
@@ -313,11 +340,16 @@ export class AppUI {
     this.hudWrapper.append(this.menuEl, this.menuBtn);
     window.addEventListener('pointerdown', (e) => { if (this.menuOpen && !(e.target as HTMLElement).closest?.('.quick-menu, .menu-btn')) this.toggleMenu(false); });
 
-    // Top-left Controls Hint
+    // Auto-fading Controls Hint (clears itself once you start exploring so the screen stays pure)
     const hint = document.createElement('div');
     hint.className = 'controls-hint';
-    hint.textContent = 'Press E to use things or take a car, Q to punch, B for the menu, and Esc for all controls.';
+    hint.textContent = 'E interact / car · V camera · R radio · B menu · Esc controls';
     this.hudWrapper.appendChild(hint);
+    const fadeHint = () => hint.classList.add('faded');
+    window.setTimeout(fadeHint, 12000);
+    window.addEventListener('keydown', (e) => {
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyB'].includes(e.code)) window.setTimeout(fadeHint, 3500);
+    }, { once: true });
 
     // Bottom-left Live GTA-style City Minimap + Speedometer
     const mapBox = document.createElement('div');
@@ -651,11 +683,24 @@ export class AppUI {
         this.triggerWorldInteract();
       } else if (e.code === 'KeyP') {
         this.togglePhotoMode();
+      } else if (e.code === 'KeyV') {
+        const m = this.world.cycleCameraMode();
+        this.store.toast('Camera View', `Switched to ${m} camera.`, 'info');
+      } else if (e.code === 'KeyR' && this.world.isDrivingCar()) {
+        this.onRadio?.();
       } else if (e.code === 'F8') {
         e.preventDefault();
         this.cycleShot();
       }
     });
+  }
+
+  public triggerInteract(): void {
+    this.triggerWorldInteract();
+  }
+
+  public openQuickMenu(): void {
+    this.toggleMenu();
   }
 
   private cycleQuality(): void {
@@ -1844,6 +1889,27 @@ export class AppUI {
     intro.innerHTML = `<div style="font-size:12px;color:${v.accent};font-weight:800">${v.tagline}</div><div style="font-size:11px;color:#94a3b8;margin-top:4px">Cash: ${formatCurrency(this.store.state.cash)} · Food ${Math.round(l.hunger)} · Energy ${Math.round(l.energy)} · Health ${Math.round(l.health)}${l.tipsy > 0 ? ` · Tipsy ${Math.round(l.tipsy)}` : ''}</div>${
       v.kind === 'pub' ? '<div style="font-size:11px;color:#f5b942;margin-top:6px">Drink responsibly: being drunk cuts your income, you may black out and lose cash, and drink driving means fines, license points and an impounded car. Eat first to handle it better.</div>' : ''
     }`;
+    const staffMap: Record<string, { key: string; label: string }> = {
+      gilded_lion: { key: 'bartender', label: 'Talk to Marco (Bartender)' },
+      bella_cucina: { key: 'chef', label: 'Talk to Chef Luca' },
+      burger_barn: { key: 'cashier', label: 'Talk to Jess (Cashier)' },
+      mart247: { key: 'cashier', label: 'Talk to Ahmed (Cashier)' },
+      city_clinic: { key: 'doctor', label: 'Talk to Dr. Reyes' },
+      grand_hotel: { key: 'concierge', label: 'Talk to Henri (Concierge)' },
+    };
+    const staffRef = staffMap[v.id];
+    if (staffRef) {
+      const activeWho = this.world.getActiveStoryNpc();
+      const activeGoal = this.world.getActiveStoryGoal();
+      const isQuestHere = activeWho === staffRef.key || (v.id === 'gilded_lion' && activeWho === 'tom');
+      const targetKey = v.id === 'gilded_lion' && activeWho === 'tom' ? 'tom' : staffRef.key;
+      const talkBtn = document.createElement('button');
+      talkBtn.className = isQuestHere ? 'btn gold' : 'btn';
+      talkBtn.style.marginTop = '8px';
+      talkBtn.textContent = isQuestHere && activeGoal ? `★ ${activeGoal}` : staffRef.label;
+      talkBtn.onclick = () => this.openDialogue(targetKey);
+      intro.appendChild(talkBtn);
+    }
     body.appendChild(intro);
     for (const it of v.items) {
       const card = document.createElement('div');

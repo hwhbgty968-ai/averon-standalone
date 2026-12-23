@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Kit } from './boats';
+import { Solids } from './solids';
 import type { InteriorDef, InteriorNpc, InteriorSpot, Person } from './interiors';
 import type { Uniform } from './humans';
 
@@ -155,9 +156,11 @@ class Hall {
   }
   done(id: string, kind: string, name: string, spawn: [number, number], exit: [number, number], hemi: number, music: InteriorDef['music']): InteriorDef {
     this.group.add(this.k.build(false));
-    const { o, W, D } = this;
+    const { o, W, D } = this, solids = new Solids();
+    solids.box(o.x, o.z, W + 4, D + 4, -0.2, 0);
+    for (const c of this.hard) solids.box((c.min.x + c.max.x) / 2, (c.min.z + c.max.z) / 2, c.max.x - c.min.x, c.max.z - c.min.z, 0, c.max.y);
     return {
-      id, kind, name, group: this.group, origin: o, colliders: this.colliders, hard: this.hard, npcs: this.npcs, spots: this.spots, cast: this.cast, hemi, music,
+      id, kind, name, group: this.group, origin: o, colliders: this.colliders, hard: this.hard, solids, npcs: this.npcs, spots: this.spots, cast: this.cast, hemi, music,
       bounds: { minX: o.x - W / 2 + 0.6, maxX: o.x + W / 2 - 0.6, minZ: o.z - D / 2 + 0.6, maxZ: o.z + D / 2 - 0.6 },
       spawn: new THREE.Vector3(o.x + spawn[0], 0.02, o.z + spawn[1]), exitPos: new THREE.Vector3(o.x + exit[0], 0.02, o.z + exit[1]),
     };

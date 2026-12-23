@@ -51,7 +51,7 @@ export class Shell {
     this.world.intro = true;
     this.hud.classList.add('hud-off');
     this.el.className = 'shell title';
-    this.el.innerHTML = `<div class="bars"></div><div class="t-in"><h1>AVERON</h1><p>Build an empire. Or take one.</p><button class="t-play">${this.hooks.hasSave ? 'Continue' : 'Start'}</button><small>WASD to move, mouse to look, E to interact. Press Esc in game for settings and all controls.</small></div>`;
+    this.el.innerHTML = `<div class="bars"></div><div class="t-in"><h1>AVERON</h1><p>Build an empire. Or take one.</p><button class="t-play">${this.hooks.hasSave ? 'Continue' : 'Start'}</button><small>Keyboard &amp; mouse, touch controls, or game controller. Press B for the menu, V for camera view, R for car radio, Esc for controls.</small></div>`;
     const go = (): void => {
       if (this.started) return;
       this.started = true;

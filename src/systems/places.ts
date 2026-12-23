@@ -36,14 +36,14 @@ export const HOME_SITES: HomeSite[] = [
 export function homeDoor(id: string): { x: number; z: number } | null {
   const h = HOME_SITES.find((s) => s.id === id);
   if (h) return { x: h.x, z: h.z + h.d / 2 + 4 };
-  if (id === 'starter_apartment' || id === 'community_shelter') return { x: -25, z: 23 };
+  if (id === 'starter_apartment' || id === 'community_shelter') return { x: -25, z: 20.5 };
   return null;
 }
 
 /** Where the front door is, as a point just outside it. */
 export function homeEntrance(id: string): { x: number; z: number } {
   const h = HOME_SITES.find((s) => s.id === id);
-  if (!h) return { x: -25, z: 23 };
+  if (!h) return { x: -25, z: 20.5 };
   const dx = h.style === 'house' ? -2.5 : h.style === 'beach' ? -h.w / 2 + 3 : 0;
   return { x: h.x + dx, z: h.z + h.d / 2 + 0.9 };
 }
