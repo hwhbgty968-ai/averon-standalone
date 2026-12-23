@@ -1,3 +1,6 @@
+import { SHADY } from './systems/shady';
+import { being } from './systems/people';
+import { staffSeed } from './systems/found';
 import { feastOn } from './systems/seasons';
 import { DISTRICT_NAME } from './systems/cityPlan';
 import './ui/styles.css';
@@ -68,6 +71,7 @@ ui.shady = shady;
 const under = new UnderUI(ui, store, world, ui.hud);
 ui.under = under;
 shady.chat = (id, also) => under.talk(id, also);
+shady.gossip = (id) => { const p = SHADY.find((q) => q.id === id)!; under.people.open(being(staffSeed(`street_${id}`)), p.name, { staff: true, does: (a) => { if (a === 'fight') { crime.commit('assault', false); crime.ambush(); } else world.shady.scatter(id); } }); };
 const flying = new FlyUI(ui, store, world, ui.hud);
 ui.fly = flying;
 const heist = new HeistUI(ui, store, world, ui.hud);
@@ -118,9 +122,13 @@ crime.onBusted = (stars) => {
   if (store.life.jailSec && store.life.jailSec > 0) return;
   heist.caught();
   topStars = 0;
-  if (isSerious(store.crime.case) || store.law.bail || store.law.fugitive) return court.arrest();
-  store.arrest('chase', stars);
-  world.sendToJail();
+  // What you are arrested for is settled now, not when you reach the car
+  const file = structuredClone(store.crime.case), grave = isSerious(file) || !!store.law.bail || store.law.fugitive;
+  world.cuff(() => {
+    if (grave) { store.crime.case = file; return court.arrest(); }
+    store.arrest('chase', stars);
+    world.sendToJail();
+  });
 };
 crime.onEscaped = () => {
   store.crimeEscaped(topStars);
@@ -168,7 +176,7 @@ function handleCrash(kmh: number, preset?: { severity: 'none' | 'minor' | 'major
     playSfx('crash');
     ui.flashHurt(Math.min(0.8, kmh / 160));
     world.damageTaken(kmh);
-    if (kmh > 70 && store.takeHit((kmh - 60) * 0.25)) world.sendToClinic();
+    if (kmh > 70 && store.takeHit((kmh - 60) * 0.25)) world.sendToClinic('crash');
     return;
   }
   const r = preset ?? store.applyImpact(kmh);
@@ -380,7 +388,9 @@ function animate(now: number): void {
       }
       if (e.type === 'released') { ui.showScene(null); world.releaseFromJail(); }
       if (e.type === 'crash') handleCrash(0, e.impact);
-      if (e.type === 'impound' || e.type === 'blackout') world.haltCar(e.type === 'impound');
+      if (e.type === 'impound') world.haltCar(true);
+      if (e.type === 'collapse' && !world.isBusy()) { ui.showScene(null); world.sendToClinic('ill'); }
+      if (e.type === 'blackout') { if (world.isBusy() || world.isJailed()) world.haltCar(); else { under.wake.lost = e.lost ?? 0; ui.showScene(null); world.wakeOutside(1 + Math.floor(Math.random() * 120)); } }
     }
     if (store.life.tipsy >= 100 || evs.some((e) => e.type === 'blackout')) blackoutLockSec = 8;
   }

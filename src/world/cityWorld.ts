@@ -9,7 +9,7 @@ import { buildHuman, personReady, fist, redress, type Human } from './humans';
 import { HomesDistrict } from './homes';
 import { Beacon } from './beacon';
 import { buildMegaCity, COARSE, type Traffic } from './megacity';
-import { CrimeWorld, pose } from './crimeWorld';
+import { CrimeWorld, pose, type Fighter } from './crimeWorld';
 import { batchStatic } from './batcher';
 import { Gunplay, buildGun, letGo, rigOf } from './gunplay';
 import { falloff, type ItemId } from '../systems/inventory';
@@ -30,6 +30,8 @@ import { CafeTerrace, Fountain, signalGeometry } from './plaza';
 import { CarFx, Springs, type CarRig } from './carFx';
 import { Wear, type WearSave } from './wear';
 import { Beat } from './beat';
+import { Scenes } from './scenes';
+import type { Hurt } from '../systems/found';
 import { SeasonFx, teachSeasons } from './season';
 import { seasonOf, sunTime } from '../systems/seasons';
 import { plateMesh } from './plates';
@@ -126,7 +128,7 @@ const rideWord = (l: CarLook): string => (l.livery === 'taxi' ? 'taxi' : HANDLIN
 interface Vehicle { id: number; ride: CarLook; look: string; group: THREE.Group; pos: THREE.Vector3; yaw: number; hp: number; own: boolean; name: string; target: boolean; plate?: string; wear?: Wear; goes?: number; fuel: number; flat?: boolean }
 
 export interface WorldPrompt {
-  id: 'jail' | 'pothole' | 'road_crew' | 'heist' | 'heist_door' | 'court' | 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft' | 'metro' | 'cityhall' | 'boat' | 'port_talk' | 'port_spot' | 'port_fish' | 'story' | 'shady' | 'plane' | 'stray' | 'far_talk' | 'front' | 'bus';
+  id: 'skip' | 'jail' | 'pothole' | 'road_crew' | 'heist' | 'heist_door' | 'court' | 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft' | 'metro' | 'cityhall' | 'boat' | 'port_talk' | 'port_spot' | 'port_fish' | 'story' | 'shady' | 'plane' | 'stray' | 'far_talk' | 'front' | 'bus';
   label: string;
   venueId?: string;
   target?: string;
@@ -2942,9 +2944,63 @@ export class CityWorld {
     this.crime.commit('robbery', true);
   }
 
+  public scenes!: Scenes;
+  /** You are awake. Somebody is there, and they have something to say. */
+  public onWake: (where: 'clinic' | 'street', why: Hurt, who?: Fighter) => void = () => {};
+  /** Come round where you fell, with a stranger looking down at you. */
+  public wakeOutside(who: number): void {
+    if (this.stage || this.cine) return;
+    this.port.ashore(); this.air.abandon();
+    this.crime.reset('Out cold');
+    if (this.isDriving) this.haltCar(true);
+    this.startCine({ title: 'SOME TIME LATER', dur0: 1.6, dur1: 1.5, then: () => this.onWake('street', 'ill', this.finder ?? undefined), mid: () => {
+      const info = this.interiorVenueId ? this.venueInfo.get(this.interiorVenueId) : null;
+      if (this.interiorId) this.leaveInterior(info?.outPos ? info.outPos.clone() : new THREE.Vector3(info?.cx ?? 5, 0.32, 27), Math.PI);
+      let at = { x: this.playerPos.x, z: this.playerPos.z };
+      const free = (x: number, z: number): boolean => { const y = this.solids.floorAt(x, z, 0.6); return y !== null && y > 0.1 && y < 0.7 && !this.collidesAt(x, y + 0.05, z) && !this.street.carContact(x, z, 0.5); };
+      out: for (let r = 0; r < 14; r += 1.2) for (let i = 0; i < 12; i++) { const x = at.x + Math.sin(i / 1.91) * r, z = at.z + Math.cos(i / 1.91) * r; if (free(x, z) && free(x, z + 1.6) && free(x + 1.2, z + 0.4)) { at = { x, z }; break out; } }
+      const y = this.standY(at.x, at.z);
+      this.playerPos.set(at.x, y, at.z);
+      this.scenes.lie(new THREE.Vector3(at.x, y + 0.17, at.z), Math.PI); // head towards +z
+      const f = this.finder = this.crime.stranger(at.x + 1.15, at.z + 0.7, who);
+      f.yaw = Math.atan2(-1.15, 0.3); f.h.group.rotation.y = f.yaw;
+      this.snapCam = true;
+      this.jailCam = { at: new THREE.Vector3(at.x - 2.3, y + 1.5, at.z - 1.6), look: new THREE.Vector3(at.x + 0.5, y + 0.05, at.z + 0.8) };
+    } });
+  }
+  private finder: Fighter | null = null;
+  /** Back on your feet, and the camera is yours again. */
+  public getUp(done: () => void = () => {}): void { this.scenes.getUp(() => { this.jailCam = null; this.snapCam = true; this.frozen = false; done(); }); }
+  /** The doctor sees you to the door. */
+  public seeOut(): void {
+    const d = this.interiorId ? this.interiors.get(this.interiorId) : null, n = d?.npcs.find((q) => q.id === 'doctor');
+    if (!d || !n) return;
+    const o = d.origin, g = n.person.group, home = g.position.clone(), yaw = g.rotation.y;
+    // Indoors people stand in their room's own space; the walk is measured in the city's
+    const pos = new THREE.Vector3(o.x + g.position.x, o.y + g.position.y, o.z + g.position.z);
+    n.live = true;
+    this.outWith = () => { g.position.set(pos.x - o.x, home.y, pos.z - o.z); };
+    this.jailCam = null; this.snapCam = true; this.camYaw = Math.PI * 0.94;
+    this.say('Dr. Reyes', 'This way. Slowly. No, slower than that.');
+    window.setTimeout(() => { if (this.scenes.busy) this.say('Nurse Kaur', 'Drink some water! I say it to everybody. I mean it every time.'); }, 3600);
+    this.scenes.lead(n.person as unknown as Human, pos, [{ x: o.x + 2.6, z: o.z + 1.4 }, { x: o.x + 0.9, z: o.z - 3.4 }, { x: d.exitPos.x + 0.9, z: d.exitPos.z + 1.1 }], { speed: 2.2 }, () => {
+      this.frozen = false; this.outWith = null;
+      this.beginExit();
+      window.setTimeout(() => { g.position.copy(home); g.rotation.y = yaw; n.live = false; }, 2500);
+    });
+  }
+  private outWith: (() => void) | null = null;
+  /** Officers do it properly: hands, rights, car. Then whatever was going to happen happens. */
+  public cuff(then: () => void): void {
+    if (this.interiorId || this.stage || this.cine || this.intro || this.scenes.busy || this.air.flying || this.port.mode !== 'ashore' || this.swimming) return then();
+    if (this.isDriving) this.haltCar(true);
+    this.playerPos.y = this.standY(this.playerPos.x, this.playerPos.z);
+    this.scenes.arrest(() => { this.frozen = false; then(); });
+  }
+
   /** Taken to the clinic after being beaten down. */
-  public sendToClinic(): void {
-    if (this.stage) return;
+  public sendToClinic(why: Hurt = 'fight'): void {
+    if (this.stage || this.scenes.lying) return;
     this.port.ashore();
     this.air.abandon();
     this.cine = null;
@@ -2952,8 +3008,19 @@ export class CityWorld {
     if (this.isDriving) this.haltCar(true);
     const info = this.venueInfo.get('city_clinic');
     this.startCine({
-      title: 'KNOCKED OUT', dur0: 1.6, dur1: 1.4,
+      title: why === 'ill' ? 'COLLAPSED' : 'KNOCKED OUT', dur0: 1.6, dur1: 1.6,
+      then: () => { if (this.scenes.lying) this.onWake('clinic', why); },
       mid: () => {
+        const d = this.getInterior('city_clinic');
+        if (d) { // on the examination bed, with the ceiling to look at
+          const o = d.origin;
+          this.activateInterior('city_clinic', new THREE.Vector3(o.x + 7.7, 0.02, o.z + 3.1));
+          this.interiorVenueId = 'city_clinic';
+          this.scenes.lie(new THREE.Vector3(o.x + 8.35, 0.98, o.z + 4.5), Math.PI / 2);
+          this.snapCam = true;
+          this.jailCam = { at: new THREE.Vector3(o.x + 9.7, 2.3, o.z + 1.4), look: new THREE.Vector3(o.x + 6.7, 0.1, o.z + 4.3) };
+          return;
+        }
         if (this.interiorId) this.leaveInterior(new THREE.Vector3(info?.cx ?? 15, 0.32, 27.4), Math.PI);
         this.playerPos.set(info?.cx ?? 15, 0.32, 26.5);
         this.camYaw = Math.PI;
@@ -3150,6 +3217,17 @@ export class CityWorld {
   public year!: SeasonFx;
   private buildRain(): void {
     this.year = new SeasonFx(this.scene);
+    this.scenes = new Scenes({
+      scene: this.scene, pos: this.playerPos,
+      me: () => ({ group: this.playerGroup, leftArm: this.playerLA, rightArm: this.playerRA, leftLeg: this.playerLL, rightLeg: this.playerRL, body: this.playerBody, head: this.playerHead }) as Human,
+      turn: (yaw, now) => { this.playerYaw += Math.atan2(Math.sin(yaw - this.playerYaw), Math.cos(yaw - this.playerYaw)) * (now ? 1 : 0.2); },
+      gait: (h, sw) => this.applyGait(h.leftArm, h.rightArm, h.leftLeg, h.rightLeg, sw),
+      ground: (x, z) => this.standY(x, z),
+      blocked: (x, z, r) => { const y = this.solids.floorAt(x, z, 0.6); return y === null || this.collidesAt(x, y + 0.05, z, r) || !!this.street.carContact(x, z, r) || Math.hypot(this.heroCarPos.x - x, this.heroCarPos.z - z) < 1.4 + r * 2; },
+      watch: (at, look) => { this.snapCam = true; this.jailCam = at && look ? { at, look } : null; },
+      say: (who, text) => { this.chatterOut = { who, text }; },
+      police: () => this.makePoliceModel(),
+    });
     const N = 4500;
     this.rainHeads = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) {
@@ -3275,6 +3353,7 @@ export class CityWorld {
     postDir: THREE.Vector3 | null;
     mid: () => void;
     title: string;
+    then?: () => void;
     doorPlayed: boolean;
   } | null = null;
   public onFade: ((alpha: number, title: string) => void) | null = null;
@@ -3304,7 +3383,7 @@ export class CityWorld {
     if (f) this.unlockPointer();
   }
   public isBusy(): boolean {
-    return this.cine !== null;
+    return this.cine !== null || !!this.scenes?.busy;
   }
   public setJailed(j: boolean): void {
     this.jailed = j;
@@ -3621,6 +3700,7 @@ export class CityWorld {
     dur1?: number;
     title: string;
     mid: () => void;
+    then?: () => void;
   }): void {
     if (this.cine) return;
     this.activeShotIdx = -1;
@@ -3634,6 +3714,7 @@ export class CityWorld {
       camLook: opts.camLook ?? null,
       postDir: opts.postDir ?? null,
       mid: opts.mid,
+      then: opts.then,
       title: opts.title,
       doorPlayed: false,
     };
@@ -3931,6 +4012,7 @@ export class CityWorld {
       if (c.t >= c.dur1) {
         this.cine = null;
         this.onFade?.(0, '');
+        c.then?.();
       }
     }
   }
@@ -4831,6 +4913,7 @@ export class CityWorld {
   }
 
   public getNearestPrompt(): WorldPrompt | null {
+    if (this.scenes?.busy) return this.scenes.lying ? null : { id: 'skip', label: 'Press E — Skip ahead' };
     if (this.cine || this.intro || this.stage) return null;
     if (this.interiorId) return this.interiorPrompt();
     const near = !this.isDriving || Math.abs(this.heroCarSpeed) < 1.5 ? this.crime.passer(this.isDriving ? 3.6 : 2.6) : null;
@@ -5240,6 +5323,8 @@ export class CityWorld {
     if (!this.interiorId && !this.isDriving) this.outside.copy(this.playerPos);
     this.traffic.obstacle.x = this.isDriving || !this.interiorId ? this.focusX : 1e6;
     this.traffic.obstacle.z = this.focusZ;
+    if (this.scenes.busy) this.frozen = true;
+    this.scenes.update(clampedDt); this.outWith?.();
     if (!this.cine && !this.frozen && !this.intro) { this.crime.update(clampedDt); this.beat?.update(clampedDt, !this.interiorId && !this.jailed && this.port.mode === 'ashore' && !this.air.flying); }
     this.shady.update(clampedDt, this.camera.position, this.playerPos.x, this.playerPos.z, ((clockTime % 24) + 24) % 24, WORLD_FX.uNight.value, this.crime.wanted.stars > 0);
     this.port.update(clampedDt, this.camera.position, this.playerPos.x, this.playerPos.z, WORLD_FX.uNight.value, this.weatherLevel, this.frozen || this.impLocked || !!this.cine);
@@ -5586,7 +5671,8 @@ export class CityWorld {
         this.playerGroup.position.copy(this.playerPos);
         if (this.heist.crouch) this.playerGroup.position.y -= 0.3;
         this.playerGroup.rotation.set(this.swimming ? this.swimTilt : this.heist.crouch ? 0.16 : 0, this.playerYaw - this.guns.twist, 0, 'YXZ');
-        if (this.camMode === 'First-Person' && !this.guns.gun && !this.stage) {
+        if (this.scenes.busy) this.scenes.pose(clampedDt);
+        if (this.camMode === 'First-Person' && !this.guns.gun && !this.stage && !this.scenes.busy) {
           this.playerGroup.visible = false;
           const eyeY = this.playerPos.y + (this.heist.crouch ? 1.15 : 1.62);
           this.camera.position.set(this.playerPos.x, eyeY, this.playerPos.z);

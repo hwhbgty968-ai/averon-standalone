@@ -4,6 +4,8 @@ import type { GameStore } from '../systems/gameStore';
 import { CupGame, PLATE_PRICE, SHADY, STUFF, TREATMENT, alleyAt, isDark, muggerWants, type ShadyPerson, type StuffId } from '../systems/shady';
 import { NEED, sent, standing, trustOf } from '../systems/street';
 import type { CityWorld } from '../world/cityWorld';
+import { dealerPrice, staffSeed } from '../systems/found';
+import { being, moodOf, type Being } from '../systems/people';
 import type { SceneNode } from './justiceFlow';
 
 interface Host { showScene: (n: SceneNode | null) => void; busy: () => boolean }
@@ -49,13 +51,20 @@ export class ShadyUI {
     this.plates(hello);
   }
 
-  private linger(id: string): Choice { return { label: 'Talk for a while.', pick: () => this.chat(id, () => [{ label: 'About business.', pick: () => this.talk(id) }]) }; }
+  private linger(id: string): Choice { if (!soul(id)) return { label: 'Talk for a while.', pick: () => this.gossip(id) }; return { label: 'Talk for a while.', pick: () => this.chat(id, () => [{ label: 'About business.', pick: () => this.talk(id) }]) }; }
+
+  /** The ones without a long story still have a temper and a bad week. */
+  gossip: (id: string) => void = () => {};
+  private self(id: string): Being { return being(staffSeed(`street_${id}`)); }
+  /** What today is like for them, and what it does to the price. */
+  private rate(id: string): number { const b = this.self(id); return dealerPrice(b, this.store.life.day ?? 0, trustOf(this.store.under.word, id)); }
 
   // ---------- Dealers ----------
   /** What they make of you, and how many names you still need. */
   private word(id: string): string {
     const c = this.store.crime, w = this.store.under.word, v = trustOf(w, id);
-    return `<div class="un-mood">${standing(v)}</div>${c.contact ? '' : `<div class="street-word"><i style="width:${Math.max(3, Math.min(100, (v / 45) * 100))}%"></i></div><div class="un-mood">${w.vouched.length} of ${NEED} people have spoken up for you</div>`}`;
+    const k = this.rate(id), today = `Today: ${moodOf(this.self(id), this.store.life.day ?? 0).word}. ${k > 1 ? `Prices are up ${Math.round((k - 1) * 100)}%.` : k < 1 ? `Prices are down ${Math.round((1 - k) * 100)}%.` : 'Usual prices.'}`;
+    return `<div class="un-mood">${today}</div><div class="un-mood">${standing(v)}</div>${c.contact ? '' : `<div class="street-word"><i style="width:${Math.max(3, Math.min(100, (v / 45) * 100))}%"></i></div><div class="un-mood">${w.vouched.length} of ${NEED} people have spoken up for you</div>`}`;
   }
   private dealer(p: ShadyPerson, text: string): void {
     const st = this.store;
@@ -64,8 +73,8 @@ export class ShadyUI {
       this.say('Grey', 'Who sent you? Nobody? Then nobody is who I sell to. There is a kid called Mouse by the park, and a nervous one in Tanner Passage. If one of them will say your name out loud, come back.', [this.linger('grey'), this.bye('Fair enough.')], this.word('grey'));
       return;
     }
-    const buy = (id: StuffId): Choice => ({ label: `${STUFF[id].name}, ${money(STUFF[id].price)}. ${STUFF[id].blurb}`, pick: () => {
-      if (!st.buyStuff(id)) return this.dealer(p, 'Come back with money. Real money, clean or dirty, I do not mind.');
+    const buy = (id: StuffId): Choice => ({ label: `${STUFF[id].name}, ${money(Math.round(STUFF[id].price * this.rate(p.id)))}. ${STUFF[id].blurb}`, pick: () => {
+      if (!st.buyStuff(id, this.rate(p.id))) return this.dealer(p, 'Come back with money. Real money, clean or dirty, I do not mind.');
       st.under.street(p.id, 'bag');
       this.ui.showScene(null);
       this.world.crime.risk(0.22);

@@ -97,7 +97,8 @@ export class CustodyUI {
     else if (e === 'warn') st.toast('Bail conditions', this.law.bail!.unarmed && w.guns.gun ? 'You promised not to carry. Put it away.' : 'You promised to be indoors by now. Get inside.', 'warning');
     else if (e === 'missed') { st.breakBail('You did not turn up.'); w.crime.commit('warrant', true); }
     else if (e === 'breached') { st.breakBail('You broke the conditions.'); w.crime.commit('warrant', true); }
-    else if (e === 'count') { playSfx('siren'); st.toast('One short', 'They have counted heads at Greywater. Everybody is looking for you now.', 'error'); w.crime.commit('warrant', true); }
+    else if (e === 'count') { playSfx('siren'); st.toast('One short', 'They have counted heads at Greywater. Everybody is looking for you now.', 'error'); w.crime.commit('warrant', true);
+      w.say('Police radio', 'Greywater here. We have counted twice and we are one short. No, we have looked under the bed. That is how we know.'); }
     else if (e === 'spotted') { st.toast('Recognised', 'Somebody knows your face from the news.', 'error'); w.crime.commit('warrant', true); }
     else if (e === 'licence') st.toast('Licence over', 'You have served the last of it. Nobody is waiting for you to slip.', 'success');
   }

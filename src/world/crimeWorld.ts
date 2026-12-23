@@ -88,6 +88,10 @@ export interface Fighter {
   cover: number;
   /** Somebody in particular, not one of the crowd: never reused for anyone else. */
   one?: boolean;
+  /** Hired muscle has a temper and a breaking point too. */
+  nerve?: number;
+  temper?: number;
+  said?: boolean;
   /** Short-tempered enough to swing back, if we know them. */
   wild?: boolean;
   name?: string;
@@ -123,6 +127,10 @@ interface Step {
 export interface Mission { id: ContractId; title: string; steps: Step[]; i: number; time: number; hold: number }
 export interface MissionHud { title: string; label: string; dist: number; dx: number; dz: number; time: number; hold: number; hint: string }
 
+const THUG_MAD = ['I have been looking forward to this ALL DAY.', 'You picked the wrong street, and the wrong me.', 'Hold my jacket. HOLD MY JACKET.'];
+const THUG_DRY = ['Nothing personal. It is by the hour.', 'You could always just lie down now.', 'My mother thinks I work in tiles.'];
+const THUG_SHY = ['We could talk about this? No? All right.', 'Please do not hit my nose. I have a thing on Saturday.', 'I only came to make up the numbers.'];
+const BOLT = ['No. No, thank you. I resign.', 'They do not pay me enough for this!', 'Tell them I died. Tell them it was brave.', 'I have a bus!'];
 const COP: Uniform = { jacket: '#1b2a4a', pants: '#151c2c', hat: '#111827', stripe: '#c8d2e0' };
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 
@@ -406,6 +414,7 @@ export class CrimeWorld {
       f = { h, role, mood, x, z, yaw: 0, hp, t: 0, swing: 0, stagger: 0, atk: 0, phase: Math.random() * 6, vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, gun: null, loot: 0, blow: null, hurt: null, full: hp, up: 0, cover: 0 };
     }
     Object.assign(f, { mood, x, z, one: !!wear, hp, t: 0, swing: 0, stagger: 0, atk: 0.8 + Math.random(), vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, loot: 0, blow: null, hurt: null, full: hp, up: 0, cover: 0, wild: undefined, name: undefined, idx, b: undefined, row: undefined });
+    if (role === 'thug') { const t = being(400000 + Math.floor(Math.random() * 5000)).t; f.nerve = t.nerve; f.temper = t.temper; f.said = false; }
     Blood.clean(f.h);
     if (f.gun) f.gun.visible = false;
     f.h.group.visible = true;
@@ -444,6 +453,8 @@ export class CrimeWorld {
     f.b = being(who); f.name = f.b.first; f.wild = swings(f.b, this.feel(who));
     return f;
   }
+  /** Somebody in particular, standing here. */
+  stranger(x: number, z: number, who: number): Fighter { return this.known(this.spawn('civ', x, z, 'talk', 40, who % 60), who); }
   /** Stop somebody for a word. */
   greet(): Fighter | null {
     const p = this.host.player(), f = this.closest(2.9, (q) => q.role === 'civ' && !!q.b && ['talk', 'cross', 'stroll', 'idle', 'home'].includes(q.mood));
@@ -606,6 +617,12 @@ export class CrimeWorld {
     void victim;
   }
 
+  /** Not everybody in a gang wants to be in a gang. */
+  private breaks(f: Fighter): boolean { return f.role === 'thug' && f.mood === 'fight' && !f.armed && !f.one && f.full <= 60 && (f.nerve ?? 60) < 42; }
+  private bolt(f: Fighter): void {
+    f.mood = 'flee'; f.t = 0; f.blow = null;
+    this.host.say('Gang member', BOLT[Math.floor(Math.random() * BOLT.length)]);
+  }
   private hit(f: Fighter, dmg: number, yaw: number, push: number, move: Move | null = null): void {
     f.hp -= dmg;
     if (f.b) this.onUpset(f.b, move === 'jab' ? -14 : -26);
@@ -617,6 +634,7 @@ export class CrimeWorld {
     f.vx += Math.sin(yaw) * push;
     f.vz += Math.cos(yaw) * push;
     const left = f.hp / f.full, side = move === 'hook' ? 1 : Math.random() < 0.5 ? 1 : -1, y = this.host.ground(f.x, f.z);
+    if (this.breaks(f) && f.hp > 0 && left < 0.5) this.bolt(f);
     if (move) {
       playSfx('punch');
       f.hurt = { move, t: 0, side };
@@ -628,6 +646,7 @@ export class CrimeWorld {
     }
     if (f.loot > 0 && f.hp <= 14) { const n = f.loot; f.loot = 0; f.hp = 0; this.thief = null; this.onCaughtThief(n); }
     if (f.hp <= 0) {
+      if (f.role === 'thug' && f.mood !== 'down') { const q = this.fighters.find((o) => o !== f && this.breaks(o) && (o.nerve ?? 60) < 34 && Math.hypot(o.x - f.x, o.z - f.z) < 12); if (q) this.bolt(q); }
       if (f.mood !== 'down') { f.mood = 'down'; f.t = 0; f.up = 0; if (move) this.blood.spot(f.x + Math.sin(yaw) * 0.9, f.z + Math.cos(yaw) * 0.9, y, 0.28); }
     } else if (f.role === 'civ' && f.mood !== 'fight') {
       f.mood = f.wild ?? Math.random() < 0.3 ? 'fight' : 'flee';
@@ -739,6 +758,7 @@ export class CrimeWorld {
         if (p.driving && d < 5) { f.x = p.x; f.z = p.z; speed = 0; }
       } else if (f.mood === 'fight') {
         want = Math.atan2(dx, dz);
+        if (f.role === 'thug' && !f.said && d < 9) { f.said = true; if (Math.random() < 0.6) { const l = (f.nerve ?? 50) < 42 ? THUG_SHY : (f.temper ?? 50) > 60 ? THUG_MAD : THUG_DRY; this.host.say('Gang member', l[Math.floor(Math.random() * l.length)]); } }
         const top = f.role === 'cop' ? 7.4 : 5.2;
         if (f.role === 'thug' && d > (f.armed ? 90 : 34)) speed = 0;
         else if (f.role === 'civ' && d > 30) { f.mood = 'flee'; f.t = 0; }
@@ -764,7 +784,7 @@ export class CrimeWorld {
         else if (!p.driving && !f.armed && d < 1.6 && this.attackers.has(f)) {
           f.atk -= dt;
           if (f.atk <= 0) {
-            f.atk = 1.15 + Math.random() * 0.9;
+            f.atk = (1.15 + Math.random() * 0.9) * (1.3 - (f.temper ?? 50) / 170);
             const r = Math.random();
             f.blow = { move: r < 0.4 ? 'jab' : r < 0.7 ? 'cross' : r < 0.9 ? 'hook' : 'upper', t: 0, done: false, flip: Math.random() < 0.25 };
             playSfx('whoosh');

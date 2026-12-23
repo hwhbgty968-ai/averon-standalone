@@ -220,7 +220,7 @@ export class FlyUI {
     if (!taken) st.wreckPlane();
     if (st.job && AIR_RUNS.some((r) => r.id === st.job!.id)) st.abandonJob();
     st.toast('Wrecked', `${why} You climbed out of what was left.`, 'error');
-    if (st.takeHit(e.type === 'ditch' ? 18 : 42)) w.sendToClinic();
+    if (st.takeHit(e.type === 'ditch' ? 18 : 42)) w.sendToClinic('fall');
     this.sync();
   }
 

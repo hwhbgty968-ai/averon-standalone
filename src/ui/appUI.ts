@@ -439,6 +439,7 @@ export class AppUI {
   }
 
   private triggerWorldInteract(): void {
+    if (this.world.scenes.busy && !this.activePanel) return this.world.scenes.skip();
     if (this.world.isBusy() || this.activePanel) return;
     const prompt = this.world.getNearestPrompt();
     if (!prompt) return;
@@ -1630,6 +1631,7 @@ export class AppUI {
     const tree = getTalkTree(key, this.dialogueCtx());
     if (!tree) return;
     if (this.under?.knows(key) && !tree.start.choices.some((c) => c.action === 'soul')) tree.start.choices.splice(-1, 0, { label: 'Talk for a while.', action: 'soul' });
+    const greet = this.under?.wake.greeting(key); if (greet) tree.start.text = greet + tree.start.text;
     this.dlg = { tree, node: 'start', key, locked: key === 'officer' };
     this.activePanel = 'Dialogue';
     this.world.setFrozen(true);
@@ -1694,8 +1696,9 @@ export class AppUI {
         this.dlg.tree.start.choices = this.dlg.tree.start.choices.filter((q) => q.action !== 'bio');
         break;
       case 'soul':
+        const who = this.dlg.tree.start.speaker;
         this.closeDialogue();
-        this.under?.talk(key);
+        if (!this.under?.wake.chat(key, who)) this.under?.talk(key);
         return;
       case 'close':
         this.closeDialogue();

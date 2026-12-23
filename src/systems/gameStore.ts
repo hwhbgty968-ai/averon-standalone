@@ -125,7 +125,9 @@ export interface CrashImpact {
 
 export interface LifeEvent {
   impact?: CrashImpact;
-  type: 'police_stop' | 'crash' | 'impound' | 'blackout' | 'released' | 'lawsuit_judgement';
+  /** Cash that went missing. */
+  lost?: number;
+  type: 'police_stop' | 'crash' | 'impound' | 'blackout' | 'collapse' | 'released' | 'lawsuit_judgement';
 }
 
 const clamp = (v: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
@@ -419,6 +421,7 @@ export class GameStore {
       l.energy = Math.max(l.energy, 45);
       this.toast('Collapsed', `You collapsed and were taken to hospital. Bill: -$${bill.toFixed(0)}. Look after yourself!`, 'error');
       this.pushNews('Health', 'Business owner hospitalised', 'AVERON citizens urged to eat, rest and look after their health.');
+      if ((l.jailSec ?? 0) <= 0) events.push({ type: 'collapse' });
     }
 
     // Prison sentence & police chase timers
@@ -441,7 +444,7 @@ export class GameStore {
       const lost = this.chargeUpTo(Math.min(1500, Math.max(60, this.state.cash * 0.12)));
       this.toast('Blackout!', `You passed out. You woke up with -$${lost.toFixed(0)} missing and a rough head. (-10 health)`, 'error');
       this.pushNews('City', 'Pub patron passes out', 'Another night out gone wrong in AVERON Central.');
-      events.push({ type: 'blackout' });
+      events.push({ type: 'blackout', lost });
       playSfx('blackout');
     }
 
@@ -2280,8 +2283,8 @@ export class GameStore {
   public pickpocketed(): number { const n = Math.min(this.state.cash, pickpocketTakes(this.state.cash)); if (n > 0) this.lose(n); return n; }
 
   /** Dealers take dirty money first. */
-  public buyStuff(id: StuffId): boolean {
-    const q = STUFF[id], c = this.crime;
+  public buyStuff(id: StuffId, rate = 1): boolean {
+    const q = { ...STUFF[id], price: Math.round(STUFF[id].price * rate) }, c = this.crime;
     if (c.dirty >= q.price) c.dirty -= q.price;
     else if (!this.payFor(q.price, q.name)) return false;
     take(this.shady, this.life, id);
