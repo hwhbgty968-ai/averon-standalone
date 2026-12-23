@@ -3,8 +3,8 @@ import { CANDIDATES } from '../systems/civics';
 import { kerb, pickCell } from '../systems/crime';
 import { FUEL, METRO, XS, ZS, cityHallDoor, isJunction, signal } from '../systems/services';
 import type { LightSource } from './lightPool';
+import { signalGeometry } from './plaza';
 import type { Streetscape } from './streetscape';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 const M = (color: string, rough = 0.7, metal = 0.05): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
 const glow = (hex: string, k = 1): THREE.MeshBasicMaterial => new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(k) });
@@ -164,7 +164,7 @@ export class CityServices {
       this.ads.push(g);
     });
 
-    this.buildSignals(steel);
+    this.buildSignals();
     this.buildSky(white);
     this.buildFireworks();
   }
@@ -178,11 +178,9 @@ export class CityServices {
   }
 
   // ---------- Signals ----------
-  private buildSignals(steel: THREE.Material): void {
+  private buildSignals(): void {
     // One approach: pole on the far right corner, arm over the lanes, head facing oncoming traffic (-Z)
-    const b = (w: number, h: number, d: number, x: number, y: number, z: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d).translate(x, y, z);
-    const g = mergeGeometries([b(0.16, 6, 0.16, -8.8, 3, 0), b(5.6, 0.12, 0.12, -6.0, 5.9, 0), b(0.46, 1.3, 0.34, -3.4, 5.45, 0), b(0.34, 0.95, 0.28, -8.8, 3.1, -0.1)], false)!;
-    this.heads = new THREE.InstancedMesh(g, steel, 120);
+    this.heads = new THREE.InstancedMesh(signalGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.35, roughness: 0.5 }), 120);
     const lens = new THREE.CircleGeometry(0.15, 14).rotateY(Math.PI);
     this.lens = new THREE.InstancedMesh(lens, new THREE.MeshBasicMaterial({ toneMapped: true }), 480);
     for (const m of [this.heads, this.lens]) { m.frustumCulled = false; m.count = 0; this.scene.add(m); }

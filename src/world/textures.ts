@@ -63,34 +63,24 @@ export function createEnvironmentEquirectTexture(mode: 'golden' | 'day' | 'night
 }
 
 export function createWetAsphaltTextures(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture } {
-  const [c, ctx] = makeCanvas(512, 512);
-  ctx.fillStyle = '#252b36';
-  ctx.fillRect(0, 0, 512, 512);
-
-  let q = 2203;
-  const rnd = () => ((q = (q * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < 26000; i++) {
-    const v = 26 + rnd() * 40;
-    ctx.fillStyle = `rgba(${v},${v + 3},${v + 7},.75)`;
-    const k = 1 + rnd() * 1.4;
-    ctx.fillRect(rnd() * 512, rnd() * 512, k, k);
+  // 26 m square: markings and tyre tracks only. Grain, cracks and wear come from addAsphalt
+  const S = 1024;
+  const [c, ctx] = makeCanvas(S, S);
+  ctx.fillStyle = '#4a4b4e';
+  ctx.fillRect(0, 0, S, S);
+  for (const lane of [0.17, 0.38, 0.62, 0.83]) for (const o of [-0.032, 0.032]) { // where the tyres run
+    const y = (lane + o) * S, g = ctx.createLinearGradient(0, y - 16, 0, y + 16);
+    g.addColorStop(0, 'rgba(24,24,27,0)'); g.addColorStop(0.5, 'rgba(24,24,27,.4)'); g.addColorStop(1, 'rgba(24,24,27,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, y - 16, S, 32);
   }
-
-  // Tyre wear tracks
-  ctx.fillStyle = 'rgba(14, 18, 24, 0.34)';
-  ctx.fillRect(0, 106, 512, 62);
-  ctx.fillRect(0, 344, 512, 62);
-
-  // Crisp white solid edge lines
-  ctx.fillStyle = '#eef4fc';
-  ctx.fillRect(0, 24, 512, 9);
-  ctx.fillRect(0, 479, 512, 9);
-
-  // Crisp double-amber dashed center divider
-  ctx.fillStyle = '#fbbf24';
-  for (let x = 20; x < 512; x += 128) {
-    ctx.fillRect(x, 249, 78, 12);
-  }
+  ctx.fillStyle = '#d9d9d2';
+  ctx.fillRect(0, 0.055 * S, S, 7);
+  ctx.fillRect(0, 0.938 * S, S, 7);
+  for (const y of [0.275, 0.72]) for (let x = 0; x < 2; x++) ctx.fillRect(x * 512 + 100, y * S, 130, 6);
+  ctx.fillStyle = '#d29a1e';
+  ctx.fillRect(0, 0.4895 * S, S, 6);
+  ctx.fillRect(0, 0.5045 * S, S, 6);
 
   const map = new THREE.CanvasTexture(c);
   map.wrapS = THREE.RepeatWrapping;
@@ -481,39 +471,21 @@ export function createSkyscraperFacadeTextures(
   return { map: mk(c, true), emissiveMap: mk(ec, true), ormMap: mk(oc, false) };
 }
 
-/** 20 m wide street: worn asphalt, double yellow centre, dashed lanes, edge lines. Tiles every 24 m along V. */
+/** 20 m wide street: double yellow centre, dashed lanes, edge lines and tyre tracks. Tiles every 24 m along V. */
 export function createStreetTextures(): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture; plain: THREE.CanvasTexture } {
   const S = 1024;
   let s = 4711;
   const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
   const asphalt = (lines: boolean): HTMLCanvasElement => {
     const [c, x] = makeCanvas(S, S);
-    x.fillStyle = '#4a4b4f';
+    x.fillStyle = '#4a4b4e';
     x.fillRect(0, 0, S, S);
-    for (let i = 0; i < 60000; i++) {
-      const v = 52 + rnd() * 56;
-      x.fillStyle = `rgba(${v},${v},${v + 3},0.55)`;
-      x.fillRect(rnd() * S, rnd() * S, 1 + rnd() * 1.6, 1 + rnd() * 1.6);
-    }
-    for (let i = 0; i < 9; i++) { // repair patches
-      x.fillStyle = `rgba(${rnd() > 0.5 ? '24,25,28' : '110,110,112'},0.2)`;
-      x.fillRect(rnd() * S, rnd() * S, 40 + rnd() * 130, 60 + rnd() * 240);
-    }
     if (lines) {
       for (const cx of [0.235, 0.41, 0.59, 0.765]) for (const o of [-0.036, 0.036]) { // tyre-polished tracks
         const g = x.createLinearGradient((cx + o - 0.022) * S, 0, (cx + o + 0.022) * S, 0);
         g.addColorStop(0, 'rgba(18,18,21,0)'); g.addColorStop(0.5, 'rgba(18,18,21,0.34)'); g.addColorStop(1, 'rgba(18,18,21,0)');
         x.fillStyle = g;
         x.fillRect((cx + o - 0.022) * S, 0, 0.044 * S, S);
-      }
-      x.strokeStyle = 'rgba(20,20,22,0.7)'; // tar-sealed cracks
-      for (let i = 0; i < 9; i++) {
-        x.lineWidth = 1.5 + rnd() * 2;
-        x.beginPath();
-        let px = rnd() * S, py = rnd() * S;
-        x.moveTo(px, py);
-        for (let k = 0; k < 9; k++) { px += (rnd() - 0.5) * 60; py += rnd() * 46; x.lineTo(px, py); }
-        x.stroke();
       }
       x.fillStyle = 'rgba(232,178,44,0.95)';
       x.fillRect(0.4915 * S, 0, 6, S);
@@ -522,10 +494,6 @@ export function createStreetTextures(): { map: THREE.CanvasTexture; roughnessMap
       x.fillRect(0.152 * S, 0, 6, S);
       x.fillRect(0.842 * S, 0, 6, S);
       for (const lx of [0.322, 0.672]) for (let y = 0; y < 2; y++) x.fillRect(lx * S, y * 512 + 90, 6, 150);
-      for (let i = 0; i < 5000; i++) { // paint wear
-        x.fillStyle = 'rgba(74,75,79,0.7)';
-        x.fillRect(rnd() * S, rnd() * S, 2, 1 + rnd() * 3);
-      }
     }
     return c;
   };

@@ -21,7 +21,11 @@ import { undercroftDoor } from '../systems/crime';
 import { CityServices } from './cityServices';
 import { FUEL, METRO, XS, ZS, cityHallDoor, hasCamera, isJunction, signal, type Stop } from '../systems/services';
 import { LightPool, toSource, type LightSource } from './lightPool';
-import { buildCarGeometry, buildPalm, frondTexture, sideStep, type Streetscape } from './streetscape';
+import { buildCar, buildTruck, carGlass, carMaterial, doorSign, type CarDrive, type Livery } from './cars';
+import { addAsphalt } from './asphalt';
+import { CafeTerrace, Fountain, signalGeometry } from './plaza';
+import { CarFx, Springs, type CarRig } from './carFx';
+import { buildPalm, frondTexture, sideStep, type Streetscape } from './streetscape';
 import { LeafCards, leafMaterial, seeded } from './foliage';
 import { WORLD_FX, GodRayShader, GradeShader, applySky, bakeSkyEnvironment, addDamp, addSand, addTowerGlass, capBloomInput, dampness, createSkyMaterial, createWaterMaterial, createWaterNormalTexture, timeOfDay, installNearShadow } from './cinematic';
 import { EARTH, SHORE_Z, STEP, Solids } from './solids';
@@ -43,6 +47,8 @@ import {
 } from './textures';
 
 interface CarAgent {
+  /** For long vehicles: how far the straight part reaches either side of the middle. */
+  half?: number;
   group: THREE.Group;
   fixedZ: number;
   y: number;
@@ -133,9 +139,6 @@ export interface CameraShot {
 
 const FOUNTAIN_X = -8;
 const FOUNTAIN_Z = -28;
-const FOUNTAIN_CORE = 420;
-const FOUNTAIN_RING = 640;
-const FOUNTAIN_PARTICLES = 1400;
 
 export const REFERENCE_SHOTS: CameraShot[] = [
   { id: 'HERO', label: 'HERO (Sunset Plaza)', pos: new THREE.Vector3(0, 5.2, 12), lookAt: new THREE.Vector3(-8, 9, -40), clockOverride: 17.65 },
@@ -227,8 +230,8 @@ export class CityWorld {
   private cars: CarAgent[] = [];
   private walkers: WalkerAgent[] = [];
   private drones: DroneAgent[] = [];
-  private fountainParticles!: THREE.Points;
-  private fountainVelocities: Float32Array = new Float32Array(0);
+  private fountain!: Fountain;
+  private cafe!: CafeTerrace;
 
   // Animated Third-Person Player Avatar
   private playerGroup: THREE.Group;
@@ -415,6 +418,7 @@ export class CityWorld {
         for (const o of this.leafMeshes) if (o.visible) { o.visible = false; hidden.push(o); } // cut-outs would be shaded as solid squares
         for (const f of this.farList) if (f.o.visible && Math.hypot(f.x - this.camera.position.x, f.z - this.camera.position.z) - f.r > 90) { f.o.visible = false; hidden.push(f.o); }
         // People have a sharp shadow of their own; here they would only leave a dark smudge around themselves
+        for (const o of [...this.carFx.soft, ...this.fountain.soft, ...this.crashScene.soft]) if (o.visible) { o.visible = false; hidden.push(o); }
         if (this.beam?.visible) { this.beam.visible = false; hidden.push(this.beam); }
         const folk = [this.playerGroup, ...this.walkers.map((w) => w.group), ...this.staff.map((q) => q.group), ...mega.street.closeUp(), ...this.crime.people(), ...this.port.crew(), ...this.shady.crew(), ...this.out.crew()];
         for (const o of folk) if (o?.visible) { o.visible = false; hidden.push(o); }
@@ -452,6 +456,7 @@ export class CityWorld {
     this.batchScenery([...this.homes.changing, ...megaObjs, this.port.root, this.out.root]);
     this.scene.traverse((o) => { if (o instanceof THREE.Mesh && o.material === leafMaterial()) this.leafMeshes.push(o); });
     this.buildRain();
+    this.carFx = new CarFx(this.scene);
     this.crashScene = new CrashScene(this.scene, (x, z, y) => this.solids.floorAt(x, z, y, 1.2) ?? y, (e, k) => this.onSceneEvent?.(e, k));
     {
       const f = this.crashScene;
@@ -622,15 +627,15 @@ export class CityWorld {
     const roadMat = new THREE.MeshStandardMaterial({
       map: roadMap,
       roughnessMap: roadRough,
-      bumpMap: roadRough,
-      bumpScale: 0.7,
       roughness: 0.16,
       metalness: 0.3,
       envMapIntensity: 1.35,
     });
-    addDamp(roadMat, 0.9, 1.9);
+    addDamp(roadMat, 0.9, 1);
+    addAsphalt(roadMat);
     const crossMat = new THREE.MeshStandardMaterial({ roughness: 0.2, metalness: 0.3, envMapIntensity: 1.35 });
-    addDamp(crossMat, 0.9, 1.9);
+    addDamp(crossMat, 0.9, 1);
+    addAsphalt(crossMat);
     const mainRoad = new THREE.Mesh(new THREE.PlaneGeometry(900, 26), roadMat);
     mainRoad.rotation.x = -Math.PI / 2;
     mainRoad.position.set(0, 0.01, 0);
@@ -666,15 +671,13 @@ export class CityWorld {
     this.scene.add(crossRoad);
 
     // Crisp White Zebra Crossings
-    const stripeMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.4 });
-    for (const cx of [-30, 34]) {
-      for (let z = -9.5; z <= 9.5; z += 2.6) {
-        const stripe = new THREE.Mesh(new THREE.BoxGeometry(5.8, 0.04, 1.35), stripeMat);
-        stripe.position.set(cx, 0.03, z);
-        stripe.receiveShadow = true;
-        this.scene.add(stripe);
-      }
-    }
+    const stripeMat = new THREE.MeshStandardMaterial({ color: '#d6d6cf', roughness: 0.8, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+    addAsphalt(stripeMat, { manholes: false });
+    const bars: THREE.BufferGeometry[] = [];
+    for (const cx of [-30, 34]) for (let z = -10.4; z <= 10.5; z += 1.3) bars.push(new THREE.PlaneGeometry(4.2, 0.62).rotateX(-Math.PI / 2).translate(cx, 0.016, z));
+    const zebra = new THREE.Mesh(mergeGeometries(bars)!, stripeMat);
+    zebra.receiveShadow = true;
+    this.scene.add(zebra);
 
     // Wet Stone Sidewalks & Central Plaza
     const stoneTex = createStonePavingTexture();
@@ -712,8 +715,9 @@ export class CityWorld {
     bridgeLed.position.set(26, 10.8, 0);
     this.scene.add(bridgeLed);
     for (const pz of [-15.2, 15.2]) {
-      const col = new THREE.Mesh(new THREE.BoxGeometry(2.2, 11.4, 2.2), steelMat);
-      col.position.set(26, 5.7, pz);
+      const col = new THREE.Mesh(new THREE.LatheGeometry([[1.12, 0], [1.12, 0.5], [0.96, 0.62], [0.9, 0.7], [0.88, 3.55], [0.85, 3.58], [0.85, 3.64], [0.88, 3.67], [0.88, 6.9], [0.85, 6.93], [0.85, 6.99], [0.88, 7.02], [0.9, 9.6], [1.3, 10.5], [1.6, 11.1]].map(([r, y]) => new THREE.Vector2(r, y)), 28), new THREE.MeshStandardMaterial({ color: '#b9b7b0', roughness: 0.75 }));
+      col.castShadow = col.receiveShadow = true;
+      col.position.set(26, 0, pz);
       this.scene.add(col);
       this.addSolidBox(col);
     }
@@ -1662,36 +1666,33 @@ export class CityWorld {
 
   // Working traffic signals at the plaza crossings (same timing the cars obey).
   private buildTrafficLights(): void {
-    const poleMat = new THREE.MeshStandardMaterial({ color: '#20242e', metalness: 0.6, roughness: 0.4 });
-    const headMat = new THREE.MeshStandardMaterial({ color: '#0d1016', roughness: 0.5 });
-    const defs: { x: number; z: number; face: 1 | -1 }[] = [
-      { x: -33, z: 14.9, face: -1 },
-      { x: -33, z: -14.9, face: -1 },
-      { x: 38, z: -14.9, face: 1 },
-      { x: 38, z: 14.9, face: 1 },
-    ];
-    for (const d of defs) {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 5.4, 8), poleMat);
-      pole.position.set(d.x, 2.7, d.z);
-      this.scene.add(pole);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.7, 2.3, 0.8), headMat);
-      head.position.set(d.x, 5.7, d.z);
-      this.scene.add(head);
-      const mk = (y: number, hex: string) => {
-        const mat = new THREE.MeshBasicMaterial({ color: hex });
-        const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.24, 10, 10), mat);
-        lamp.position.set(d.x + d.face * 0.36, y, d.z);
-        this.scene.add(lamp);
+    const metal = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: 0.35, roughness: 0.5 });
+    const full = signalGeometry(), post = signalGeometry(false), lens = new THREE.CircleGeometry(0.15, 18).rotateY(Math.PI);
+    // Mast arms on the driver's right, and a second set on the far corner
+    for (const d of [{ x: -33, z: 14.9, ry: 1, arm: true }, { x: 38, z: -14.9, ry: -1, arm: true }, { x: -33, z: -14.9, ry: 1, arm: false }, { x: 38, z: 14.9, ry: -1, arm: false }]) {
+      const g = new THREE.Group();
+      g.position.set(d.x, 0.1, d.z - 8.8 * d.ry);
+      g.rotation.y = (d.ry * Math.PI) / 2;
+      const body = new THREE.Mesh(d.arm ? full : post, metal);
+      body.castShadow = true;
+      g.add(body);
+      const mk = (q: number): THREE.MeshBasicMaterial => {
+        const mat = new THREE.MeshBasicMaterial();
+        if (d.arm) { const l = new THREE.Mesh(lens, mat); l.position.set(-3.4, 5.85 - q * 0.4, -0.18); g.add(l); }
+        const s = new THREE.Mesh(lens, mat);
+        s.position.set(-8.8, 3.1 + (0.4 - q * 0.4) * 0.72, -0.4); s.scale.setScalar(0.72); g.add(s);
         return mat;
       };
-      this.signalLamps.push({ r: mk(6.4, '#ff2d20'), a: mk(5.7, '#ffb000'), g: mk(5.0, '#22e06a') });
+      this.signalLamps.push({ r: mk(0), a: mk(1), g: mk(2) });
+      this.scene.add(g);
+      this.colliders.push(new THREE.Box3(new THREE.Vector3(d.x - 0.2, 0, d.z - 0.2), new THREE.Vector3(d.x + 0.2, 6, d.z + 0.2)));
     }
   }
 
   private updateTrafficLights(): void {
     const phase = this.simTime % 20;
     const state = phase > 14 ? 'red' : phase > 12.5 ? 'amber' : 'green';
-    const on = { r: new THREE.Color('#ff3b2e'), a: new THREE.Color('#ffc21a'), g: new THREE.Color('#2cff7a') };
+    const on = { r: new THREE.Color(5, 0.35, 0.25), a: new THREE.Color(4.5, 2.4, 0.2), g: new THREE.Color(0.25, 4, 1.3) };
     const off = new THREE.Color('#2a1010');
     const offA = new THREE.Color('#2a2208');
     const offG = new THREE.Color('#082a14');
@@ -1753,24 +1754,11 @@ export class CityWorld {
     }
 
     // City bus on the boulevard
-    const bus = new THREE.Group();
-    const bodyM = new THREE.Mesh(new THREE.BoxGeometry(2.9, 3.2, 11.5), new THREE.MeshStandardMaterial({ color: '#d93b3b', roughness: 0.4, metalness: 0.3 }));
-    bodyM.position.y = 2.1;
-    bus.add(bodyM);
-    const win = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.1, 10.2), new THREE.MeshStandardMaterial({ color: '#14212f', roughness: 0.1, metalness: 0.7 }));
-    win.position.y = 2.7;
-    bus.add(win);
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.3, 11.6), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
-    stripe.position.y = 1.4;
-    bus.add(stripe);
-    for (const wz of [-3.6, 3.6]) for (const wx of [-1.5, 1.5]) {
-      const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.4, 12), new THREE.MeshStandardMaterial({ color: '#111', roughness: 0.8 }));
-      wh.rotation.z = Math.PI / 2;
-      wh.position.set(wx, 0.55, wz);
-      bus.add(wh);
-    }
+    const bus = new THREE.Group(), busBody = new THREE.Mesh(buildTruck('bus'), carMaterial());
+    busBody.castShadow = busBody.receiveShadow = true;
+    bus.add(busBody);
     this.scene.add(bus);
-    this.cars.push({ group: bus, fixedZ: 6.2, y: 0.02, minX: -395, maxX: 395, dir: 1, posX: -260, speed: 15 });
+    this.cars.push({ group: bus, half: 4.2, fixedZ: 6.2, y: 0.02, minX: -395, maxX: 395, dir: 1, posX: -260, speed: 15 });
   }
 
   // ---------- Player impairment / consequences, set each second by the game loop ----------
@@ -3221,9 +3209,11 @@ export class CityWorld {
   // Dense mid-rise city blocks around the plaza so the hero area sits inside a real city, not empty land.
   private buildCityBlocks(): void {
     // Dark concrete city floor (replaces the empty green field around the core)
+    const tarmac = new THREE.MeshStandardMaterial({ color: '#4a4b4e', roughness: 0.94, metalness: 0 });
+    addAsphalt(tarmac, { manholes: false });
     const cityFloor = new THREE.Mesh(
       new THREE.PlaneGeometry(920, 640),
-      new THREE.MeshStandardMaterial({ color: '#4b4b4d', roughness: 0.92, metalness: 0 })
+      tarmac
     );
     cityFloor.rotation.x = -Math.PI / 2;
     cityFloor.position.set(0, -0.04, 10);
@@ -3392,58 +3382,8 @@ export class CityWorld {
   private buildFountainAndCafeTerrace(): void {
     const fx = FOUNTAIN_X;
     const fz = FOUNTAIN_Z;
-    const stoneMat = new THREE.MeshStandardMaterial({ color: '#d8dee8', roughness: 0.22, metalness: 0.14 });
-    const darkStoneMat = new THREE.MeshStandardMaterial({ color: '#8b97a8', roughness: 0.3, metalness: 0.18 });
-    const glowRing = new THREE.MeshBasicMaterial({ color: '#7dd3fc' });
-
-    // Tier 1: wide lower basin with a lit rim
-    const outerBasin = new THREE.Mesh(new THREE.CylinderGeometry(9.6, 10.2, 1.6, 40), stoneMat);
-    outerBasin.position.set(fx, 0.9, fz);
-    outerBasin.castShadow = true;
-    outerBasin.receiveShadow = true;
-    this.scene.add(outerBasin);
-    this.addSolidBox(outerBasin);
-
-    const rimGlow = new THREE.Mesh(new THREE.TorusGeometry(9.7, 0.12, 8, 64), glowRing);
-    rimGlow.rotation.x = Math.PI / 2;
-    rimGlow.position.set(fx, 1.72, fz);
-    this.scene.add(rimGlow);
-
-    const waterDisc = new THREE.Mesh(
-      new THREE.CylinderGeometry(9.0, 9.0, 0.25, 40),
-      new THREE.MeshStandardMaterial({
-        color: '#38bdf8',
-        emissive: '#0ea5e9',
-        emissiveIntensity: 0.95,
-        roughness: 0.06,
-        metalness: 0.45,
-      })
-    );
-    waterDisc.position.set(fx, 1.62, fz);
-    this.scene.add(waterDisc);
-
-    // Tier 2: mid pedestal and bowl
-    const midStem = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.6, 1.8, 24), darkStoneMat);
-    midStem.position.set(fx, 2.5, fz);
-    this.scene.add(midStem);
-    const midBowl = new THREE.Mesh(new THREE.CylinderGeometry(5.4, 3.6, 0.9, 32), stoneMat);
-    midBowl.position.set(fx, 3.5, fz);
-    midBowl.castShadow = true;
-    this.scene.add(midBowl);
-    const midWater = new THREE.Mesh(
-      new THREE.CylinderGeometry(4.9, 4.9, 0.12, 32),
-      new THREE.MeshStandardMaterial({ color: '#7dd3fc', emissive: '#38bdf8', emissiveIntensity: 1.0, roughness: 0.05, metalness: 0.4 })
-    );
-    midWater.position.set(fx, 3.9, fz);
-    this.scene.add(midWater);
-
-    // Tier 3: slim top pedestal and bowl (the tall jet fires from here)
-    const topStem = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.1, 1.8, 16), darkStoneMat);
-    topStem.position.set(fx, 4.8, fz);
-    this.scene.add(topStem);
-    const topBowl = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 1.4, 0.55, 24), stoneMat);
-    topBowl.position.set(fx, 5.85, fz);
-    this.scene.add(topBowl);
+    this.fountain = new Fountain(this.scene, fx, fz);
+    this.addSolidBox(this.fountain.basin);
 
     // Blue-white underwater / uplights
     const fLight = new THREE.PointLight('#38bdf8', 34, 46);
@@ -3454,87 +3394,8 @@ export class CityWorld {
     fLightLow.position.set(fx, 2.4, fz + 3);
     this.scene.add(fLightLow);
     this.nightLights.push(fLightLow);
-    for (let i = 0; i < 12; i++) {
-      const ang = (i / 12) * Math.PI * 2;
-      const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 8), glowRing);
-      lamp.position.set(fx + Math.cos(ang) * 8.6, 1.9, fz + Math.sin(ang) * 8.6);
-      this.scene.add(lamp);
-    }
-
-    // Fountain water: soft round droplets (tall central jet, ring of jets, outer arcing spray)
-    const dropCanvas = document.createElement('canvas');
-    dropCanvas.width = dropCanvas.height = 64;
-    const dctx = dropCanvas.getContext('2d')!;
-    const grad = dctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-    grad.addColorStop(0, 'rgba(255,255,255,1)');
-    grad.addColorStop(0.35, 'rgba(186,230,253,0.75)');
-    grad.addColorStop(1, 'rgba(125,211,252,0)');
-    dctx.fillStyle = grad;
-    dctx.fillRect(0, 0, 64, 64);
-    const dropTex = new THREE.CanvasTexture(dropCanvas);
-
-    const count = FOUNTAIN_PARTICLES;
-    const positions = new Float32Array(count * 3);
-    this.fountainVelocities = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) {
-      this.resetFountainParticle(i, positions);
-      positions[i * 3 + 1] = 3 + Math.random() * 10;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    this.fountainParticles = new THREE.Points(
-      geo,
-      new THREE.PointsMaterial({
-        color: '#e0f2fe',
-        map: dropTex,
-        size: 0.55,
-        transparent: true,
-        opacity: 0.6,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    this.fountainParticles.frustumCulled = false;
-    this.scene.add(this.fountainParticles);
-
-    // Outdoor Cafe Terrace with Umbrellas, Bistro Tables & Warm Glowing String Bulbs!
-    const poleMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.7, roughness: 0.3 });
-    const tableMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.25 });
-    const umbColors = ['#e11d48', '#0284c7', '#d97706', '#059669'];
-    const cafeCoords = [
-      { x: 22, z: -24 },
-      { x: 29, z: -24 },
-      { x: 22, z: -33 },
-      { x: 29, z: -33 },
-    ];
-    cafeCoords.forEach((cc, i) => {
-      const tbl = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 0.14, 14), tableMat);
-      tbl.position.set(cc.x, 1.25, cc.z);
-      this.scene.add(tbl);
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 1.1, 8), poleMat);
-      leg.position.set(cc.x, 0.7, cc.z);
-      this.scene.add(leg);
-      this.addSolidBox(tbl);
-
-      const uPole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.8, 6), poleMat);
-      uPole.position.set(cc.x, 2.6, cc.z);
-      this.scene.add(uPole);
-      const canopy = new THREE.Mesh(
-        new THREE.ConeGeometry(2.3, 0.9, 8),
-        new THREE.MeshStandardMaterial({ color: umbColors[i % umbColors.length], roughness: 0.65 })
-      );
-      canopy.position.set(cc.x, 3.85, cc.z);
-      canopy.castShadow = true;
-      this.scene.add(canopy);
-    });
-
-    // Warm bistro string light bulbs glowing above Cafe Terrace
-    const bulbMat = new THREE.MeshBasicMaterial({ color: '#ffe49e' });
-    for (let i = 0; i < 8; i++) {
-      const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 6, 6), bulbMat);
-      bulb.position.set(20 + i * 1.6, 5.1 - Math.sin((i / 7) * Math.PI) * 0.45, -28.5);
-      this.scene.add(bulb);
-    }
+    this.cafe = new CafeTerrace(this.scene, [{ x: 22, z: -24 }, { x: 29, z: -24 }, { x: 22, z: -33 }, { x: 29, z: -33 }], 0.32);
+    this.colliders.push(...this.cafe.solid);
     const cafeLight = new THREE.PointLight('#ffcf80', 18, 28);
     cafeLight.position.set(25, 4.8, -28.5);
     this.scene.add(cafeLight);
@@ -3545,45 +3406,6 @@ export class CityWorld {
     maya.group.position.set(-18, 0.32, -24);
     maya.group.rotation.y = Math.PI / 3;
     this.scene.add(maya.group);
-  }
-
-  private resetFountainParticle(i: number, pos: Float32Array): void {
-    const angle = Math.random() * Math.PI * 2;
-    const v = this.fountainVelocities;
-    let r = 0;
-    let y = 6.0;
-    let hSpeed = 0;
-    let up = 0;
-    let dirAngle = angle;
-    if (i < FOUNTAIN_CORE) {
-      // Tall central jet
-      r = Math.random() * 0.35;
-      y = 6.1;
-      hSpeed = Math.random() * 0.9;
-      up = 15.5 + Math.random() * 2.5;
-    } else if (i < FOUNTAIN_CORE + FOUNTAIN_RING) {
-      // Ring of 8 medium jets around the mid bowl
-      const jet = i % 8;
-      dirAngle = (jet / 8) * Math.PI * 2 + Math.random() * 0.12;
-      r = 3.4;
-      y = 4.2;
-      hSpeed = 2.4 + Math.random() * 0.8;
-      up = 11 + Math.random() * 2.4;
-    } else {
-      // Outer ring of low arcing jets that land in the lower basin
-      const jet = i % 14;
-      dirAngle = (jet / 14) * Math.PI * 2 + Math.random() * 0.1;
-      r = 6.8;
-      y = 2.0;
-      hSpeed = -1.9 - Math.random() * 0.6;
-      up = 7.5 + Math.random() * 1.6;
-    }
-    pos[i * 3] = FOUNTAIN_X + Math.cos(dirAngle) * r;
-    pos[i * 3 + 1] = y;
-    pos[i * 3 + 2] = FOUNTAIN_Z + Math.sin(dirAngle) * r;
-    v[i * 3] = Math.cos(dirAngle) * hSpeed;
-    v[i * 3 + 1] = up;
-    v[i * 3 + 2] = Math.sin(dirAngle) * hSpeed;
   }
 
   private buildStreetFurnitureAndTrees(): void {
@@ -3666,9 +3488,6 @@ export class CityWorld {
           grp.add(iron);
         }
       }
-      const led = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.1, 0.16), warmGlow);
-      led.position.set(0, 0.56, 0.45);
-      grp.add(led);
       this.scene.add(grp);
       this.addSolidBox(grp);
     }
@@ -3810,7 +3629,6 @@ export class CityWorld {
    * Sculpted GTA-inspired Supercar / Coupe / SUV built with THREE.ExtrudeGeometry
    * curved fastback side profile + PMREM metallic reflections + alloy rims & brake calipers!
    */
-  private carGeo: Partial<Record<'sedan' | 'suv', ReturnType<typeof buildCarGeometry>>> = {};
   private beam: THREE.Mesh | null = null;
 
   /** Headlights thrown on the road ahead of whatever the player is driving. */
@@ -3846,43 +3664,38 @@ export class CityWorld {
     if (!on) return;
     this.beam.position.set(this.heroCarPos.x, this.heroCarPos.y + 0.12, this.heroCarPos.z);
     this.beam.rotation.y = this.heroCarYaw;
-    (this.beam.material as THREE.MeshBasicMaterial).color.setScalar(0.9 + night * 1.3);
+    (this.beam.material as THREE.MeshBasicMaterial).color.setScalar(0.2 + night * 0.4);
   }
 
   private carLightMat: THREE.MeshBasicMaterial | null = null;
-  private createSculptedCar(colorHex: string, isSports: boolean, isSUV: boolean): THREE.Group {
+  private cabinMat: THREE.MeshPhysicalMaterial | null = null;
+  private createSculptedCar(colorHex: string, isSports: boolean, isSUV: boolean, livery: Livery = 'plain'): THREE.Group {
     const grp = new THREE.Group();
-    const kind = isSUV ? 'suv' : 'sedan';
-    const geo = (this.carGeo[kind] ??= buildCarGeometry(kind));
+    const geo = buildCar(isSports ? 'sport' : isSUV ? 'suv' : 'sedan', livery, false, true);
     this.carLightMat ??= new THREE.MeshBasicMaterial({ vertexColors: true });
-    const body = new THREE.Mesh(geo.body, new THREE.MeshPhysicalMaterial({ color: colorHex, vertexColors: true, roughness: 0.3, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 1.7, side: THREE.DoubleSide }));
-    body.castShadow = true;
-    body.receiveShadow = true;
-    grp.add(body, new THREE.Mesh(geo.lights, this.carLightMat));
-    for (const m of [...grp.children]) m.scale.set(isSports ? 1.18 : 1.1, isSports ? 0.98 : 1.1, 1.12);
-    if (isSports) {
-      const carbon = new THREE.MeshStandardMaterial({ color: '#111317', metalness: 0.5, roughness: 0.35 });
-      const bar = (w: number, h: number, d: number, x: number, y: number, z: number): void => {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), carbon);
-        m.position.set(x, y, z);
-        m.castShadow = true;
-        grp.add(m);
-      };
-      bar(1.95, 0.05, 0.34, 0, 1.2, -2.36);
-      for (const x of [-0.7, 0.7]) bar(0.05, 0.36, 0.2, x, 1.02, -2.34);
-      bar(1.9, 0.05, 0.34, 0, 0.2, 2.5);
-      for (const x of [-1.12, 1.12]) bar(0.06, 0.1, 2.3, x, 0.24, 0);
-    }
+    this.cabinMat ??= carMaterial('#ffffff', undefined, true);
+    const drive: CarDrive = { uSpin: { value: 0 }, uSteer: { value: 0 } };
+    const shell = new THREE.Group(); // leans and dives on its springs
+    const body = new THREE.Mesh(geo.body, carMaterial(colorHex, drive));
+    body.castShadow = body.receiveShadow = true;
+    const glass = new THREE.Mesh(geo.glass, carGlass());
+    glass.castShadow = true;
+    glass.renderOrder = 3;
+    const cabin = new THREE.Mesh(geo.cabin, this.cabinMat), driver = new THREE.Mesh(geo.driver, this.cabinMat);
+    const brakes = new THREE.Mesh(geo.brakes, (this.brakeMat ??= new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(3.2, 3.2, 3.2) })));
+    driver.visible = brakes.visible = false;
+    shell.add(body, new THREE.Mesh(geo.lights, this.carLightMat), glass, cabin, driver, brakes);
+    grp.add(shell);
+    grp.userData.look = { color: colorHex, sports: isSports, suv: isSUV };
+    grp.userData.car = { drive, shell, driver, brakes, body } satisfies CarRig;
     return grp;
   }
+  private brakeMat: THREE.MeshBasicMaterial | null = null;
 
   private addTaxiSign(grp: THREE.Group): void {
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.22, 0.34), new THREE.MeshBasicMaterial({ color: '#fff7c2' }));
-    sign.position.set(0, 1.66, -0.2);
-    grp.add(sign);
-    const chk = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.12, 0.3), new THREE.MeshBasicMaterial({ color: '#111111' }));
-    chk.position.set(0, 0.74, 0);
-    grp.add(chk);
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.15, 0.2), new THREE.MeshBasicMaterial({ color: '#fff3b0' }));
+    sign.position.set(0, 1.53, -0.35);
+    (grp.userData.car as CarRig).shell.add(sign);
   }
 
   private policeCar: THREE.Group | null = null;
@@ -3890,17 +3703,18 @@ export class CityWorld {
   private policeTimer = 0;
 
   private makePoliceModel(): { group: THREE.Group; lights: THREE.MeshBasicMaterial[] } {
-    const g = this.createSculptedCar('#eef2f7', false, false);
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.26, 4.6), new THREE.MeshStandardMaterial({ color: '#10244a', roughness: 0.4 }));
-    stripe.position.set(0, 0.62, 0);
-    g.add(stripe);
+    const g = this.createSculptedCar('#ffffff', false, false, 'police');
+    const rig = g.userData.car as CarRig;
+    rig.driver.visible = true;
     const red = new THREE.MeshBasicMaterial({ color: '#ff1e1e' });
     const blue = new THREE.MeshBasicMaterial({ color: '#2a5bff' });
-    const l1 = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, 0.3), red);
-    l1.position.set(-0.35, 1.62, 0);
-    const l2 = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.16, 0.3), blue);
-    l2.position.set(0.35, 1.62, 0);
-    g.add(l1, l2);
+    const base = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.05, 0.3), new THREE.MeshStandardMaterial({ color: '#0c0d10', roughness: 0.4 }));
+    base.position.set(0, 1.48, -0.38);
+    const l1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.4, 4, 10).rotateZ(Math.PI / 2).scale(1, 1, 1.7), red);
+    l1.position.set(-0.31, 1.55, -0.38);
+    const l2 = new THREE.Mesh(l1.geometry, blue);
+    l2.position.set(0.31, 1.55, -0.38);
+    rig.shell.add(base, l1, l2, doorSign('POLICE', '#0c1320'));
     g.visible = false;
     this.scene.add(g);
     return { group: g, lights: [red, blue] };
@@ -3983,8 +3797,10 @@ export class CityWorld {
       { col: '#cbd5e1', sports: false, suv: false, z: -92.5, y: 14.72, dir: 1, posX: -130, speed: 22 },
       { col: '#10b981', sports: true, suv: false, z: -99.5, y: 14.72, dir: -1, posX: 40, speed: 23 },
     ]) {
-      const grp = this.createSculptedCar(cs.col, cs.sports, cs.suv);
-      if (cs.col === '#facc15') this.addTaxiSign(grp);
+      const taxi = cs.col === '#facc15';
+      const grp = this.createSculptedCar(cs.col, cs.sports, cs.suv, taxi ? 'taxi' : 'plain');
+      if (taxi) this.addTaxiSign(grp);
+      (grp.userData.car as CarRig).driver.visible = true;
       this.scene.add(grp);
       this.cars.push({
         group: grp,
@@ -4097,6 +3913,7 @@ export class CityWorld {
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
       this.dragPx += Math.abs(dx) + Math.abs(dy);
+      if (this.isDriving) { this.lookRound = THREE.MathUtils.euclideanModulo(this.lookRound - dx * 0.0055 + Math.PI, Math.PI * 2) - Math.PI; this.lookIdle = 0; return; }
       this.camYaw -= dx * 0.0055;
       this.camPitch = Math.max(this.guns.gun ? -0.5 : -0.12, Math.min(1.15, this.camPitch + dy * 0.0045));
     });
@@ -4211,11 +4028,12 @@ export class CityWorld {
         if (t) v = this.makeTaken(t, t.suv, false, t.suv ? 'stolen SUV' : 'stolen sedan');
       } else if (reach.kind === 'moving') {
         const t = this.traffic.take(p.x, p.z, 4);
-        if (t) v = this.makeTaken(t, false, false, 'stolen sedan');
+        if (t) v = this.makeTaken(t, !!t.suv, false, t.suv ? 'stolen SUV' : 'stolen sedan');
       } else {
         const c = this.coreCarNear(4);
         if (c) {
-          v = this.makeTaken({ x: c.posX, z: c.fixedZ, ry: c.group.rotation.y, color: '#8b9096' }, false, false, 'stolen sedan');
+          const k = (c.group.userData.look ?? { color: '#8b9096', sports: false, suv: false }) as { color: string; sports: boolean; suv: boolean };
+          v = this.makeTaken({ x: c.posX, z: c.fixedZ, ry: c.group.rotation.y, color: k.color }, k.suv, k.sports, k.suv ? 'stolen SUV' : k.sports ? 'stolen sports car' : 'stolen sedan');
           c.posX = c.dir > 0 ? c.minX : c.maxX;
         }
       }
@@ -4228,6 +4046,9 @@ export class CityWorld {
       playSfx('door');
     }
     this.isDriving = true;
+    this.chaseYaw = this.heroCarYaw;
+    this.lookRound = this.steerNow = this.skid = 0;
+    this.kerbY = this.heroCarPos.y;
     this.playerGroup.visible = false;
     this.camYaw = this.heroCarYaw + Math.PI;
     return true;
@@ -4354,6 +4175,20 @@ export class CityWorld {
   }
 
   private swimTilt = 0;
+  private steerNow = 0;
+  private chaseYaw = 0;
+  private lookRound = 0;
+  private lookIdle = 9;
+  private kerbY = 0;
+  private sparkWait = 0;
+  private skid = 0;
+  private skidAt = new THREE.Vector3();
+  private springs = new Springs();
+  private carFx!: CarFx;
+  /** How far down the accelerator is, 0 to 1. */
+  public get pedal(): number { return this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0; }
+  /** How hard the tyres are sliding, 0 to 1. */
+  public get tyreSqueal(): number { return this.isDriving && Math.abs(this.heroCarSpeed) > 2 ? this.skid * (1 - this.weatherLevel * 0.6) : 0; }
 
   /** Feet on the ground: walk up kerbs and steps, drop off edges, jump, and swim once there is no ground. */
   private settle(dt: number, moving: boolean): void {
@@ -4507,14 +4342,20 @@ export class CityWorld {
         // Arcade-smooth supercar driving physics!
         const lockedDrive = this.impLocked || this.frozen || this.carWrecked ? 0 : 1;
         const throttle = lockedDrive * (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
-        const steer = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) - (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) + (this.impTipsy > 20 && Math.abs(this.heroCarSpeed) > 3 ? Math.sin(this.simTime * 1.9) * this.impTipsy * 0.012 : 0);
+        const steerTo = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) - (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) + (this.impTipsy > 20 && Math.abs(this.heroCarSpeed) > 3 ? Math.sin(this.simTime * 1.9) * this.impTipsy * 0.012 : 0);
+        // Hands take a moment to turn a wheel, and less of it at speed
+        this.steerNow += THREE.MathUtils.clamp(steerTo - this.steerNow, -1, 1) * this.ease(steerTo === 0 ? 0.24 : 0.17);
+        const steer = Math.abs(this.steerNow) < 0.004 ? 0 : this.steerNow;
+        const wasSpeed = this.heroCarSpeed;
         const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 1.45 : 1.0;
         const maxSpd = 32 * boost * this.getWeatherGrip() * (this.cur.fuel <= 0 ? 0.2 : 1);
         this.cur.fuel = Math.max(0, this.cur.fuel - Math.abs(this.heroCarSpeed) * clampedDt * 0.0095 * boost);
         this.watchLights();
 
         if (throttle !== 0) {
-          this.heroCarSpeed += throttle * 26 * boost * clampedDt;
+          const braking = throttle * this.heroCarSpeed < 0;
+          const pull = braking ? 40 * this.getWeatherGrip() : 19 * boost * (1 - 0.55 * Math.min(1, (this.heroCarSpeed / Math.max(1, maxSpd)) ** 2)); // strong off the line, harder work at the top
+          this.heroCarSpeed += throttle * pull * clampedDt;
         } else {
           this.heroCarSpeed *= Math.pow(0.22, clampedDt);
         }
@@ -4560,7 +4401,7 @@ export class CityWorld {
           for (const o of [1.3, -1.3]) {
             const cx = this.heroCarPos.x + fwx * o, cz = this.heroCarPos.z + fwz * o;
             let c = this.street.carContact(cx, cz);
-            const t = c ? null : this.traffic.near(cx, cz, 2.5) ?? (() => { for (const k of this.cars) if (k.y < 1 && Math.hypot(k.posX - cx, k.fixedZ - cz) < 2.5) return { x: k.posX, z: k.fixedZ }; return null; })();
+            const t = c ? null : this.traffic.near(cx, cz, 2.5) ?? (() => { for (const k of this.cars) { const bx = THREE.MathUtils.clamp(cx, k.posX - (k.half ?? 0), k.posX + (k.half ?? 0)); if (k.y < 1 && Math.hypot(bx - cx, k.fixedZ - cz) < 2.5) return { x: bx, z: k.fixedZ }; } return null; })();
             if (t) { const ex = cx - t.x, ez = cz - t.z, d = Math.hypot(ex, ez) || 0.01; c = { x: ex / d, z: ez / d, depth: 2.5 - d }; }
             if (!c) continue;
             if (!this.collidesAt(this.heroCarPos.x + c.x * c.depth, cy, this.heroCarPos.z + c.z * c.depth, 1.2)) {
@@ -4575,6 +4416,13 @@ export class CityWorld {
           }
         }
         if (this.impactCooldown > 0) this.impactCooldown -= clampedDt;
+        if (hit && spd0 > 5 && this.sparkWait <= 0) {
+          this.carFx.burst(new THREE.Vector3(this.heroCarPos.x + Math.sin(this.heroCarYaw) * 2.2, this.heroCarPos.y + 0.6, this.heroCarPos.z + Math.cos(this.heroCarYaw) * 2.2), Math.min(1, spd0 / 26));
+          this.addShake(Math.min(0.5, spd0 * 0.018));
+          this.springs.bump(-Math.min(0.9, spd0 * 0.03));
+          this.sparkWait = 0.35;
+        }
+        this.sparkWait -= clampedDt;
         if (hit && spd0 * 3.8 >= 30 && this.impactCooldown <= 0) {
           this.pendingImpactKmh = Math.max(this.pendingImpactKmh, spd0 * 3.8);
           this.impactCooldown = 1.5;
@@ -4586,27 +4434,54 @@ export class CityWorld {
         this.heroCarPos.y += (Math.max((yF + yB) / 2, under(0)) - 0.03 - this.heroCarPos.y) * this.ease(0.28);
         this.carPitch += (Math.atan2(yB - yF, 2.7) - this.carPitch) * this.ease(0.25);
         this.heroCarGroup.position.copy(this.heroCarPos);
-        this.heroCarGroup.rotation.set(this.carPitch + (throttle > 0 ? -1 : throttle < 0 ? 1 : 0) * 0.012, this.heroCarYaw, steer * Math.min(1, Math.abs(this.heroCarSpeed) / 24) * 0.045, 'YXZ');
+        this.heroCarGroup.rotation.set(this.carPitch, this.heroCarYaw, 0, 'YXZ');
         this.playerPos.copy(this.heroCarPos);
+        const pace = Math.abs(this.heroCarSpeed), hand = this.keys.has('Space') && pace > 4;
+        {
+          const rig = this.heroCarGroup.userData.car as CarRig;
+          const accel = (this.heroCarSpeed - wasSpeed) / Math.max(0.004, clampedDt);
+          const kerb = Math.abs(yF - this.kerbY);
+          if (kerb > 0.05 && kerb < 0.6) this.springs.bump((yF > this.kerbY ? 0.5 : -0.4) * Math.min(1, pace / 10));
+          this.kerbY = yF;
+          this.springs.update(clampedDt, (steer * Math.min(1, pace / 15) * this.heroCarSpeed) / 24 + this.carSlip * -0.06, accel / 26, Math.min(0.05, pace * 0.0016));
+          this.springs.apply(rig.shell);
+          rig.drive.uSpin.value += hand ? 0 : (this.heroCarSpeed * clampedDt) / 0.35;
+          rig.drive.uSteer.value = steer * (0.52 - Math.min(0.3, pace * 0.009));
+          rig.brakes.visible = (throttle < 0 && this.heroCarSpeed > 1) || this.keys.has('Space');
+          rig.driver.visible = true;
+          // Rubber: locked wheels, a big slide, hard braking or flooring it from a standstill
+          const launch = throttle > 0 && this.heroCarSpeed > 0.5 && this.heroCarSpeed < 8 && boost > 1 ? 0.75 : 0;
+          const skid = Math.min(1, Math.max(hand ? 0.85 : 0, (Math.abs(this.carSlip) - 1.5) * 0.3, throttle < 0 && this.heroCarSpeed > 13 ? 0.7 : 0, launch));
+          this.skid += (skid - this.skid) * this.ease(0.3);
+          const cx = Math.cos(this.heroCarYaw), sx = Math.sin(this.heroCarYaw);
+          for (const w of [0, 1] as const) {
+            const o = w ? 0.82 : -0.82;
+            this.carFx.slide(w, this.skidAt.set(this.heroCarPos.x + cx * o - sx * 1.4, this.heroCarPos.y + 0.045, this.heroCarPos.z - sx * o - cx * 1.4), this.skid, this.weatherLevel, clampedDt);
+          }
+        }
 
-        // Dynamic chase camera with speed FOV kick!
-        const targetFov = 58 + Math.min(16, Math.abs(this.heroCarSpeed) * 0.42);
-        this.camera.fov += (targetFov - this.camera.fov) * this.ease(0.1);
+        // Chase camera: low and close, swinging wide in corners and pulling back with speed. Drag to look round the car
+        const targetFov = 56 + Math.min(19, pace * 0.46);
+        this.camera.fov += (targetFov - this.camera.fov) * this.ease(0.08);
         this.camera.updateProjectionMatrix();
-
-        const behindDist = 8.2;
-        const targetCam = new THREE.Vector3(
-          this.heroCarPos.x - Math.sin(this.heroCarYaw) * behindDist,
-          this.heroCarPos.y + 2.9,
-          this.heroCarPos.z - Math.cos(this.heroCarYaw) * behindDist
-        );
+        this.lookIdle += clampedDt;
+        if (this.lookIdle > 1.6 && !this.isDragging && pace > 2) this.lookRound *= 1 - this.ease(0.05);
+        const drift = Math.atan2(this.carSlip, Math.max(8, pace)) * 0.7;
+        this.chaseYaw += Math.atan2(Math.sin(this.heroCarYaw + drift - this.chaseYaw), Math.cos(this.heroCarYaw + drift - this.chaseYaw)) * this.ease(0.105);
+        this.camYaw = this.heroCarYaw + Math.PI + this.lookRound;
+        const backDist = 6.3 + Math.min(1.5, pace * 0.04), viewYaw = this.chaseYaw + this.lookRound;
+        const targetCam = new THREE.Vector3(this.heroCarPos.x - Math.sin(viewYaw) * backDist, this.heroCarPos.y + 2.15, this.heroCarPos.z - Math.cos(viewYaw) * backDist);
         {
           const o = new THREE.Vector3(this.heroCarPos.x, this.heroCarPos.y + 1.6, this.heroCarPos.z);
           const f = this.clearView(o, targetCam.x, targetCam.y, targetCam.z);
           targetCam.lerpVectors(o, targetCam, Math.max(0.4, f));
         }
-        this.camera.position.lerp(targetCam, this.ease(0.14));
-        this.camera.lookAt(this.heroCarPos.x, this.heroCarPos.y + 1.5, this.heroCarPos.z);
+        this.camera.position.lerp(targetCam, this.ease(0.3));
+        this.camera.lookAt(this.heroCarPos.x + Math.sin(viewYaw) * 1.6, this.heroCarPos.y + 1.12, this.heroCarPos.z + Math.cos(viewYaw) * 1.6);
+        this.camera.rotateZ(-steer * Math.min(0.02, pace * 0.0007));
+        const buzz = Math.max(0, pace - 26) * 0.00012 + this.shake * 0.05;
+        if (buzz > 0) { this.camera.rotateX((Math.random() - 0.5) * buzz); this.camera.rotateY((Math.random() - 0.5) * buzz); }
+        this.shake *= 1 - this.ease(0.12);
       } else {
         // Restore normal walking FOV
         const fovTo = this.guns.aiming && this.guns.gun ? 42 : 58;
@@ -4703,6 +4578,13 @@ export class CityWorld {
 
     if (this.impTipsy > 20) this.camera.rotateZ(Math.sin(this.simTime * 0.9) * this.impTipsy * 0.0008);
     this.updateTrafficLights();
+    this.carFx.update(clampedDt, this.camera);
+    if (!this.isDriving) {
+      const rig = this.heroCarGroup.userData.car as CarRig;
+      rig.driver.visible = rig.brakes.visible = false;
+      this.springs.update(clampedDt, 0, 0, 0);
+      this.springs.apply(rig.shell);
+    }
 
     // Traffic
     const redLight = this.simTime % 20 > 14;
@@ -4712,12 +4594,14 @@ export class CityWorld {
         if (car.dir > 0 && car.posX > -42 && car.posX < -32) stop = true;
         else if (car.dir < 0 && car.posX < 46 && car.posX > 36) stop = true;
       }
-      if (car.y < 1 && Math.abs(car.fixedZ - this.focusZ) < 2.3 && (this.focusX - car.posX) * car.dir > 0 && (this.focusX - car.posX) * car.dir < 8) stop = true;
+      if (car.y < 1 && Math.abs(car.fixedZ - this.focusZ) < 2.3 && (this.focusX - car.posX) * car.dir > 0 && (this.focusX - car.posX) * car.dir < 8 + (car.half ?? 0)) stop = true;
       if (!stop) {
         car.posX += car.dir * car.speed * clampedDt;
         if (car.dir > 0 && car.posX > car.maxX) car.posX = car.minX;
         else if (car.dir < 0 && car.posX < car.minX) car.posX = car.maxX;
       }
+      const rig = car.group.userData.car as CarRig | undefined; // the bus has none
+      if (rig) rig.drive.uSpin.value = (car.posX * car.dir) / 0.35;
       car.group.position.set(car.posX, car.y, car.fixedZ);
       car.group.rotation.y = car.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
     }
@@ -4769,17 +4653,7 @@ export class CityWorld {
       dr.group.rotation.y = -a;
     }
 
-    // Fountain Water Particles
-    const posAttr = this.fountainParticles.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const arr = posAttr.array as Float32Array;
-    for (let i = 0; i < arr.length / 3; i++) {
-      this.fountainVelocities[i * 3 + 1] -= 13.5 * clampedDt;
-      arr[i * 3] += this.fountainVelocities[i * 3] * clampedDt;
-      arr[i * 3 + 1] += this.fountainVelocities[i * 3 + 1] * clampedDt;
-      arr[i * 3 + 2] += this.fountainVelocities[i * 3 + 2] * clampedDt;
-      if (arr[i * 3 + 1] < 1.7) this.resetFountainParticle(i, arr);
-    }
-    posAttr.needsUpdate = true;
+    this.cafe.update();
 
     // Per-frame extras: film grain clock, LED ticker, blinking beacons, river drift, boats
     if (this.gradePass) this.gradePass.uniforms.uTime.value = this.simTime;

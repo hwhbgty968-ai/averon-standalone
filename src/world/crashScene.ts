@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { buildTruck, carMaterial } from './cars';
+import { NOISE } from './cinematic';
 import { buildHuman, type Uniform } from './humans';
 import { startSiren, stopSiren } from '../systems/audio';
 
@@ -30,29 +32,6 @@ interface Vehicle {
 const FIRE_UNIFORM: Uniform = { jacket: '#b45309', pants: '#1f2937', hat: '#facc15', stripe: '#e5e7eb' };
 const MEDIC_UNIFORM: Uniform = { jacket: '#15803d', pants: '#1e293b', stripe: '#fbbf24' };
 
-function box(w: number, h: number, l: number, color: string, x: number, y: number, z: number, rough = 0.5, metal = 0.2): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, l), new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal }));
-  m.position.set(x, y, z);
-  m.castShadow = true;
-  return m;
-}
-
-function wheels(g: THREE.Group, w: number, zs: number[]): void {
-  const mat = new THREE.MeshStandardMaterial({ color: '#15171c', roughness: 0.85 });
-  const rim = new THREE.MeshStandardMaterial({ color: '#cfd5dd', metalness: 0.8, roughness: 0.3 });
-  for (const z of zs) {
-    for (const sx of [-1, 1]) {
-      const t = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.38, 20), mat);
-      t.rotation.z = Math.PI / 2;
-      t.position.set(sx * (w / 2 - 0.05), 0.55, z);
-      const r = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.4, 14), rim);
-      r.rotation.z = Math.PI / 2;
-      r.position.copy(t.position);
-      g.add(t, r);
-    }
-  }
-}
-
 function lightBar(g: THREE.Group, y: number, z: number): THREE.MeshBasicMaterial[] {
   const red = new THREE.MeshBasicMaterial({ color: '#ff1e1e' });
   const blue = new THREE.MeshBasicMaterial({ color: '#2a6bff' });
@@ -64,38 +43,11 @@ function lightBar(g: THREE.Group, y: number, z: number): THREE.MeshBasicMaterial
   return [red, blue];
 }
 
-function makeAmbulance(): { group: THREE.Group; lights: THREE.MeshBasicMaterial[] } {
-  const g = new THREE.Group();
-  g.add(box(2.4, 2.3, 3.8, '#f4f6f8', 0, 1.75, -0.7));
-  g.add(box(2.38, 1.5, 1.7, '#f4f6f8', 0, 1.35, 1.95));
-  g.add(box(2.1, 0.7, 0.08, '#101a2a', 0, 1.8, 2.82, 0.1, 0.8)); // windscreen
-  g.add(box(2.42, 0.3, 5.5, '#d62828', 0, 1.2, 0.2)); // stripe
-  for (const sx of [-1, 1]) {
-    g.add(box(0.06, 0.8, 0.16, '#d62828', sx * 1.21, 2.1, -0.7));
-    g.add(box(0.06, 0.16, 0.8, '#d62828', sx * 1.21, 2.1, -0.7));
-  }
-  g.add(box(2.38, 0.3, 0.2, '#2a2f38', 0, 0.45, 2.9)); // bumper
-  wheels(g, 2.4, [-1.9, 1.9]);
-  const lights = lightBar(g, 2.98, 0.3);
-  return { group: g, lights };
-}
-
-function makeFireTruck(): { group: THREE.Group; lights: THREE.MeshBasicMaterial[] } {
-  const g = new THREE.Group();
-  g.add(box(2.7, 2.4, 4.6, '#c1121f', 0, 1.8, -1.0));
-  g.add(box(2.7, 2.0, 1.9, '#c1121f', 0, 1.6, 2.2));
-  g.add(box(2.3, 0.75, 0.08, '#101a2a', 0, 2.05, 3.17, 0.1, 0.8));
-  g.add(box(2.72, 0.2, 6.2, '#f1f1f1', 0, 1.35, 0.1)); // white stripe
-  g.add(box(2.4, 0.18, 0.9, '#d9d9d9', 0, 0.5, 3.15)); // bumper
-  // ladder on the roof
-  for (const sx of [-0.45, 0.45]) g.add(box(0.1, 0.1, 5.4, '#c8ccd2', sx, 3.2, -0.6, 0.3, 0.7));
-  for (let i = 0; i < 10; i++) g.add(box(1.0, 0.06, 0.06, '#c8ccd2', 0, 3.2, -3.0 + i * 0.55, 0.3, 0.7));
-  // hose reel panel
-  g.add(box(0.06, 1.0, 1.6, '#9ca3af', 1.36, 1.8, -1.2, 0.4, 0.6));
-  g.add(box(0.06, 1.0, 1.6, '#9ca3af', -1.36, 1.8, -1.2, 0.4, 0.6));
-  wheels(g, 2.7, [-2.2, 2.0]);
-  const lights = lightBar(g, 2.78, 1.8);
-  return { group: g, lights };
+function makeTruck(kind: 'fire' | 'ambulance'): { group: THREE.Group; lights: THREE.MeshBasicMaterial[] } {
+  const g = new THREE.Group(), m = new THREE.Mesh(buildTruck(kind), carMaterial());
+  m.castShadow = m.receiveShadow = true;
+  g.add(m);
+  return { group: g, lights: lightBar(g, kind === 'fire' ? 2.83 : 2.96, kind === 'fire' ? 2.75 : 0.9) };
 }
 
 export class CrashScene {
@@ -114,70 +66,55 @@ export class CrashScene {
   readonly fireLight: THREE.PointLight;
   private flames: THREE.Mesh[] = [];
   private embers: THREE.Mesh[] = [];
-  private smoke: THREE.Mesh[] = [];
+  private smoke: THREE.Sprite[] = [];
   private smokeGroup: THREE.Group;
-  private spray: THREE.Mesh[] = [];
+  private spray: THREE.Sprite[] = [];
   private nozzle = new THREE.Vector3();
   private leaveAt = 0;
   private smokeLevel = 0;
   private smokePos = new THREE.Vector3();
   private fireTarget = new THREE.Vector3();
 
+  /** Fire, smoke and spray, which must stay out of depth-only passes. */
+  get soft(): THREE.Object3D[] { return [this.fireGroup, this.smokeGroup, ...this.spray]; }
+
   constructor(private scene: THREE.Scene, private ground: (x: number, z: number, y: number) => number, onEvent: (e: SceneEvent, kind?: string) => void) {
     this.onEvent = onEvent;
     this.fireGroup = new THREE.Group();
+    // Tongues of fire: sheets that turn to face you, torn into shape by rising noise
     const flameVert = `
-      uniform float uTime; uniform float uSeed;
-      varying vec2 vUv;
+      uniform float uSeed; uniform vec2 uSize; varying vec2 vUv;
       void main(){
         vUv = uv;
-        vec3 p = position;
-        float h = uv.y;
-        float w = sin(uTime*7.0 + uSeed*6.0 + h*6.0) * 0.18 + sin(uTime*13.0 + uSeed*3.0 + h*11.0) * 0.1;
-        p.x += w * h * 1.4;
-        p.z += cos(uTime*9.0 + uSeed*4.0 + h*7.0) * 0.16 * h * 1.4;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+        vec4 c = modelViewMatrix * vec4(0., 0., 0., 1.);
+        vec3 up = (viewMatrix * vec4(0., 1., 0., 0.)).xyz;
+        c.xyz += vec3(1., 0., 0.) * position.x * uSize.x + up * (position.y + .5) * uSize.y * length(modelMatrix[1].xyz);
+        gl_Position = projectionMatrix * c;
       }`;
     const flameFrag = `
-      uniform float uTime; uniform float uSeed; uniform float uLevel;
-      varying vec2 vUv;
-      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float noise(vec2 p){ vec2 i = floor(p); vec2 f = fract(p); f = f*f*(3.0-2.0*f);
-        return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
-      float fbm(vec2 p){ float v = 0.0; float a = 0.5; for(int i=0;i<4;i++){ v += a*noise(p); p *= 2.05; a *= 0.5; } return v; }
+      uniform float uTime, uSeed, uLevel; varying vec2 vUv;
+      ${NOISE}
+      float fb(vec2 p){ return cfN(p) * .5 + cfN(p * 2.1 + 3.) * .28 + cfN(p * 4.3 + 7.) * .15 + cfN(p * 8.9) * .07; }
       void main(){
-        float v = vUv.y;
-        float u = vUv.x * 6.2831;
-        vec2 q = vec2(cos(u)*1.3 + uSeed*9.0, sin(u)*1.3 + v*2.2 - uTime*2.6);
-        float n = fbm(q * 1.6);
-        float body = 1.0 - smoothstep(0.0, 1.0, v + (n - 0.5) * 0.9);
-        body = clamp(body * 1.35, 0.0, 1.0);
-        float heat = clamp(body * 0.95 - v * 0.6, 0.0, 1.0);
-        vec3 col = mix(vec3(0.75, 0.08, 0.0), vec3(1.0, 0.3, 0.0), smoothstep(0.0, 0.5, heat));
-        col = mix(col, vec3(1.0, 0.62, 0.08), smoothstep(0.6, 0.95, heat));
-        
-        float alpha = body * (1.0 - v * 0.55) * (0.35 + n * 0.9) * uLevel;
-        gl_FragColor = vec4(col * 0.42, clamp(alpha * 0.9, 0.0, 1.0));
+        float v = vUv.y, x = (vUv.x - .5) * 2.;
+        x += (fb(vec2(uSeed * 19., v * 1.7 - uTime * 1.9)) - .5) * 1.5 * v;
+        float n = fb(vec2(vUv.x * 3.2 + uSeed * 31., v * 2.4 - uTime * 2.7)), n2 = fb(vec2(vUv.x * 7. - uSeed * 11., v * 4.6 - uTime * 4.4));
+        float shape = 1. - smoothstep(.0, 1., abs(x) / (.82 * pow(1. - v, .62) + .02));
+        float f = shape * 1.5 + (n - .5) * 1.7 + (n2 - .5) * .8 - v * .62 - .14;
+        f *= smoothstep(0., .07, v) * smoothstep(1., .82, abs(vUv.x - .5) * 2.);
+        float a = smoothstep(.12, .5, f) * uLevel; if (a < .01) discard;
+        vec3 c = mix(vec3(.85, .07, .01), vec3(2.2, .55, .05), smoothstep(.15, .6, f));
+        c = mix(c, vec3(3.4, 1.9, .5), smoothstep(.6, 1.1, f));
+        c = mix(vec3(.05, .03, .03), c, smoothstep(.1, .34, f)); // sooty edges
+        gl_FragColor = vec4(c * (1. - v * .25), a * .8);
       }`;
-    const tongues: [number, number, number, number, number][] = [
-      // x, z, radius, height, seed
-      [0, 0, 0.95, 3.6, 0.1], [0.5, 1.2, 0.8, 3.0, 0.3], [-0.6, -1.3, 0.85, 3.2, 0.5], [0.3, -0.5, 0.7, 4.0, 0.7],
-      [-0.7, 0.8, 0.65, 2.6, 0.9], [0.8, -1.7, 0.6, 2.4, 0.2], [-0.2, 2.0, 0.6, 2.2, 0.4], [0.0, -2.0, 0.55, 2.0, 0.6],
-      [0.9, 0.3, 0.5, 2.8, 0.8], [-0.9, -0.2, 0.5, 2.5, 0.15], [0.1, 0.9, 0.45, 3.4, 0.35], [-0.3, -0.9, 0.45, 3.1, 0.55],
-    ];
-    for (const [x, z, r, h, seed] of tongues) {
-      const mat = new THREE.ShaderMaterial({
-        uniforms: { uTime: { value: 0 }, uSeed: { value: seed }, uLevel: { value: 1 } },
-        vertexShader: flameVert,
-        fragmentShader: flameFrag,
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-      });
-      const c = new THREE.Mesh(new THREE.ConeGeometry(r, h, 14, 10, true), mat);
-      c.position.set(x, 1.0 + h * 0.5, z);
-      c.userData.baseY = h * 0.5;
+    const sheet = new THREE.PlaneGeometry(1, 1);
+    for (const [x, z, w, h, seed] of [[0, 0.3, 2.6, 3.5, 0.1], [0.4, 1.3, 1.9, 2.5, 0.3], [-0.4, -1.2, 2.1, 2.7, 0.5], [0.6, -0.4, 1.4, 1.9, 0.7], [-0.6, 0.7, 1.5, 2.1, 0.9], [0.1, 1.9, 1.3, 1.5, 0.2]]) {
+      const mat = new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 }, uSeed: { value: seed }, uLevel: { value: 1 }, uSize: { value: new THREE.Vector2(w, h) } }, vertexShader: flameVert, fragmentShader: flameFrag, transparent: true, depthWrite: false });
+      const c = new THREE.Mesh(sheet, mat);
+      c.position.set(x, 0.55, z);
+      c.frustumCulled = false;
+      c.renderOrder = 5;
       c.userData.h = h;
       c.userData.seed = seed;
       this.flames.push(c);
@@ -199,19 +136,27 @@ export class CrashScene {
     scene.add(this.fireGroup);
 
     this.smokeGroup = new THREE.Group();
-    const sm = new THREE.MeshBasicMaterial({ color: '#2c2e33', transparent: true, opacity: 0.5, depthWrite: false });
-    for (let i = 0; i < 12; i++) {
-      const p = new THREE.Mesh(new THREE.SphereGeometry(0.7, 10, 8), sm.clone());
-      p.userData.phase = i / 12;
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 128;
+    const cx = cv.getContext('2d')!;
+    for (let i = 0; i < 34; i++) { // one lumpy ball of smoke
+      const a = i * 2.4, r = Math.sqrt(i) * 6.6, px = 64 + Math.cos(a) * r, py = 64 + Math.sin(a) * r, s = 13 + ((i * 7) % 13), q = cx.createRadialGradient(px, py, 0, px, py, s);
+      q.addColorStop(0, `rgba(${150 + ((i * 41) % 100)},${150 + ((i * 41) % 100)},${150 + ((i * 41) % 100)},.3)`); q.addColorStop(1, 'rgba(180,180,180,0)');
+      cx.fillStyle = q; cx.fillRect(0, 0, 128, 128);
+    }
+    const puff = new THREE.CanvasTexture(cv);
+    for (let i = 0; i < 18; i++) {
+      const p = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: '#3a3b3f', transparent: true, opacity: 0.5, depthWrite: false, rotation: i * 1.9 }));
+      p.userData.phase = i / 18;
+      p.renderOrder = 4;
       this.smoke.push(p);
       this.smokeGroup.add(p);
     }
     this.smokeGroup.visible = false;
     scene.add(this.smokeGroup);
 
-    const wm = new THREE.MeshBasicMaterial({ color: '#bfe3ff', transparent: true, opacity: 0.75, depthWrite: false });
-    for (let i = 0; i < 18; i++) {
-      const d = new THREE.Mesh(new THREE.SphereGeometry(0.13, 6, 5), wm);
+    for (let i = 0; i < 40; i++) {
+      const d = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: '#dcebf5', transparent: true, opacity: 0.55, depthWrite: false, rotation: i }));
       d.visible = false;
       this.spray.push(d);
       scene.add(d);
@@ -245,7 +190,7 @@ export class CrashScene {
       this.fireGroup.position.copy(o.pos);
     }
     const add = (kind: 'fire' | 'ambulance', target: THREE.Vector3, dir: number): void => {
-      const m = kind === 'fire' ? makeFireTruck() : makeAmbulance();
+      const m = makeTruck(kind);
       const start = target.clone().add(new THREE.Vector3(dir * 85, 0, 0));
       start.y = this.ground(start.x, start.z, o.pos.y);
       m.group.position.copy(start);
@@ -287,9 +232,9 @@ export class CrashScene {
       for (const p of this.smoke) {
         const ph = (p.userData.phase + simTime * 0.22) % 1;
         p.position.set(Math.sin(ph * 6 + p.userData.phase * 20) * 0.5 * (1 + ph), 1.2 + ph * 5.5, Math.cos(ph * 5 + p.userData.phase * 9) * 0.4);
-        const s = (0.5 + ph * 1.9) * (0.5 + lvl * 0.7);
+        const s = (1.1 + ph * 3.6) * (0.5 + lvl * 0.7);
         p.scale.setScalar(s);
-        (p.material as THREE.MeshBasicMaterial).opacity = (1 - ph) * 0.5 * Math.min(1, lvl + 0.2);
+        p.material.opacity = Math.min(1, ph * 8) * (1 - ph) * 0.75 * Math.min(1, lvl + 0.2);
       }
     }
     // Fire flicker
@@ -301,7 +246,6 @@ export class CrashScene {
         const lvl = Math.max(0.05, this.fireLevel);
         const flick = 0.9 + 0.12 * Math.sin(simTime * 9 + c.userData.seed * 17);
         c.scale.set(lvl > 0.5 ? 1 : 0.6 + lvl * 0.8, lvl * flick, lvl > 0.5 ? 1 : 0.6 + lvl * 0.8);
-        c.position.y = 1.0 + c.userData.baseY * c.scale.y;
       }
       for (const e of this.embers) {
         const ph = (e.userData.phase + simTime * 0.45) % 1;
@@ -357,6 +301,8 @@ export class CrashScene {
           dd.visible = true;
           dd.position.lerpVectors(this.nozzle, tgt, ph);
           dd.position.y += Math.sin(ph * Math.PI) * 1.1;
+          dd.scale.setScalar(0.12 + ph * ph * 1.5);
+          dd.material.opacity = 0.75 - ph * 0.45;
         });
       }
       if (this.fireLevel <= 0 && !this.fireOutSent) {

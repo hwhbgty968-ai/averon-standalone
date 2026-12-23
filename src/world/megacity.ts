@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CITY_CELLS, CORE, LINES, ROAD_W, WORLD_BOUNDS, type ArchId, type Cell } from '../systems/cityPlan';
+import { addAsphalt } from './asphalt';
 import { createSkyscraperFacadeTextures, createStreetTextures, type FacadeStyle } from './textures';
 import { WORLD_FX, addSurfaceDetail, addTowerGlass, addWindowScatter, createWaterMaterial, createWaterNormalTexture } from './cinematic';
-import { Streetscape, buildBusGeometry, buildCarGeometry } from './streetscape';
+import { CarFleet, buildTruck, carMaterial } from './cars';
+import { Streetscape } from './streetscape';
 import { LeafCards, seeded } from './foliage';
 import type { Solids } from './solids';
 import { XS, ZS, isJunction, signal } from '../systems/services';
@@ -729,8 +731,8 @@ const B: Record<ArchId, Builder> = {
 
 export interface Traffic {
   /** Moving car close to a point, if any. */
-  near: (x: number, z: number, r: number, carsOnly?: boolean) => { x: number; z: number; ry: number; color: string } | null;
-  take: (x: number, z: number, r: number) => { x: number; z: number; ry: number; color: string } | null;
+  near: (x: number, z: number, r: number, carsOnly?: boolean) => { x: number; z: number; ry: number; color: string; suv?: boolean } | null;
+  take: (x: number, z: number, r: number) => { x: number; z: number; ry: number; color: string; suv?: boolean } | null;
   /** Something to brake for (the player, or the car they are in). */
   obstacle: { x: number; z: number };
   /** The clock the signals run on. */
@@ -791,9 +793,12 @@ export function buildMegaCity(
 
   // Roads and lane dashes and street lamps, outside the old core
   const st = createStreetTextures();
-  const roadMat = new THREE.MeshStandardMaterial({ map: st.map, roughnessMap: st.roughnessMap, bumpMap: st.map, bumpScale: 0.6, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const roadMat = new THREE.MeshStandardMaterial({ map: st.map, roughnessMap: st.roughnessMap, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   const plainMat = new THREE.MeshStandardMaterial({ map: st.plain, roughnessMap: st.roughnessMap, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
   const paintMat = new THREE.MeshStandardMaterial({ color: '#dcdcd6', roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -8 });
+  addAsphalt(roadMat);
+  addAsphalt(plainMat);
+  addAsphalt(paintMat, { manholes: false });
   const roads: THREE.BufferGeometry[] = [];
   const junctions: THREE.BufferGeometry[] = [];
   const stripes: THREE.BufferGeometry[] = [];
@@ -894,14 +899,11 @@ export function buildMegaCity(
   }
 
   // Ambient traffic on the outer roads (instanced, cosmetic)
-  const car = buildCarGeometry('sedan');
   const COUNT = 260;
-  const cars = new THREE.InstancedMesh(car.body, new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.5 }), COUNT);
-  const lightMat = new THREE.MeshBasicMaterial({ vertexColors: true });
-  const carLights = new THREE.InstancedMesh(car.lights, lightMat, COUNT);
-  carLights.frustumCulled = false;
-  scene.add(carLights);
-  const palette = ['#c0392b', '#2c3e50', '#f1f5f9', '#d4ac0d', '#1f618d', '#4a4f59', '#1e8449'];
+  const fleet = new CarFleet(scene, COUNT);
+  const palette = ['#8f1d1a', '#1d2b3a', '#eceff1', '#8d9196', '#123f63', '#33373d', '#0f1114', '#c9b28a', '#17483a'];
+  const paints = palette.map((h) => new THREE.Color(h));
+  const suv = (i: number): boolean => i % 5 === 1 || i % 5 === 3;
   type Lane = { vertical: boolean; fixed: number; t: number; speed: number; len0: number; len1: number; v: number; x: number; z: number; ry: number; kind: 0 | 1 | 2; g: number; dir: number; line: number; ix: number; iz: number };
   const lanes: Lane[] = [];
   let seed = 77;
@@ -918,10 +920,7 @@ export function buildMegaCity(
     const len0 = vertical ? minZ + 20 : minX + 20;
     const len1 = vertical ? (line > CORE.x0 && line < CORE.x1 ? north - 10 : 60) : maxX - 20;
     lanes.push({ vertical, fixed: line + laneOffset, t: len0 + rr() * (len1 - len0), speed: dir * (14 + rr() * 12), len0, len1, v: 1, x: 1e6, z: 1e6, ry: 0, kind: i % 13 === 5 ? 1 : i % 9 === 4 ? 2 : 0, g: 0, dir, line, ix: vertical ? XS.indexOf(line) : -1, iz: vertical ? -1 : ZS.indexOf(line) });
-    cars.setColorAt(i, C(palette[i % palette.length]));
   }
-  cars.frustumCulled = false;
-  scene.add(cars);
   // Who is behind whom: each lane keeps its own running order
   const byLane = new Map<string, Lane[]>();
   for (const l of lanes) {
@@ -931,7 +930,7 @@ export function buildMegaCity(
     byLane.get(k)!.push(l);
   }
   const big = [0, 1].map((k) => {
-    const m = new THREE.InstancedMesh(buildBusGeometry(k === 0), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, metalness: 0.2 }), COUNT);
+    const m = new THREE.InstancedMesh(buildTruck(k === 0 ? 'bus' : 'van'), carMaterial(), COUNT);
     m.frustumCulled = false;
     m.count = 0;
     scene.add(m);
@@ -947,7 +946,7 @@ export function buildMegaCity(
     lanes.forEach((l, i) => { if (skipBig && l.kind) return; const q = (l.x - x) ** 2 + (l.z - z) ** 2; if (q < bd) { bd = q; best = i; } });
     return best;
   };
-  const describe = (i: number) => ({ x: lanes[i].x, z: lanes[i].z, ry: lanes[i].ry, color: palette[i % palette.length] });
+  const describe = (i: number) => ({ x: lanes[i].x, z: lanes[i].z, ry: lanes[i].ry, color: palette[i % palette.length], suv: suv(i) });
   const traffic: Traffic = {
     near: (x, z, r, cars) => { const i = nearest(x, z, r, cars); return i < 0 ? null : describe(i); },
     take: (x, z, r) => {
@@ -965,7 +964,7 @@ export function buildMegaCity(
     for (const v of veg) v.m.visible = Math.hypot(v.x - px, v.z - pz) < 850;
     for (const v of leafy) v.m.visible = Math.hypot(v.x - px, v.z - pz) < v.r + 130; // single leaves only read up close; the solid crowns carry the distance
     street.update(dt, px, pz, WORLD_FX.uNight.value);
-    lightMat.color.setScalar(0.55 + WORLD_FX.uNight.value * 5);
+    fleet.lampMat.color.setScalar(0.55 + WORLD_FX.uNight.value * 5);
     roadMat.roughness = plainMat.roughness = 1 - WORLD_FX.uWet.value * 0.72;
     time += dt;
     for (const ls of byLane.values()) { // distance to the car in front
@@ -973,6 +972,7 @@ export function buildMegaCity(
       ls.sort((a, b) => (b.t - a.t) * d);
       for (let k = 0; k < ls.length; k++) ls[k].g = k === 0 ? 99 : (ls[k - 1].t - ls[k].t) * d - (LEN[ls[k].kind] + LEN[ls[k - 1].kind]) / 2 - 2.2;
     }
+    fleet.begin();
     let nb = 0;
     let nv = 0;
     for (let i = 0; i < COUNT; i++) {
@@ -1016,17 +1016,12 @@ export function buildMegaCity(
       dummy.updateMatrix();
       if (l.kind) {
         if (dummy.position.y > -1) { if (l.kind === 1) big[0].setMatrixAt(nb++, dummy.matrix); else big[1].setMatrixAt(nv++, dummy.matrix); }
-        dummy.position.y = -50;
-        dummy.updateMatrix();
-      }
-      cars.setMatrixAt(i, dummy.matrix);
-      carLights.setMatrixAt(i, dummy.matrix);
+      } else if (dummy.position.y > -1) fleet.add(suv(i) ? 'suv' : 'sedan', dummy.matrix, paints[i % paints.length], Math.hypot(x - px, z - pz));
     }
     big[0].count = nb;
     big[1].count = nv;
     big[0].instanceMatrix.needsUpdate = big[1].instanceMatrix.needsUpdate = true;
-    cars.instanceMatrix.needsUpdate = true;
-    carLights.instanceMatrix.needsUpdate = true;
+    fleet.end();
   };
   return { rects, update, street, traffic };
 }

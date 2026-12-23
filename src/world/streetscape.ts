@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CITY_CELLS, type Cell } from '../systems/cityPlan';
+import { buildCar, carMaterial } from './cars';
 import { WORLD_FX } from './cinematic';
 import { ELBOW, HIP, KNEE, SHOULDER, buildHuman, crowdGeometry, crowdLook, type Human } from './humans';
 
@@ -12,70 +13,6 @@ const tint = (g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry => {
   g.setAttribute('color', new THREE.BufferAttribute(a, 3));
   return g;
 };
-
-/** Loft a car body from cross-sections so it has tumblehome and rounded shoulders instead of box sides. */
-function loftBody(sections: [number, number, number, number][], y0: number): THREE.BufferGeometry {
-  // section: z, beltY, halfWidth, noseTuck
-  const ring = 9;
-  const pos: number[] = [];
-  const idx: number[] = [];
-  for (const [z, top, hw] of sections) {
-    const pts: [number, number][] = [[-hw * 0.9, y0], [-hw, y0 + 0.16], [-hw, top - 0.2], [-hw * 0.95, top - 0.05], [0, top + 0.02], [hw * 0.95, top - 0.05], [hw, top - 0.2], [hw, y0 + 0.16], [hw * 0.9, y0]];
-    for (const [x, y] of pts) pos.push(x, y, z);
-  }
-  for (let s = 0; s < sections.length - 1; s++) for (let i = 0; i < ring; i++) {
-    const a = s * ring + i, b = s * ring + ((i + 1) % ring), c = a + ring, d = b + ring;
-    idx.push(a, c, b, b, c, d);
-  }
-  const last = (sections.length - 1) * ring;
-  for (let i = 1; i < ring - 1; i++) { idx.push(0, i, i + 1); idx.push(last, last + i + 1, last + i); }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals(); // shared vertices give smooth, curved-looking panels
-  return g.toNonIndexed();
-}
-
-/** Whole car as one mesh. White areas take the instance paint colour; dark areas stay glass, rubber and trim. */
-export function buildCarGeometry(kind: 'sedan' | 'suv'): { body: THREE.BufferGeometry; lights: THREE.BufferGeometry } {
-  const suv = kind === 'suv';
-  const belt = suv ? 1.12 : 0.92;
-  const roof = suv ? 1.84 : 1.42;
-  const parts: THREE.BufferGeometry[] = [];
-  parts.push(tint(loftBody([[-2.3, belt - 0.22, 0.8], [-2.18, belt - 0.02, 0.92], [-1.3, belt, 0.96], [1.12, belt, 0.96], [1.7, belt - 0.12, 0.93], [2.2, belt - 0.24, 0.84], [2.32, belt - 0.4, 0.72]] as unknown as [number, number, number, number][], 0.24), '#ffffff'));
-  const cab = (hw0: number, hw1: number, y0: number, y1: number, zs: number[], hex: string): void => {
-    const [rb, rt, ft, fb] = zs;
-    const v = [[-hw0, y0, rb], [hw0, y0, rb], [hw0, y0, fb], [-hw0, y0, fb], [-hw1, y1, rt], [hw1, y1, rt], [hw1, y1, ft], [-hw1, y1, ft]];
-    const f = [[0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0], [4, 7, 6, 5]];
-    const p: number[] = [];
-    for (const q of f) for (const i of [0, 1, 2, 0, 2, 3]) p.push(...v[q[i]]);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-    g.computeVertexNormals();
-    parts.push(tint(g, hex));
-  };
-  const zs = suv ? [-2.1, -1.8, 0.35, 1.05] : [-1.75, -0.95, 0.15, 1.05];
-  cab(0.86, 0.68, belt - 0.04, roof - 0.05, zs, '#07090c');
-  cab(0.7, 0.66, roof - 0.07, roof, [zs[1] - 0.06, zs[1], zs[2], zs[2] + 0.08], '#ffffff');
-  const add = (g: THREE.BufferGeometry, hex: string): void => {
-    const n = g.index ? g.toNonIndexed() : g;
-    n.deleteAttribute('uv');
-    parts.push(tint(n, hex));
-  };
-  for (const sx of [-0.8, 0.8]) for (const z of [-1.42, 1.42]) {
-    const r = suv ? 0.4 : 0.34;
-    const w = new THREE.CylinderGeometry(r, r, 0.26, 12); w.rotateZ(Math.PI / 2); w.translate(sx * 1.06, r, z); add(w, '#0a0a0b');
-    const h = new THREE.CylinderGeometry(r * 0.62, r * 0.62, 0.28, 8); h.rotateZ(Math.PI / 2); h.translate(sx * 1.06, r, z); add(h, '#8d9298');
-  }
-  for (const sx of [-1, 1]) { const mir = new THREE.BoxGeometry(0.2, 0.13, 0.12); mir.translate(sx * 1.02, belt + 0.06, 0.78); add(mir, '#ffffff'); }
-  const gr = new THREE.BoxGeometry(1.15, 0.2, 0.06); gr.translate(0, 0.42, 2.3); add(gr, '#0b0c0e');
-  const li: THREE.BufferGeometry[] = [];
-  for (const sx of [-0.56, 0.56]) {
-    const f = new THREE.BoxGeometry(0.38, 0.1, 0.06); f.translate(sx, belt - 0.32, 2.27); li.push(tint(f, '#fff4dc'));
-    const b = new THREE.BoxGeometry(0.42, 0.1, 0.05); b.translate(sx, belt - 0.26, -2.3); li.push(tint(b, '#ff1420'));
-  }
-  return { body: mergeGeometries(parts, false)!, lights: mergeGeometries(li, false)! };
-}
 
 /**
  * People step around you instead of walking through you. Returns how far to the right (metres) somebody at (x, z)
@@ -91,21 +28,17 @@ export function sideStep(x: number, z: number, hx: number, hz: number, px: numbe
   return now + Math.max(-2.4 * dt, Math.min(2.4 * dt, want - now));
 }
 
-/** City bus (long, glazed) or delivery van. */
-export function buildBusGeometry(bus: boolean): THREE.BufferGeometry {
-  const L = bus ? 11 : 6.2, W = bus ? 2.5 : 2.1, H = bus ? 3.05 : 2.6;
-  const out: THREE.BufferGeometry[] = [];
-  const b = (w: number, h: number, d: number, x: number, y: number, z: number, hex: string): void => { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); g.deleteAttribute('uv'); out.push(tint(g, hex)); };
-  const body = bus ? '#e9e4da' : '#f1f1ee', trim = bus ? '#c8323f' : '#2d6f8e';
-  b(W, H - 0.5, L, 0, 0.45 + (H - 0.5) / 2, 0, body);
-  b(W + 0.02, 0.5, L + 0.02, 0, 0.95, 0, trim);
-  if (bus) { b(W + 0.03, 0.95, L - 1.1, 0, 2.1, -0.1, '#14191f'); for (let i = 0; i < 6; i++) b(W + 0.05, 0.98, 0.09, 0, 2.1, -4.4 + i * 1.72, body); }
-  else b(W + 0.03, 0.7, 1.1, 0, 1.9, L / 2 - 1.1, '#14191f');
-  b(W - 0.25, bus ? 1.3 : 0.8, 0.05, 0, bus ? 1.95 : 1.9, L / 2 + 0.01, '#14191f');
-  b(1.5, 0.28, 0.05, 0, H - 0.22, L / 2 + 0.02, bus ? '#ffb648' : trim);
-  for (const x of [-W / 2 + 0.35, W / 2 - 0.35]) { b(0.36, 0.18, 0.05, x, 0.75, L / 2 + 0.03, '#fff6dd'); b(0.3, 0.3, 0.05, x, 0.9, -L / 2 - 0.02, '#c01824'); }
-  for (const z of [L * 0.3, -L * 0.3]) for (const x of [-W / 2 + 0.14, W / 2 - 0.14]) { const g = new THREE.CylinderGeometry(0.46, 0.46, 0.3, 12); g.rotateZ(Math.PI / 2); g.translate(x, 0.46, z); g.deleteAttribute('uv'); out.push(tint(g, '#0c0c0e')); }
-  return mergeGeometries(out, false)!;
+/** A square of lamplight that steps down off the kerb: pavement up to `kerb`, then road. */
+function glowOnGround(size: number, mid: number, kerb: number, road: number, pavement: number): THREE.BufferGeometry {
+  const h = size / 2, p: number[] = [], uv: number[] = [];
+  for (const [a, b, y] of [[mid - h, kerb, pavement], [kerb, mid + h, road]]) {
+    for (const [x, z] of [[-h, a], [-h, b], [h, a], [h, a], [-h, b], [h, b]]) { p.push(x, y, z); uv.push(x / size + 0.5, (z - mid) / size + 0.5); }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(p.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  return g;
 }
 
 /** Bench, bin and planter: one piece of street furniture. */
@@ -208,7 +141,7 @@ export class Streetscape {
         for (let i = 0; i <= n; i++) {
           const t = 3 + ((len - 6) * i) / n;
           const x = sx + ax * t, z = sz + az * t;
-          if (i % 3 === 1) this.put('lamp', { x, z, ry: face, s: 1, c: 0 });
+          if (i % 3 === 1) this.put('lamp', { x, z, ry: face + Math.PI, s: 1, c: 0 }); // arm out over the road
           else if (palmy || r() < 0.3) this.put('palm', { x: x + (r() - 0.5) * 0.3, z, ry: r() * 6.28, s: 0.8 + r() * 0.5, c: 0 });
           if (i < n && i % 2 === 0 && c.district !== 'harbor' && r() < 0.55) this.put('furn', { x: x + ax * 6.2, z: z + az * 6.2, ry: face + Math.PI, s: 1, c: 0 });
           if (i < n && t > 5 && t < len - 10 && r() < (c.district === 'wild' ? 0.14 : 0.42)) {
@@ -252,15 +185,18 @@ export class Streetscape {
     cv.width = cv.height = 128;
     const x = cv.getContext('2d')!;
     const g = x.createRadialGradient(64, 64, 2, 64, 64, 64);
-    g.addColorStop(0, 'rgba(255,196,120,0.95)'); g.addColorStop(0.35, 'rgba(255,170,90,0.42)'); g.addColorStop(1, 'rgba(255,150,70,0)');
+    g.addColorStop(0, 'rgba(255,214,164,0.95)'); g.addColorStop(0.35, 'rgba(255,194,132,0.42)'); g.addColorStop(1, 'rgba(255,176,108,0)');
     x.fillStyle = g; x.fillRect(0, 0, 128, 128);
     const pt = new THREE.CanvasTexture(cv);
     pt.colorSpace = THREE.SRGBColorSpace;
     this.poolMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 1.45, 0.95), map: pt, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8, fog: false });
-    this.mk('pool', new THREE.PlaneGeometry(17, 17).rotateX(-Math.PI / 2).translate(0, 0.37, 3), this.poolMat, 620, false).receiveShadow = false;
+    this.mk('pool', glowOnGround(17, 3, 1.42, 0.085, 0.19), this.poolMat, 620, false).receiveShadow = false;
 
-    const carMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.6, side: THREE.DoubleSide });
-    for (const k of ['sedan', 'suv'] as const) this.mk(k, buildCarGeometry(k).body, carMat, 420, true);
+    const carMat = carMaterial();
+    for (const k of ['sedan', 'suv'] as const) {
+      this.mk(k, buildCar(k).body, carMat, 60, true);
+      this.mk(`${k}Far`, buildCar(k, 'plain', true).body, carMat, 420, false);
+    }
     this.mk('furn', buildFurniture(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }), 260, true);
     this.buildPeople(r);
   }
@@ -273,8 +209,8 @@ export class Streetscape {
 
   /** Pools of light under lamps that are not part of the street grid. */
   public addPools(at: [number, number][]): void {
-    const im = new THREE.InstancedMesh(new THREE.PlaneGeometry(19, 19).rotateX(-Math.PI / 2), this.poolMat, at.length);
-    at.forEach(([x, z], i) => im.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, 0.36, z)));
+    const im = new THREE.InstancedMesh(glowOnGround(19, 0, -1.1, 0.03, 0.335), this.poolMat, at.length);
+    at.forEach(([x, z], i) => im.setMatrixAt(i, new THREE.Matrix4().makeRotationY(z > 0 ? Math.PI : 0).setPosition(x, 0, z))); // +z is the road side
     im.frustumCulled = false; im.userData.solid = false; im.renderOrder = 1;
     this.scene.add(im);
     this.extraPools = im;
@@ -348,7 +284,7 @@ export class Streetscape {
 
   private rebuild(px: number, pz: number): void {
     const R = 430;
-    const counts: Record<string, number> = { trunk: 0, crown: 0, pole: 0, head: 0, pool: 0, sedan: 0, suv: 0, furn: 0 };
+    const counts: Record<string, number> = { trunk: 0, crown: 0, pole: 0, head: 0, pool: 0, sedan: 0, suv: 0, sedanFar: 0, suvFar: 0, furn: 0 };
     const d = this.dummy;
     const col = new THREE.Color();
     const list: Record<SpotKind, [number, Spot][]> = { palm: [], lamp: [], sedan: [], suv: [], furn: [] };
@@ -374,11 +310,11 @@ export class Streetscape {
       list[k].sort((a, b) => a[0] - b[0]);
       const nr = list[k].filter((e) => e[0] < 150 * 150).length;
       for (const m of k === 'palm' ? ['trunk', 'crown'] : k === 'lamp' ? ['pole'] : [k]) this.nearCount[m] = nr;
-      for (const [, s] of list[k]) {
+      for (const [q, s] of list[k]) {
         if (k === 'palm') { place('trunk', s, 0.15); place('crown', s, 0.15); }
         else if (k === 'lamp') { place('pole', s, 0.15); place('head', s, 0.15); place('pool', s, 0); }
         else if (k === 'furn') place('furn', s, 0.17);
-        else { const n = place(k, s, 0.07); if (n >= 0) this.meshes[k].setColorAt(n, col.set(PAINT[s.c])); }
+        else { const g = q < 75 * 75 ? k : `${k}Far`, n = place(g, s, 0.02); if (n >= 0) this.meshes[g].setColorAt(n, col.set(PAINT[s.c])); }
       }
     }
     for (const k of Object.keys(counts)) {
@@ -491,7 +427,7 @@ export class Streetscape {
       this.rebuild(px, pz);
     }
     const on = Math.min(1, Math.max(0, night * 1.6));
-    this.poolMat.opacity = on * 0.62;
+    this.poolMat.opacity = on * 0.2;
     this.meshes.pool.visible = on > 0.01;
     this.lampMat.color.setRGB(0.35 + on * 5, 0.33 + on * 3.4, 0.3 + on * 1.7);
     const d = this.dummy;

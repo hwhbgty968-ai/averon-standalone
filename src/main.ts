@@ -321,7 +321,8 @@ function animate(now: number): void {
   {
     const m = world.getMinimapState();
     const motor = m.afloat === 'ferry' ? 0.22 : m.afloat && store.myBoat !== 'sail' ? 0.06 + Math.min(0.75, m.knots / 60) : null;
-    setEngine(m.driving ? Math.min(1, m.speedKmh / 130) : m.flying && world.air.mine ? 0.25 + world.air.mine.f.thr * 0.75 : motor);
+    if (m.driving) setEngine(Math.min(1, m.speedKmh / 130), world.pedal, world.tyreSqueal);
+    else setEngine(m.flying && world.air.mine ? 0.25 + world.air.mine.f.thr * 0.75 : motor, 0.5, 0, false);
   }
   ui.updateWorldHud();
 }

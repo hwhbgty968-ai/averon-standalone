@@ -6,6 +6,7 @@ import {
   type ContractId, type CrimeKind, type Pt,
 } from '../systems/crime';
 import { ShotFx, aimPose, buildGun } from './gunplay';
+import type { CarRig } from './carFx';
 import { buildHuman, fist, type Human, type Uniform } from './humans';
 
 /** What the crime layer needs from the city. */
@@ -763,6 +764,10 @@ export class CrimeWorld {
     c.lights[1].color.setRGB(0.05, 0.1, on ? 0.25 : 7);
     c.group.position.set(c.x, 0.05, c.z);
     c.group.rotation.y = c.yaw;
+    {
+      const rig = c.group.userData.car as CarRig | undefined;
+      if (rig) { rig.driver.visible = !c.out; rig.drive.uSpin.value += (c.speed * dt) / 0.35; rig.brakes.visible = c.speed < 0.5; }
+    }
   }
 
   /** While searching, units sweep random streets around the last sighting, wider as time passes. */

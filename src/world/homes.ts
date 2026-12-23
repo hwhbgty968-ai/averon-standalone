@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { addAsphalt } from './asphalt';
 import { LeafCards, seeded } from './foliage';
 import { HOME_SITES, type HomeSite } from '../systems/places';
 import { HOUSING } from '../systems/catalogs';
@@ -160,7 +161,8 @@ export class HomesDistrict {
 
   public build(): void {
     // Streets
-    const asphalt = M('#2a2e37', 0.95);
+    const asphalt = M('#4a4b4e', 0.95);
+    addAsphalt(asphalt);
     const north = new THREE.Mesh(new THREE.PlaneGeometry(380, 8), asphalt);
     north.rotation.x = -Math.PI / 2;
     north.position.set(-40, 0.06, -262);

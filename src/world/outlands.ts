@@ -6,7 +6,8 @@ import { NOISE } from './cinematic';
 import { buildHuman, fist, type Human } from './humans';
 import { buildPlane } from './planes';
 import type { Solids } from './solids';
-import { buildCarGeometry } from './streetscape';
+import { addAsphalt } from './asphalt';
+import { CarFleet } from './cars';
 import { createSignTexture } from './textures';
 
 export interface OutlandsHost {
@@ -53,13 +54,10 @@ function landMaterial(): THREE.MeshStandardMaterial {
 function asphalt(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256; c.height = 512;
-  const g = c.getContext('2d')!, r = seeded(91);
+  const g = c.getContext('2d')!;
   g.fillStyle = '#4b4c4f';
   g.fillRect(0, 0, 256, 512);
-  for (let i = 0; i < 9000; i++) { const v = 58 + r() * 42; g.fillStyle = `rgba(${v},${v},${v + 3},.4)`; g.fillRect(r() * 256, r() * 512, 1.6, 1.6); }
   for (const x of [52, 92, 164, 204]) { const q = g.createLinearGradient(x - 16, 0, x + 16, 0); q.addColorStop(0, 'rgba(25,25,28,0)'); q.addColorStop(0.5, 'rgba(25,25,28,.28)'); q.addColorStop(1, 'rgba(25,25,28,0)'); g.fillStyle = q; g.fillRect(x - 16, 0, 32, 512); }
-  g.strokeStyle = 'rgba(28,28,30,.4)';
-  for (let i = 0; i < 7; i++) { g.lineWidth = 0.7; g.beginPath(); let x = r() * 256, y = r() * 512; g.moveTo(x, y); for (let k = 0; k < 9; k++) { x += (r() - 0.5) * 12; y += (r() - 0.2) * 12; g.lineTo(x, y); } g.stroke(); }
   g.fillStyle = '#e3e1d6';
   g.fillRect(12, 0, 5, 512); g.fillRect(239, 0, 5, 512);
   g.fillStyle = '#d9a92c';
@@ -102,8 +100,8 @@ export class Outlands {
   private lit: THREE.BufferGeometry[] = [];
   private glow = new THREE.MeshStandardMaterial({ color: '#1a2128', roughness: 0.12, metalness: 0.4, emissive: '#ffc27a', emissiveIntensity: 0 });
   private cars: { path: RoadPt[]; len: number; s: number; dir: 1 | -1; v: number; top: number; x: number; z: number; ry: number; color: string }[] = [];
-  private carMesh!: THREE.InstancedMesh;
-  private carLamp!: THREE.InstancedMesh;
+  private fleet!: CarFleet;
+  private paints: THREE.Color[] = [];
   private dish!: THREE.Object3D;
   private sock!: THREE.Object3D;
   private pumpjacks: THREE.Object3D[] = [];
@@ -157,10 +155,10 @@ export class Outlands {
     return best;
   }
   /** Somebody else's car, and they are not getting it back. */
-  take(x: number, z: number, r: number): { x: number; z: number; ry: number; color: string } | null {
+  take(x: number, z: number, r: number): { x: number; z: number; ry: number; color: string; suv: boolean } | null {
     const c = this.near(x, z, r) as (typeof this.cars)[number] | null;
     if (!c) return null;
-    const out = { x: c.x, z: c.z, ry: c.ry, color: c.color };
+    const out = { x: c.x, z: c.z, ry: c.ry, color: c.color, suv: this.cars.indexOf(c) % 3 === 1 };
     c.s = c.s > c.len / 2 ? 0 : c.len;
     c.x = c.z = 1e6;
     return out;
@@ -211,6 +209,7 @@ export class Outlands {
 
   private roads(): void {
     const tar = new THREE.MeshStandardMaterial({ map: asphalt(), roughness: 0.93, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+    addAsphalt(tar, { manholes: false });
     const gravel = new THREE.MeshStandardMaterial({ color: '#8d7f6b', roughness: 1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 });
     const k = new Kit(this.host.solids);
     for (const r of ROADS) {
@@ -635,17 +634,14 @@ export class Outlands {
   }
 
   private traffic(): void {
-    const g = buildCarGeometry('sedan'), pal = ['#7d3a2c', '#dfe3e2', '#2f4a5e', '#8a7a4c', '#3f4a40', '#b9bcbf'], r = seeded(5);
+    const pal = ['#7d3a2c', '#dfe3e2', '#2f4a5e', '#8a7a4c', '#3f4a40', '#b9bcbf'], r = seeded(5);
     const routes = [['north', 'west'], ['north', 'east']].map((ids) => ids.flatMap((id, i) => ROADS.find((q) => q.id === id)!.path.slice(i ? 1 : 3)));
     for (let i = 0; i < 26; i++) {
       const path = routes[i % 2], len = path.length - 1;
       this.cars.push({ path, len, s: r() * len, dir: i % 4 < 2 ? 1 : -1, v: 1, top: 17 + r() * 8, x: 1e6, z: 1e6, ry: 0, color: pal[i % pal.length] });
     }
-    this.carMesh = new THREE.InstancedMesh(g.body, new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.08 }), this.cars.length);
-    this.carLamp = new THREE.InstancedMesh(g.lights, new THREE.MeshBasicMaterial({ vertexColors: true }), this.cars.length);
-    this.cars.forEach((c, i) => this.carMesh.setColorAt(i, col(c.color)));
-    for (const m of [this.carMesh, this.carLamp]) { m.frustumCulled = false; this.root.add(m); }
-    this.carMesh.castShadow = true;
+    this.fleet = new CarFleet(this.root, this.cars.length);
+    this.paints = this.cars.map((c) => col(c.color));
     const panes = new THREE.Mesh(mergeGeometries(this.lit)!, this.glow);
     this.root.add(panes);
     this.far.push({ o: panes, x: 0, z: -3000, r: 1500, see: 900 });
@@ -662,7 +658,7 @@ export class Outlands {
     for (const f of this.far) f.o.visible = Math.hypot(f.x - cam.x, f.z - cam.z) - f.r < f.see;
     if (this.stray.taken) this.stray.g.visible = false;
     this.glow.emissiveIntensity = night * 1.5;
-    (this.carLamp.material as THREE.MeshBasicMaterial).color.setScalar(0.55 + night * 5);
+    this.fleet.lampMat.color.setScalar(0.55 + night * 5);
     this.dish.rotation.y += dt * 1.1;
     this.sock.rotation.set(0.18 + Math.sin(this.time * 2.1) * 0.06, 0.5 + Math.sin(this.time * 0.7) * 0.25, 0, 'YXZ');
     this.pumpjacks.forEach((p, i) => { p.rotation.x = Math.sin(this.time * 0.9 + i * 2) * 0.24; });
@@ -678,6 +674,7 @@ export class Outlands {
       fist(p.h.leftArm, 0.35); fist(p.h.rightArm, 0.35);
     }
     const D = this.dummy;
+    this.fleet.begin();
     this.cars.forEach((c, i) => {
       const n = Math.max(0, Math.min(c.len - 1, Math.floor(c.s))), a = c.path[n], b = c.path[n + 1], t = c.s - n, L = Math.hypot(b.x - a.x, b.z - a.z) || 1, ux = (b.x - a.x) / L, uz = (b.z - a.z) / L;
       const x = a.x + (b.x - a.x) * t - uz * c.dir * 2.7, z = a.z + (b.z - a.z) * t + ux * c.dir * 2.7;
@@ -696,8 +693,8 @@ export class Outlands {
       D.position.set(x, far ? -200 : a.y + (b.y - a.y) * t + 0.06, z);
       D.rotation.set(-Math.atan2((b.y - a.y) * c.dir, L), c.ry, 0, 'YXZ');
       D.updateMatrix();
-      this.carMesh.setMatrixAt(i, D.matrix); this.carLamp.setMatrixAt(i, D.matrix);
+      if (!far) this.fleet.add(i % 3 === 1 ? 'suv' : 'sedan', D.matrix, this.paints[i], Math.hypot(x - cam.x, z - cam.z));
     });
-    this.carMesh.instanceMatrix.needsUpdate = this.carLamp.instanceMatrix.needsUpdate = true;
+    this.fleet.end();
   }
 }

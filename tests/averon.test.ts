@@ -3,7 +3,7 @@ import { computeBuyTotal, computeMaxSharesForBudget, computeSellProceeds } from 
 import { CITY_CELLS, CORE, cellAt } from '../src/systems/cityPlan';
 import { LuminosityHighPassShader } from 'three/examples/jsm/shaders/LuminosityHighPassShader.js';
 import { capBloomInput, timeOfDay } from '../src/world/cinematic';
-import { buildCarGeometry } from '../src/world/streetscape';
+import { buildCar, buildTruck } from '../src/world/cars';
 import { CONTRACTS, WantedLevel, fenceCut, kerb, payFor, pickCell, roadRoute } from '../src/systems/crime';
 import { RIVALS, undercroftDoor, undercroftOpen } from '../src/systems/crime';
 import { PROOFS, answer, coolCase, defend, evidence, isSerious, newCase, newInterview, openTrial, recordCrime, sentence, verdictOf, vote } from '../src/systems/justice';
@@ -408,11 +408,23 @@ describe('AVERON city life: venues & consequences', () => {
   });
 
   it('car meshes are valid and stand on the road', () => {
-    for (const k of ['sedan', 'suv'] as const) {
-      const g = buildCarGeometry(k).body;
+    for (const k of ['sedan', 'suv', 'sport'] as const) for (const far of [false, true]) {
+      const g = buildCar(k, 'plain', far).body;
+      expect(g.getAttribute('position').count / 3).toBeLessThan(far ? 1300 : 9500);
       g.computeBoundingBox();
       expect(g.boundingBox!.min.y).toBeGreaterThan(-0.02);
       expect(g.boundingBox!.max.y).toBeLessThan(2);
+      expect(Array.from(g.getAttribute('position').array).every(Number.isFinite)).toBe(true);
+    }
+  });
+
+  it('buses, vans and emergency vehicles are valid and stand on the road', () => {
+    for (const k of ['bus', 'van', 'ambulance', 'fire'] as const) {
+      const g = buildTruck(k);
+      g.computeBoundingBox();
+      expect(g.boundingBox!.min.y).toBeGreaterThan(-0.02);
+      expect(g.boundingBox!.max.y).toBeLessThan(3.6);
+      expect(g.getAttribute('position').count / 3).toBeLessThan(6000);
       expect(Array.from(g.getAttribute('position').array).every(Number.isFinite)).toBe(true);
     }
   });

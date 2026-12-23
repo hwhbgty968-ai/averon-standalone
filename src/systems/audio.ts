@@ -267,27 +267,66 @@ export function setIndoors(indoors: boolean): void {
   if (ambGain && ctx) ambGain.gain.linearRampToValueAtTime(indoors ? 0.03 : 0.16, ctx.currentTime + 0.6);
 }
 
-/** Engine hum: level 0..1 (speed). null = off. */
-export function setEngine(level: number | null): void {
+const GEARS = [0, 0.13, 0.27, 0.44, 0.64, 1.01];
+let engSub: OscillatorNode | null = null;
+let engTone: BiquadFilterNode | null = null;
+let tyreGain: GainNode | null = null;
+let tyreTone: BiquadFilterNode | null = null;
+let gear = 1;
+
+/**
+ * Engine: `level` 0..1 is speed, `gas` 0..1 the pedal. It climbs through five gears, dropping back at each change, and
+ * growls under load (unless `geared` is off). `skid` 0..1 is how hard the tyres are sliding. null = off.
+ */
+export function setEngine(level: number | null, gas = 0.5, skid = 0, geared = true): void {
   const c = getCtx();
   if (!c) return;
   if (level === null) {
-    if (engGain) engGain.gain.linearRampToValueAtTime(0, c.currentTime + 0.2);
+    for (const g of [engGain, tyreGain]) if (g) g.gain.setTargetAtTime(0, c.currentTime, 0.08);
     return;
   }
   if (!engOsc) {
     engOsc = c.createOscillator();
     engOsc.type = 'sawtooth';
-    const f = c.createBiquadFilter();
-    f.type = 'lowpass';
-    f.frequency.value = 520;
+    engSub = c.createOscillator();
+    engSub.type = 'square';
+    engTone = c.createBiquadFilter();
+    engTone.type = 'lowpass';
+    engTone.Q.value = 2.2;
     engGain = c.createGain();
     engGain.gain.value = 0;
-    engOsc.connect(f).connect(engGain).connect(out());
+    const low = c.createGain();
+    low.gain.value = 0.55;
+    engOsc.connect(engTone);
+    engSub.connect(low).connect(engTone);
+    engTone.connect(engGain).connect(out());
     engOsc.start();
+    engSub.start();
+    const len = c.sampleRate * 2, buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const n = c.createBufferSource();
+    n.buffer = buf;
+    n.loop = true;
+    tyreTone = c.createBiquadFilter();
+    tyreTone.type = 'bandpass';
+    tyreTone.Q.value = 7;
+    tyreGain = c.createGain();
+    tyreGain.gain.value = 0;
+    n.connect(tyreTone).connect(tyreGain).connect(out());
+    n.start();
   }
-  engOsc.frequency.setTargetAtTime(48 + level * 120, c.currentTime, 0.08);
-  engGain!.gain.setTargetAtTime(0.1 + level * 0.1, c.currentTime, 0.1);
+  const v = Math.min(1, Math.max(0, level));
+  while (gear < GEARS.length - 1 && v > GEARS[gear]) gear++;
+  while (gear > 1 && v < GEARS[gear - 1] - 0.025) gear--;
+  if (!geared) gear = 1; // planes and boats just rev
+  const rev = !geared ? v : Math.min(1, Math.max(0, (v - GEARS[gear - 1] * 0.62) / (GEARS[gear] - GEARS[gear - 1] * 0.62)));
+  const hz = 34 + rev * 92 + gear * 5;
+  engOsc.frequency.setTargetAtTime(hz, c.currentTime, 0.06);
+  engSub!.frequency.setTargetAtTime(hz / 2, c.currentTime, 0.06);
+  engTone!.frequency.setTargetAtTime(230 + rev * 620 + gas * 620, c.currentTime, 0.08);
+  engGain!.gain.setTargetAtTime(0.07 + gas * 0.06 + v * 0.05, c.currentTime, 0.08);
+  tyreTone!.frequency.setTargetAtTime(760 + v * 520 + Math.random() * 60, c.currentTime, 0.05);
+  tyreGain!.gain.setTargetAtTime(Math.max(0, skid - 0.2) * 0.42, c.currentTime, 0.05);
 }
 
 /** Looping police siren (chase). */
