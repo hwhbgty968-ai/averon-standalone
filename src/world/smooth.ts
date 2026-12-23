@@ -15,6 +15,9 @@ export class Smooth {
   /** Longest frame we accept, in ms. Grows if the browser itself will not go faster (Safari in Low Power Mode stops at 30). */
   private goal = 18.4;
   private from = -1;
+  /** Frame time before stepping down, and how long to leave things alone after finding out that it is no use. */
+  private before = 0;
+  private rest = 0;
 
   constructor(readonly rungs: number, start: number) { this.step = Math.max(0, Math.min(rungs - 1, start)); }
 
@@ -31,8 +34,10 @@ export class Smooth {
     this.span = 0;
     // One hiccup is not a slow computer: judge by the usual frame as well as the average
     const slow = avg > this.goal && f[Math.floor(f.length * 0.7)] > this.goal;
+    this.rest = Math.max(0, this.rest - span);
     if (slow) {
       this.calm = 0;
+      if (this.rest > 0) return false;
       if (++this.late < (avg > this.goal * 1.5 ? 1 : 2)) return false;
       this.late = 0;
       if (this.sinceUp < 12) this.wait = Math.min(150, this.wait * 2.5); // that last step up was too much
@@ -40,9 +45,11 @@ export class Smooth {
         // Nothing left to give. A steady beat here means the browser is holding us back, not the graphics
         const steady = f[Math.floor(f.length * 0.9)] - f[Math.floor(f.length * 0.1)] < 6;
         if (steady && mid < 40 && this.goal < mid * 1.08) { this.goal = mid * 1.12; return this.go(this.from >= 0 ? this.from : this.step); }
+        // Something else is using the computer: a softer picture bought nothing, so have the sharp one back
+        if (this.from >= 0 && avg > this.before * 0.85) { this.rest = 25; const back = this.from; this.from = -1; return this.go(back); }
         return false;
       }
-      if (this.from < 0) this.from = this.step;
+      if (this.from < 0) { this.from = this.step; this.before = avg; }
       return this.go(this.step + (avg > this.goal * 2.4 ? 3 : avg > this.goal * 1.5 ? 2 : 1));
     }
     this.late = 0;

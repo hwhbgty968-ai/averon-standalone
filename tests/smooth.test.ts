@@ -38,6 +38,13 @@ describe('smooth', () => {
     expect(s.step).toBeLessThanOrEqual(1);
   });
 
+  it('keeps the sharp picture when a softer one would not help', () => {
+    const s = new Smooth(8, 3);
+    let sharp = 0, all = 0;
+    for (let t = 0, i = 0; t < 120; i++) { const sec = [0.05, 0.09, 0.034, 0.12][i % 4]; t += sec; s.feed(sec); all += sec; if (s.step <= 3) sharp += sec; }
+    expect(sharp / all).toBeGreaterThan(0.75);
+  });
+
   it('ignores one long hiccup and a hidden tab', () => {
     const s = new Smooth(8, 2);
     for (let i = 0; i < 200; i++) s.feed(i === 90 ? 0.2 : i === 120 ? 3 : 0.0167);
