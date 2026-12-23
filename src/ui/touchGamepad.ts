@@ -11,13 +11,25 @@ export interface TouchGamepadHooks {
   onCamera: () => void;
   onRadio: () => void;
   isDriving: () => boolean;
+  /** Inside on a heist, where staying low matters more than robbing people. */
+  onJob: () => boolean;
+  /** A gun in your hands: the Fight button becomes Fire. */
+  armed: () => boolean;
+  onFire: (down: boolean) => void;
 }
 
 export class TouchGamepadController {
   private root: HTMLElement;
   private driveCluster: HTMLElement;
   private footCluster: HTMLElement;
+  private crouch!: HTMLElement;
+  private rob!: HTMLElement;
+  private fight!: HTMLElement;
+  private fire!: HTMLElement;
+  private cam!: HTMLElement;
+  private firing = false;
   private visible = false;
+  private wasDriving = false;
 
   // Virtual joystick state
   private joyTouchId: number | null = null;
@@ -34,6 +46,7 @@ export class TouchGamepadController {
   private prevButtons: boolean[] = [];
   private gpKeys = new Set<string>();
   private touchKeys = new Set<string>();
+  private eventKeys = new Set<string>();
 
   constructor(parent: HTMLElement, private hooks: TouchGamepadHooks) {
     this.root = document.createElement('div');
@@ -54,8 +67,13 @@ export class TouchGamepadController {
       this.makeHoldBtn('Sprint', 'ShiftLeft', 'secondary'),
       this.makeHoldBtn('Jump', 'Space', 'secondary'),
       this.makeTapBtn('Interact (E)', () => this.hooks.onInteract(), 'primary'),
-      this.makeTapBtn('Cam (V)', () => this.hooks.onCamera(), 'mini'),
-      this.makeTapBtn('Menu (B)', () => this.hooks.onMenu(), 'mini')
+      this.makeHoldBtn('Use (F)', 'KeyF', 'secondary'), // work, fishing, fuel and jobs all ask for F
+      this.fight = this.makeHoldBtn('Fight (Q)', 'KeyQ', 'mini', true),
+      this.fire = this.makeHoldBtn('Fire', '', 'mini danger', (on) => this.setFire(on)),
+      this.rob = this.makeHoldBtn('Rob (R)', 'KeyR', 'mini', true),
+      this.crouch = this.makeHoldBtn('Crouch (Z)', 'KeyZ', 'mini', true),
+      this.cam = this.makeTapBtn('Camera', () => this.hooks.onCamera(), 'mini'),
+      this.makeTapBtn('Menu', () => this.hooks.onMenu(), 'mini')
     );
 
     this.driveCluster = document.createElement('div');
@@ -67,8 +85,10 @@ export class TouchGamepadController {
       this.makeHoldBtn('Boost', 'ShiftLeft', 'accent'),
       this.makeHoldBtn('Drift', 'Space', 'secondary'),
       this.makeTapBtn('Exit (E)', () => this.hooks.onInteract(), 'mini'),
-      this.makeTapBtn('Radio', () => this.hooks.onRadio(), 'mini'),
-      this.makeTapBtn('Cam', () => this.hooks.onCamera(), 'mini')
+      this.makeHoldBtn('Use (F)', 'KeyF', 'mini'),
+      this.makeTapBtn('Radio', () => this.hooks.onRadio(), 'mini third'),
+      this.makeTapBtn('Camera', () => this.hooks.onCamera(), 'mini third'),
+      this.makeTapBtn('Menu', () => this.hooks.onMenu(), 'mini third')
     );
 
     this.root.append(joyBase, this.footCluster, this.driveCluster);
@@ -98,10 +118,32 @@ export class TouchGamepadController {
     this.visible = show;
     this.root.style.display = show ? 'block' : 'none';
     if (typeof document !== 'undefined') document.body.classList.toggle('touch-on', show);
-    if (!show) {
-      for (const k of this.touchKeys) this.hooks.setVirtualKey(k, false);
-      this.touchKeys.clear();
-    }
+    if (!show) this.releaseAll();
+  }
+
+  /** Let go of everything: used when a menu, conversation or the title screen takes over from the controls. */
+  private releaseAll(): void {
+    this.joyTouchId = null;
+    this.lookTouchId = null;
+    this.joyKnob.style.transform = 'translate(0px, 0px)';
+    this.root.querySelectorAll('.pressed').forEach((b) => b.classList.remove('pressed'));
+    for (const k of [...this.touchKeys]) this.setTouchKey(k, false);
+    for (const k of [...this.eventKeys]) this.sendKey(k, false);
+    this.setFire(false);
+  }
+
+  /** Fighting and robbing listen for real key presses, so these two buttons send one. */
+  private sendKey(code: string, down: boolean): void {
+    if (this.eventKeys.has(code) === down) return;
+    if (down) this.eventKeys.add(code);
+    else this.eventKeys.delete(code);
+    window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code, bubbles: true }));
+  }
+
+  private setFire(on: boolean): void {
+    if (this.firing === on) return;
+    this.firing = on;
+    this.hooks.onFire(on);
   }
 
   private setTouchKey(code: string, down: boolean): void {
@@ -110,19 +152,20 @@ export class TouchGamepadController {
     this.hooks.setVirtualKey(code, down);
   }
 
-  private makeHoldBtn(label: string, code: string, kind: string): HTMLButtonElement {
+  private makeHoldBtn(label: string, code: string, kind: string, asEvent: boolean | ((on: boolean) => void) = false): HTMLButtonElement {
+    const set = (on: boolean): void => (typeof asEvent === 'function' ? asEvent(on) : asEvent ? this.sendKey(code, on) : this.setTouchKey(code, on));
     const b = document.createElement('button');
     b.className = `touch-btn ${kind}`;
     b.textContent = label;
     const down = (e: Event): void => {
       e.preventDefault();
       b.classList.add('pressed');
-      this.setTouchKey(code, true);
+      set(true);
     };
     const up = (e: Event): void => {
       e.preventDefault();
       b.classList.remove('pressed');
-      this.setTouchKey(code, false);
+      set(false);
     };
     b.addEventListener('touchstart', down, { passive: false });
     b.addEventListener('touchend', up, { passive: false });
@@ -176,10 +219,8 @@ export class TouchGamepadController {
       this.joyKnob.style.transform = 'translate(0px, 0px)';
       this.setTouchKey('KeyA', false);
       this.setTouchKey('KeyD', false);
-      if (!this.hooks.isDriving()) {
-        this.setTouchKey('KeyW', false);
-        this.setTouchKey('KeyS', false);
-      }
+      this.setTouchKey('KeyW', false);
+      this.setTouchKey('KeyS', false);
     };
 
     joyBase.addEventListener('touchstart', (e) => {
@@ -208,13 +249,15 @@ export class TouchGamepadController {
       }
     }, { passive: true });
 
-    window.addEventListener('touchend', (e) => {
+    const end = (e: TouchEvent): void => {
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
         if (t.identifier === this.joyTouchId) resetJoy();
         if (t.identifier === this.lookTouchId) this.lookTouchId = null;
       }
-    });
+    };
+    window.addEventListener('touchend', end);
+    window.addEventListener('touchcancel', end); // a call or a system swipe must not leave you walking
 
     // Touch drag on open canvas rotates camera
     window.addEventListener('touchstart', (e) => {
@@ -232,8 +275,20 @@ export class TouchGamepadController {
   public tick(): void {
     const driving = this.hooks.isDriving();
     if (this.visible) {
+      // styles.css hides the controls behind menus and conversations; let go of anything still held
+      if ((this.firing || this.touchKeys.size + this.eventKeys.size > 0) && getComputedStyle(this.root).visibility === 'hidden') this.releaseAll();
+      if (driving !== this.wasDriving) {
+        this.wasDriving = driving;
+        this.releaseAll(); // walking forward into a car must not leave its pedal down
+      }
       this.driveCluster.style.display = driving ? 'grid' : 'none';
       this.footCluster.style.display = driving ? 'none' : 'grid';
+      const job = this.hooks.onJob(), gun = this.hooks.armed();
+      const show = (el: HTMLElement, on: boolean): void => { el.style.display = on ? '' : 'none'; };
+      show(this.crouch, job); show(this.cam, !job);
+      show(this.fire, gun); show(this.fight, !gun);
+      if (!gun && this.firing) this.setFire(false);
+      this.rob.textContent = gun ? 'Reload (R)' : 'Rob (R)';
     }
 
     if (typeof navigator === 'undefined' || !navigator.getGamepads) return;

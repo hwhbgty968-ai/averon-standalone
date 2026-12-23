@@ -532,6 +532,13 @@ export class CityWorld {
     else this.keys.delete(code);
   }
 
+  /** The Fire button on a touch screen: raise it and shoot while held. */
+  public trigger(down: boolean): void {
+    if (down && !this.armedNow()) return;
+    this.guns.aiming = down;
+    if (down) this.guns.press(); else this.guns.release();
+  }
+
   public addLookDelta(dx: number, dy: number): void {
     if (this.activeShotIdx >= 0) return;
     if (this.isDriving) {
@@ -5234,7 +5241,7 @@ export class CityWorld {
         const viewYaw = this.chaseYaw + this.lookRound;
         if (this.camMode === 'Hood' || this.camMode === 'First-Person') {
           const tall = H.up - HANDLING.sedan.up, big = tall > 0.6; // a bus or a van has no bonnet: look out from just ahead of the glass
-          const fwd = big ? H.half + (this.camMode === 'Hood' ? 0.35 : 0.12) : this.camMode === 'Hood' ? 0.95 + tall * 1.1 : 0.15 + tall;
+          const fwd = big ? H.half + 1.4 : this.camMode === 'Hood' ? 0.95 + tall * 1.1 : 0.15 + tall;
           const up = (this.camMode === 'Hood' ? 1.38 : 1.32) + Math.max(0, tall) * 0.42;
           const fwx = Math.sin(this.heroCarYaw), fwz = Math.cos(this.heroCarYaw);
           this.camera.position.set(this.heroCarPos.x + fwx * fwd, this.heroCarPos.y + up, this.heroCarPos.z + fwz * fwd);

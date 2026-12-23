@@ -232,6 +232,9 @@ const touchPad = new TouchGamepadController(uiRoot, {
   },
   onRadio: () => { radio.nextStation(getRadioSnapshot()); },
   isDriving: () => world.isDrivingCar(),
+  onJob: () => world.heist.mode === 'job',
+  armed: () => !!world.guns.gun,
+  onFire: (down) => world.trigger(down),
 });
 
 ui.onContracts = () => progUI.toggle();
@@ -251,6 +254,7 @@ const shell = new Shell(world, ui.hud, {
   cycleQuality: () => ui.pickQuality(),
   hasSave: store.hadSave,
 });
+ui.onPause = () => shell.pause();
 world.warmUp();
 {
   const boot = document.getElementById('boot-loader');
