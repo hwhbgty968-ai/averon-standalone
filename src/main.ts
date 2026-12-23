@@ -1,6 +1,7 @@
 import { DISTRICT_NAME } from './systems/cityPlan';
 import './ui/styles.css';
 import { GameStore } from './systems/gameStore';
+import { settleSave } from './systems/cloudSave';
 import { CityWorld } from './world/cityWorld';
 import { AppUI } from './ui/appUI';
 import { type CrimeKind } from './systems/crime';
@@ -32,6 +33,9 @@ for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListen
 
 const canvasRoot = document.getElementById('canvas-root')!;
 const uiRoot = document.getElementById('ui-root')!;
+
+// Both sites share one save, so find the newest before anything reads it.
+await settleSave();
 
 let store: GameStore;
 let world: CityWorld;
