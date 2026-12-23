@@ -193,6 +193,7 @@ export class PortUI {
   syncStory(): void {
     const s = this.store.story, step = currentStep(s);
     this.world.storySpot = step && !step.who ? { x: step.at.x, z: step.at.z, r: step.at.r ?? 5, label: step.act ?? step.goal } : null;
+    this.world.setActiveStory(step?.who ?? null, step?.goal ?? null);
     this.world.port.joHere = s.step >= STEPS.length - 1 && !!s.origin;
     this.goal.style.display = step ? 'block' : 'none';
     if (step) this.goal.innerHTML = `<small>${CHAPTERS[step.chapter]}</small>${step.goal}`;
