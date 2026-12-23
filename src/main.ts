@@ -79,7 +79,8 @@ ui.bag = new BagUI(store, world, { redraw: () => ui.redraw() });
 world.setOwnFuel(store.life.fuel ?? 100);
 let pendingCivic: 'debate' | 'result' | null = null;
 let seasonShown = '';
-world.onRedLight = () => {
+world.onRedLight = (own, plate) => {
+  if (!own) { store.toast('Flash!', `Red light camera. The fine goes to whoever owns ${plate}. They are going to be very confused.`, 'info'); return; }
   const paid = store.payFor(80, 'Red light camera');
   store.life.licensePoints += paid ? 0 : 1;
   store.toast('Flash!', paid ? 'Red light camera. $80 fine.' : 'Red light camera. You could not pay, so it is a licence point.', 'warning');
@@ -186,6 +187,8 @@ store.hooks.cab = (x, z) => world.teleportPlayer(x, z);
 store.hooks.carFixed = () => { world.setCarHealth(100); world.mendCar(); };
 world.onWear = (w) => { store.life.carWear = w; };
 world.loadWear(store.life.carWear);
+world.setOwnPlate(store.plate);
+world.onPlate = (t) => { store.life.plate = t; store.save(); };
 world.setHomeInfo(store.state.housing.currentHomeId, store.state.housing.ownedHomes, store.life.homeUpgrades ?? {});
 
 const radio = new RadioSystem();
@@ -361,6 +364,7 @@ function animate(now: number): void {
     }
     custody.second({ hour: store.clockTime });
     store.tickRoads(world.rain, world.playerAt());
+    world.beat?.setDay(store.life.day ?? 0);
     const evs = store.tickLife({ driving: ms.driving, speedKmh: ms.speedKmh });
     world.setJailed((store.life.jailSec ?? 0) > 0);
     for (const e of evs) {

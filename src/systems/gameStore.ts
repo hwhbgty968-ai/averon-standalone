@@ -32,6 +32,7 @@ import {
 } from './catalogs';
 import { computeMetrics, getUpgradeCost } from './economy';
 import { playSfx } from './audio';
+import { PLATE_FEE, plateOf, vanity } from './speed';
 import { PER_FILL, TYRE_FEE, claim, fill, newRoads, report, shift, shiftSec, tickRoads, type Hole, type RoadSave } from './roads';
 import { WORKSITES, HUSTLE_ROUTES, incomeTax, type JobLegSpec } from './jobs';
 import { BOATS, FERRY_FARE, FISH, HIRE_SEC, ROD_PRICE, RUNS, catchValue, isNight, newPort, type Fish, type OwnBoat, type PortSave } from './port';
@@ -538,6 +539,34 @@ export class GameStore {
     this.save();
     this.emit();
     return { arrested };
+  }
+
+  /** What it says on your car. Every player gets their own. */
+  public get plate(): string { return (this.life.plate ??= plateOf(100000 + Math.floor(Math.random() * 900000))); }
+  public buyPlate(words: string): boolean {
+    const v = vanity(words);
+    if (!v) { this.toast('Number plate', 'Between 2 and 8 letters or numbers. They would not fit your whole sentence on.', 'warning'); return false; }
+    if (!this.payFor(PLATE_FEE, 'Personal plate')) return false;
+    this.life.plate = v; this.save(); this.emit();
+    return true;
+  }
+  /** Points on the licence. Three, and they take the car for a while. */
+  private addPoints(n: number): void {
+    const l = this.life;
+    l.licensePoints += n;
+    if (l.licensePoints < 3) return;
+    l.licensePoints = 0;
+    l.impoundSec = 240;
+    const tow = this.chargeUpTo(600);
+    l.totalFines += tow;
+    this.toast('Car impounded', `Three points. Your GT is impounded for 4 minutes. Tow fee -$${tow.toFixed(0)}.`, 'error');
+  }
+  public ticket(fine: number, points: number, what: string): void {
+    const paid = this.chargeUpTo(fine);
+    this.life.totalFines += paid;
+    if (points) this.addPoints(points);
+    if (this.life.impoundSec <= 0) this.toast('Ticket', `${what[0].toUpperCase()}${what.slice(1)}. -$${paid.toFixed(0)}${points ? `, ${this.life.licensePoints} of 3 points on your licence` : ''}.`, 'warning');
+    this.save(); this.emit();
   }
 
   public startWanted(): void {

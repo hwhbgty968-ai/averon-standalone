@@ -387,6 +387,7 @@ function mechanicTree(ctx: DialogueCtx): DialogueTree {
       text: ctx.carHealth >= 99 ? 'Your ride looks perfect. Come back when you scratch it.' : `Car is at ${Math.round(ctx.carHealth)}%. ${ctx.carHealth <= 0 ? "It's a wreck, but I can rebuild it. " : ''}Repairs will be $${ctx.repairCost.toLocaleString()}${ctx.insured ? ' (insurance covers 80%)' : ''}.`,
       choices: [
         { label: `Repair my car ($${ctx.repairCost.toLocaleString()})`, action: 'repair', next: 'start' },
+        { label: 'I want my own words on the number plate.', action: 'plate' },
         { label: ctx.insured ? 'I am insured already.' : 'Tell me about insurance', next: 'ins' },
         bye,
       ],

@@ -5,6 +5,7 @@ import { CITY_CELLS, CORE, LINES, ROAD_W, WORLD_BOUNDS, type ArchId, type Cell }
 import { addAsphalt } from './asphalt';
 import { createSkyscraperFacadeTextures, createStreetTextures, type FacadeStyle } from './textures';
 import { WORLD_FX, addSurfaceDetail, addTowerGlass, addWindowScatter, createWaterMaterial, createWaterNormalTexture } from './cinematic';
+import { plateOf } from '../systems/speed';
 import { CAR_SCALE, CarFleet, buildTruck, carMaterial, type RideKind } from './cars';
 import { Streetscape } from './streetscape';
 import { LeafCards, seeded } from './foliage';
@@ -733,7 +734,7 @@ const B: Record<ArchId, Builder> = {
 export interface Traffic {
   /** Moving car close to a point, if any. */
   near: (x: number, z: number, r: number, carsOnly?: boolean) => { x: number; z: number; ry: number; color: string; kind: RideKind } | null;
-  take: (x: number, z: number, r: number) => { x: number; z: number; ry: number; color: string; kind: RideKind } | null;
+  take: (x: number, z: number, r: number) => { x: number; z: number; ry: number; color: string; kind: RideKind; plate?: string } | null;
   /** Something to brake for (the player, or the car they are in). */
   obstacle: { x: number; z: number };
   /** Cars standing in the road, for drivers to go round. */
@@ -951,7 +952,7 @@ export function buildMegaCity(
     lanes.forEach((l, i) => { if (skipBig && l.kind) return; const q = (l.x - x) ** 2 + (l.z - z) ** 2; if (q < bd) { bd = q; best = i; } });
     return best;
   };
-  const describe = (i: number) => ({ x: lanes[i].x, z: lanes[i].z, ry: lanes[i].ry, color: lanes[i].kind ? '#ffffff' : palette[i % palette.length], kind: (lanes[i].kind === 1 ? 'bus' : lanes[i].kind === 2 ? 'van' : suv(i) ? 'suv' : 'sedan') as RideKind });
+  const describe = (i: number) => ({ plate: plateOf(i % 128), x: lanes[i].x, z: lanes[i].z, ry: lanes[i].ry, color: lanes[i].kind ? '#ffffff' : palette[i % palette.length], kind: (lanes[i].kind === 1 ? 'bus' : lanes[i].kind === 2 ? 'van' : suv(i) ? 'suv' : 'sedan') as RideKind });
   const traffic: Traffic = {
     near: (x, z, r, cars) => { const i = nearest(x, z, r, cars); return i < 0 ? null : describe(i); },
     take: (x, z, r) => {
@@ -1046,7 +1047,7 @@ export function buildMegaCity(
       dummy.updateMatrix();
       if (l.kind) {
         if (dummy.position.y > -1) { if (l.kind === 1) big[0].setMatrixAt(nb++, dummy.matrix); else big[1].setMatrixAt(nv++, dummy.matrix); }
-      } else if (dummy.position.y > -1) fleet.add(suv(i) ? 'suv' : 'sedan', dummy.matrix, paints[i % paints.length], Math.hypot(x - px, z - pz));
+      } else if (dummy.position.y > -1) fleet.add(suv(i) ? 'suv' : 'sedan', dummy.matrix, paints[i % paints.length], Math.hypot(x - px, z - pz), i);
     }
     big[0].count = nb;
     big[1].count = nv;

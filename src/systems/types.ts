@@ -207,6 +207,8 @@ export interface LifeState {
   arrests?: number;
   carHealth?: number; // 0-100, default 100
   /** Dents and dirt on your own car. */
+  /** What it says on your own number plate. */
+  plate?: string;
   carWear?: { knocks: [number, number, number][]; dirt: number };
   insured?: boolean; // AVERON Mutual cover
   lawsuit?: { amount: number; reason: string; sec: number; lawyer: boolean };

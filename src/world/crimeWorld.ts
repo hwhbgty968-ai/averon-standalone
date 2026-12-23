@@ -332,7 +332,7 @@ export class CrimeWorld {
   commit(kind: CrimeKind, instant = false, radius = 32): void {
     this.noteRide();
     const p = this.host.player();
-    const copNear = this.fighters.some((f) => f.role === 'cop' && f.mood !== 'down' && Math.hypot(f.x - p.x, f.z - p.z) < 40);
+    const copNear = this.fighters.some((f) => f.role === 'cop' && f.mood !== 'down' && Math.hypot(f.x - p.x, f.z - p.z) < 40) || this.onDuty.near(p.x, p.z, 45);
     const seers = this.host.witnesses(p.x, p.z, radius) + this.fighters.filter((f) => f.role === 'civ' && f.mood !== 'down' && Math.hypot(f.x - p.x, f.z - p.z) < radius).length;
     this.onCrime({ kind, witnesses: seers, cop: copNear, gun: kind === 'murder' || kind === 'gang_kill' || kind === 'shot_officer', car: kind === 'theft' || kind === 'carjack' });
     if (kind === 'carjack') this.trail.tell(this.trail.ride, 24); // the driver finds a phone
@@ -428,6 +428,11 @@ export class CrimeWorld {
     const spare = this.pool.filter((q) => q.role === 'civ');
     if (spare.length > 12) { this.pool.splice(this.pool.indexOf(spare[0]), 1); this.host.scene.remove(spare[0].h.group); }
   }
+
+  /** Officers who were already out there: posts, patrols and the two on foot. */
+  onDuty: { near: (x: number, z: number, r: number) => boolean; eyes: () => Pt[] } = { near: () => false, eyes: () => [] };
+  /** One of them comes after you, in the car they were already in. */
+  join(at: Pt & { yaw: number }): void { if (this.cars.length < 6) this.addCar(at, at.yaw); }
 
   /** What they think of you already, and telling them what you just did. */
   feel: (seed: number) => number = () => 0;
@@ -1035,6 +1040,7 @@ export class CrimeWorld {
       const d = Math.hypot(f.x - p.x, f.z - p.z);
       if (d < best && d < 48 * k && this.host.lineClear(f.x, f.z, p.x, p.z, 1.5)) best = d;
     }
+    for (const q of this.onDuty.eyes()) { const d = Math.hypot(q.x - p.x, q.z - p.z); if (d < best && d < 60 * k && this.host.lineClear(q.x, q.z, p.x, p.z, 1.4)) best = d; }
     // The helicopter only loses you once you leave its light
     return best < Infinity ? best : this.heli?.visible && Math.hypot(this.heliPos.x - p.x, this.heliPos.z - p.z) < 34 ? 46 : Infinity;
   }

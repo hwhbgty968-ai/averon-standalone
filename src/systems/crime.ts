@@ -4,7 +4,7 @@ import { newCase, type CaseFile } from './justice';
 import type { Member, Op } from './ops';
 import { CITY_CELLS, CORE, LINES, WORLD_BOUNDS, type ArchId, type Cell } from './cityPlan';
 
-export type CrimeKind = 'deal' | 'plane' | 'assault' | 'knockout' | 'mugging' | 'theft' | 'carjack' | 'robbery' | 'hit_officer' | 'hit_ped' | 'ram_police' | 'fled_stop' | 'tip' | 'gunfire' | 'murder' | 'gang_kill' | 'shot_officer' | 'warrant';
+export type CrimeKind = 'brandish' | 'deal' | 'plane' | 'assault' | 'knockout' | 'mugging' | 'theft' | 'carjack' | 'robbery' | 'hit_officer' | 'hit_ped' | 'ram_police' | 'fled_stop' | 'tip' | 'gunfire' | 'murder' | 'gang_kill' | 'shot_officer' | 'warrant';
 
 export const CRIMES: Record<CrimeKind, { heat: number; label: string }> = {
   assault: { heat: 9, label: 'Assault' },
@@ -25,6 +25,7 @@ export const CRIMES: Record<CrimeKind, { heat: number; label: string }> = {
   plane: { heat: 46, label: 'Aircraft theft' },
   deal: { heat: 12, label: 'Buying from a dealer' },
   tip: { heat: 32, label: 'Police got a tip-off' },
+  brandish: { heat: 16, label: 'Waving a gun about' },
 };
 CRIMES.robbery.label = 'Store robbery';
 

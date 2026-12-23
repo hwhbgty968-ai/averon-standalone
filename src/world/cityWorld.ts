@@ -29,6 +29,9 @@ import { addAsphalt } from './asphalt';
 import { CafeTerrace, Fountain, signalGeometry } from './plaza';
 import { CarFx, Springs, type CarRig } from './carFx';
 import { Wear, type WearSave } from './wear';
+import { Beat } from './beat';
+import { plateMesh } from './plates';
+import { limitAt, plateOf } from '../systems/speed';
 import { buildPalm, frondTexture, sideStep, type Streetscape } from './streetscape';
 import { LeafCards, leafMaterial, seeded } from './foliage';
 import { WORLD_FX, applySky, bakeSkyEnvironment, addDamp, addSand, addTowerGlass, dampness, createSkyMaterial, createWaterMaterial, createWaterNormalTexture, timeOfDay, installLightSkip, installNearShadow } from './cinematic';
@@ -118,7 +121,7 @@ const HANDLING: Record<RideKind, { top: number; pull: number; turn: number; back
   bus: { top: 0.64, pull: 0.44, turn: 0.55, back: 15, up: 5, half: 4.2, lift: 2.6, word: 'bus' },
 };
 const rideWord = (l: CarLook): string => (l.livery === 'taxi' ? 'taxi' : HANDLING[l.kind].word);
-interface Vehicle { id: number; ride: CarLook; look: string; group: THREE.Group; pos: THREE.Vector3; yaw: number; hp: number; own: boolean; name: string; target: boolean; wear?: Wear; goes?: number; fuel: number; flat?: boolean }
+interface Vehicle { id: number; ride: CarLook; look: string; group: THREE.Group; pos: THREE.Vector3; yaw: number; hp: number; own: boolean; name: string; target: boolean; plate?: string; wear?: Wear; goes?: number; fuel: number; flat?: boolean }
 
 export interface WorldPrompt {
   id: 'jail' | 'pothole' | 'road_crew' | 'heist' | 'heist_door' | 'court' | 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft' | 'metro' | 'cityhall' | 'boat' | 'port_talk' | 'port_spot' | 'port_fish' | 'story' | 'shady' | 'plane' | 'stray' | 'far_talk' | 'front' | 'bus';
@@ -2000,12 +2003,14 @@ export class CityWorld {
     return v ? `car${v.id}` : '';
   }
 
+  public onPlate: (text: string) => void = () => {};
   /** New number plates for whichever car you left nearby. Returns what it looks like, or null if none is close. */
   public replate(doIt: boolean): string | null {
     const near = [this.taken, ...this.left, this.ownCar].find((v) => v && v.hp > 0 && Math.hypot(v.pos.x - this.playerPos.x, v.pos.z - this.playerPos.z) < 60);
     if (!near) return null;
-    if (doIt) near.id = ++this.carIds;
-    return near.look;
+    const was = near.look;
+    if (doIt) { near.id = ++this.carIds; near.plate = plateOf(50000 + near.id * 13); this.setPlate(near.group, near.plate); if (near.own) this.onPlate(near.plate); else near.look = near.look.replace(/[A-Z]{3} \d{3}$/, near.plate); }
+    return was;
   }
 
   /** The state of whichever car you are in. */
@@ -2027,6 +2032,7 @@ export class CityWorld {
     return { x: w.group.position.x, z: w.group.position.z, ry: w.group.rotation.y, idx: n, who: 1000 + n };
   }
   private rageCd = 0;
+  private beatHit: { x: number; z: number } | null = null;
   /** You have hit somebody's car. It stops, it shows, and they get out. */
   private shunted(x: number, z: number, v: number): void {
     if (this.rageCd > 0 || this.crime.wanted.stars > 2) return;
@@ -2038,6 +2044,7 @@ export class CityWorld {
       k.posX = k.dir > 0 ? k.minX : k.maxX;
     }
     this.rageCd = 9;
+    this.beat?.saw('crash');
     const car = this.makeTaken(t, { kind: t.kind, color: t.color, livery: 'plain' }), dx = this.heroCarPos.x - t.x, dz = this.heroCarPos.z - t.z, l = Math.hypot(dx, dz) || 1, s = Math.sin(t.ry), c = Math.cos(t.ry);
     this.wearOf(car).hit((dx * c - dz * s) / l, (dx * s + dz * c) / l, v * 3.8);
     car.hp = Math.max(25, 100 - v * 3);
@@ -2087,13 +2094,15 @@ export class CityWorld {
 
   private carIds = 0;
   /** A vehicle to drive, exactly as it looked on the road: same body, same paint, same markings. */
-  private makeTaken(at: { x: number; z: number; ry: number }, ride: CarLook, name = `the ${rideWord(ride)}`, target = false): Vehicle {
+  private makeTaken(at: { x: number; z: number; ry: number; plate?: string }, ride: CarLook, name = `the ${rideWord(ride)}`, target = false): Vehicle {
     const group = this.createRide(ride);
     group.position.set(at.x, 0.02, at.z);
     group.rotation.y = at.ry;
     this.scene.add(group);
     const look = target ? 'marked car' : ride.kind === 'bus' ? 'city bus' : `${ride.kind === 'van' ? 'white' : paintName(ride.color)} ${rideWord(ride)}`;
-    return { id: ++this.carIds, ride, look, group, pos: new THREE.Vector3(at.x, 0.02, at.z), yaw: at.ry, hp: 100, own: false, name, target, fuel: 30 + Math.random() * 65 };
+    const plate = at.plate ?? plateOf(200 + this.carIds * 7);
+    this.setPlate(group, plate);
+    return { id: ++this.carIds, ride, plate, look: target ? look : `${look} ${plate}`, group, pos: new THREE.Vector3(at.x, 0.02, at.z), yaw: at.ry, hp: 100, own: false, name, target, fuel: 30 + Math.random() * 65 };
   }
 
   /** Cars you got out of stay where you left them. Only the oldest are towed away. */
@@ -2164,6 +2173,18 @@ export class CityWorld {
     return n;
   }
 
+  /** The police on an ordinary day. */
+  public beat: Beat | null = null;
+  public speedLimit(): number { return limitAt(this.heroCarPos.x, this.heroCarPos.z); }
+  private setPlate(g: THREE.Group, text: string): void {
+    const shell = (g.userData.car as CarRig).shell, old = shell.children.find((o) => o.userData.plate);
+    if (old) shell.remove(old);
+    const m = plateMesh((g.userData.look as CarLook).kind, text);
+    m.userData.plate = text; m.userData.panel = 'trim';
+    shell.add(m);
+  }
+  /** What it says on your own car. */
+  public setOwnPlate(text: string): void { this.setPlate(this.ownCar.group, text); this.ownCar.plate = text; }
   private setupCrime(): void {
     const look = new THREE.Vector3();
     this.crime = new CrimeWorld({
@@ -2243,6 +2264,26 @@ export class CityWorld {
         return best;
       },
     });
+    this.beat = new Beat({
+      scene: this.scene,
+      player: () => { const v = this.isDriving ? this.heroCarPos : this.playerPos; return { x: v.x, y: v.y, z: v.z, yaw: this.isDriving ? this.heroCarYaw : this.playerYaw, driving: this.isDriving, speed: this.isDriving ? this.heroCarSpeed : 0, indoors: !!this.interiorId }; },
+      police: () => this.makePoliceModel(),
+      car: (n) => { const g = this.createSculptedCar(['#a33b2e', '#e8edf2', '#2f5d8a', '#2b2f36', '#c9a23a'][Math.abs(n) % 5], false, n % 3 === 0); this.setPlate(g, plateOf(Math.abs(n) % 128)); (g.userData.car as CarRig).driver.visible = true; return g; },
+      ground: (x, z) => this.standY(x, z),
+      gait: (h, sw) => this.applyGait(h.leftArm, h.rightArm, h.leftLeg, h.rightLeg, sw),
+      blocked: (x, z, r) => { const y = this.solids.floorAt(x, z, 0.1); return y === null || this.collidesAt(x, Math.max(0.1, y), z, r); },
+      sight: (ax, az, bx, bz) => this.clearView(new THREE.Vector3(ax, 1.4, az), bx, 1.4, bz, 0.05) >= 1,
+      behind: (x, z) => { this.camera.getWorldDirection(look); return (x - this.camera.position.x) * look.x + (z - this.camera.position.z) * look.z < 0 || this.clearView(this.camera.position, x, 1.5, z, 0.05) < 1; },
+      inWay: (x, z) => !!this.traffic.near(x, z, 2.6) || this.cars.some((k) => k.y < 1 && Math.hypot(k.posX - x, (k.z ?? k.fixedZ) - z) < 2.8 + (k.half ?? 0)) || (Math.hypot(this.heroCarPos.x - x, this.heroCarPos.z - z) < 2.8),
+      clock: () => this.traffic.clock(),
+      clear: (x, z, r) => this.street.clearSpots(x, z, r),
+      say: (who, text) => { this.chatterOut = { who, text }; },
+      wanted: () => this.crime.wanted.stars,
+      armed: () => !!this.guns.gun && !this.isDriving,
+      hot: () => this.isDriving && !this.cur.own && this.crime.trail.hot(`car${this.cur.id}`),
+      wreck: () => this.isDriving && this.carHealthPct < 34,
+    });
+    this.crime.onDuty = { near: (x, z, r) => this.beat!.near(x, z, r), eyes: () => this.beat!.eyes() };
     window.addEventListener('keydown', (e) => {
       if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement || e.repeat) return;
       if (e.code === 'KeyQ') { if (this.armedNow()) this.guns.press(); else this.throwPunch(); }
@@ -2452,7 +2493,7 @@ export class CityWorld {
       onShout: () => { if (this.simTime - this.coneTold > 12) { this.coneTold = this.simTime; this.onTip('Road crew', '“Slow down! There are people working here!”'); } },
     });
     this.traffic.sites = () => save().sites;
-    this.traffic.blocks = () => [...this.left.filter((v) => !v.goes), this.taken, this.impImpounded ? null : this.ownCar].filter((v): v is Vehicle => !!v && !(this.isDriving && v === this.cur)).map((v) => v.pos);
+    this.traffic.blocks = () => [...this.left.filter((v) => !v.goes), this.taken, this.impImpounded ? null : this.ownCar].filter((v): v is Vehicle => !!v && !(this.isDriving && v === this.cur)).map((v): { x: number; z: number } => v.pos).concat(this.beat?.standing() ?? []);
   }
   public get rain(): number { return this.weatherLevel; }
   public get flatTyre(): boolean { return this.isDriving && !!this.cur.flat; }
@@ -2627,7 +2668,7 @@ export class CityWorld {
 
   // ---------- Metro, fuel, City Hall, traffic law ----------
   public services!: CityServices;
-  public onRedLight: (() => void) | null = null;
+  public onRedLight: ((own: boolean, plate: string) => void) | null = null;
   private inJunction = '';
 
   public get fuel(): number { return this.cur.fuel; }
@@ -2671,7 +2712,7 @@ export class CityWorld {
 
   /** Cameras watch about a third of the junctions. Only your own plates lead back to you. */
   private watchLights(): void {
-    if (!this.cur.own || this.heroCarSpeed < 5) { this.inJunction = ''; return; }
+    if (this.heroCarSpeed < 5) { this.inJunction = ''; return; }
     const p = this.heroCarPos;
     const ix = XS.findIndex((x) => Math.abs(x - p.x) < 9), iz = ZS.findIndex((z) => Math.abs(z - p.z) < 9);
     if (ix < 0 || iz < 0 || !isJunction(XS[ix], ZS[iz])) { this.inJunction = ''; return; }
@@ -2679,7 +2720,9 @@ export class CityWorld {
     if (k === this.inJunction) return;
     this.inJunction = k;
     const alongZ = Math.abs(Math.cos(this.heroCarYaw)) > 0.7;
-    if (hasCamera(ix, iz) && signal(ix, iz, alongZ, this.traffic.clock()) === 'red' && this.crime.wanted.stars === 0) this.onRedLight?.();
+    if (this.crime.wanted.stars || signal(ix, iz, alongZ, this.traffic.clock()) !== 'red') return;
+    if (hasCamera(ix, iz)) this.onRedLight?.(this.cur.own, this.cur.plate ?? '');
+    this.beat?.saw('light');
   }
 
   // ---------- The Undercroft ----------
@@ -3511,6 +3554,17 @@ export class CityWorld {
     return Math.max(floor, best);
   }
 
+  /** At the side of the road: from in front of the wing, with whoever is at the window in it. */
+  private roadsideCam(): boolean {
+    const cop = this.isDriving ? this.beat?.window() : null;
+    if (!cop) return false;
+    const f = this.heroCarYaw, p = this.heroCarPos, eye = new THREE.Vector3(p.x, p.y + 1.6, p.z);
+    const at = new THREE.Vector3(p.x + Math.sin(f) * 4.4 + Math.cos(f) * 3.4, p.y + 1.7, p.z + Math.cos(f) * 4.4 - Math.sin(f) * 3.4);
+    at.lerpVectors(eye, at, Math.max(0.5, this.clearView(eye, at.x, at.y, at.z)));
+    this.camera.position.lerp(at, this.ease(0.07));
+    this.camera.lookAt((cop.x + p.x) / 2, p.y + 0.55, (cop.z + p.z) / 2);
+    return true;
+  }
   private thirdPersonCam(lerpF: number): void {
     const inD = this.interiorId ? this.interiors.get(this.interiorId) : null;
     let dist = inD ? Math.min(this.camDist, inD.hard && !this.jailed ? 7 : 5.2) : this.camDist;
@@ -4498,8 +4552,10 @@ export class CityWorld {
     grp.userData.look = { kind: isSports ? 'sport' : isSUV ? 'suv' : 'sedan', color: colorHex, livery } satisfies CarLook;
     grp.scale.setScalar(CAR_SCALE);
     grp.userData.car = { drive, shell, driver, brakes, body } satisfies CarRig;
+    this.setPlate(grp, livery === 'police' ? `POL ${100 + (this.plateNo++ % 90)}` : plateOf(this.plateNo++ % 128));
     return grp;
   }
+  private plateNo = 40;
   private brakeMat: THREE.MeshBasicMaterial | null = null;
 
   /** Any vehicle on the road, ready to drive. */
@@ -4839,6 +4895,7 @@ export class CityWorld {
       }
     }
     if (reach) return { id: 'car', label: reach.label };
+    if (!this.crime.wanted.stars && this.beat?.officer(this.playerPos.x, this.playerPos.z)) return { id: 'talk', label: 'Press E — Talk to the officer', target: 'cop' };
     if (near) return { id: 'talk', label: `Press E — Talk to ${near.name || 'them'}`, target: 'ped' };
     return null;
   }
@@ -5169,7 +5226,7 @@ export class CityWorld {
     if (!this.interiorId && !this.isDriving) this.outside.copy(this.playerPos);
     this.traffic.obstacle.x = this.isDriving || !this.interiorId ? this.focusX : 1e6;
     this.traffic.obstacle.z = this.focusZ;
-    if (!this.cine && !this.frozen && !this.intro) this.crime.update(clampedDt);
+    if (!this.cine && !this.frozen && !this.intro) { this.crime.update(clampedDt); this.beat?.update(clampedDt, !this.interiorId && !this.jailed && this.port.mode === 'ashore' && !this.air.flying); }
     this.shady.update(clampedDt, this.camera.position, this.playerPos.x, this.playerPos.z, ((clockTime % 24) + 24) % 24, WORLD_FX.uNight.value, this.crime.wanted.stars > 0);
     this.port.update(clampedDt, this.camera.position, this.playerPos.x, this.playerPos.z, WORLD_FX.uNight.value, this.weatherLevel, this.frozen || this.impLocked || !!this.cine);
     this.out.update(clampedDt, this.camera.position, this.focusX, this.focusZ, WORLD_FX.uNight.value, (h, sw) => this.applyGait(h.leftArm, h.rightArm, h.leftLeg, h.rightLeg, sw));
@@ -5281,7 +5338,7 @@ export class CityWorld {
           for (const o of H.half > 3 ? [H.half, 0, -H.half] : [H.half, -H.half]) {
             const cx = this.heroCarPos.x + fwx * o, cz = this.heroCarPos.z + fwz * o;
             let c = this.street.carContact(cx, cz) ?? this.works?.contact(cx, cz, 0.95) ?? null;
-            const t = c ? null : this.traffic.near(cx, cz, 2.7) ?? (() => { for (const k of this.cars) { const bx = THREE.MathUtils.clamp(cx, k.posX - (k.half ?? 0), k.posX + (k.half ?? 0)); if (k.y < 1 && Math.hypot(bx - cx, (k.z ?? k.fixedZ) - cz) < 2.5) return { x: bx, z: k.z ?? k.fixedZ, ry: k.group.rotation.y }; } return null; })() ?? [...this.left, this.taken, this.ownCar].find((v) => v && v !== this.cur && !(v.own && this.impImpounded) && Math.hypot(v.pos.x - cx, v.pos.z - cz) < 2.4)?.pos ?? null;
+            const t = c ? null : this.traffic.near(cx, cz, 2.7) ?? (() => { for (const k of this.cars) { const bx = THREE.MathUtils.clamp(cx, k.posX - (k.half ?? 0), k.posX + (k.half ?? 0)); if (k.y < 1 && Math.hypot(bx - cx, (k.z ?? k.fixedZ) - cz) < 2.5) return { x: bx, z: k.z ?? k.fixedZ, ry: k.group.rotation.y }; } return null; })() ?? [...this.left, this.taken, this.ownCar].find((v) => v && v !== this.cur && !(v.own && this.impImpounded) && Math.hypot(v.pos.x - cx, v.pos.z - cz) < 2.4)?.pos ?? (this.beatHit = this.beat?.contact(cx, cz) ?? null);
             if (t) { const ex = cx - t.x, ez = cz - t.z, d = Math.hypot(ex, ez) || 0.01; c = { x: ex / d, z: ez / d, depth: 2.5 - d }; }
             if (!c) continue;
             if (!this.collidesAt(this.heroCarPos.x + c.x * c.depth, cy, this.heroCarPos.z + c.z * c.depth, 1.2)) {
@@ -5294,6 +5351,7 @@ export class CityWorld {
               if (t && 'ry' in t) blow = Math.max(3, spd0 - 7 * Math.cos((t as { ry: number }).ry - this.heroCarYaw) * Math.sign(this.heroCarSpeed || 1)); // running into the back of somebody moving is not running into a wall, and head-on is worse
               if (t && blow > 3.5) this.shunted(t.x, t.z, blow);
               if (into > 0.6) hit = true;
+              if (this.beatHit && t === this.beatHit && blow > 5 && this.sparkWait <= 0) this.crime.commit('ram_police', true);
               this.heroCarSpeed *= 1 - Math.min(0.9, into);
             }
           }
@@ -5356,7 +5414,8 @@ export class CityWorld {
         this.chaseYaw += Math.atan2(Math.sin(this.heroCarYaw + drift - this.chaseYaw), Math.cos(this.heroCarYaw + drift - this.chaseYaw)) * this.ease(0.105);
         this.camYaw = this.heroCarYaw + Math.PI + this.lookRound;
         const viewYaw = this.chaseYaw + this.lookRound;
-        if (this.camMode === 'Hood' || this.camMode === 'First-Person') {
+        if (this.roadsideCam()) this.snapCam = false;
+        else if (this.camMode === 'Hood' || this.camMode === 'First-Person') {
           const tall = H.up - HANDLING.sedan.up, big = tall > 0.6; // a bus or a van has no bonnet: look out from just ahead of the glass
           const fwd = big ? H.half + 1.4 : this.camMode === 'Hood' ? 0.95 + tall * 1.1 : 0.15 + tall;
           const up = (this.camMode === 'Hood' ? 1.38 : 1.32) + Math.max(0, tall) * 0.42;

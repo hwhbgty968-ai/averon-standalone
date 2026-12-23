@@ -31,6 +31,7 @@ import type { QualityPreset, ToastMessage } from '../systems/types';
 import type { CityWorld } from '../world/cityWorld';
 import { CONTACTS } from '../systems/phone';
 import { PER_FILL, TYRE_FEE, WASH_FEE } from '../systems/roads';
+import { PLATE_FEE, SLACK } from '../systems/speed';
 import { DISTRICT_COLOR } from '../systems/cityPlan';
 import { HOME_UPGRADES, homeEntrance } from '../systems/places';
 import { BUOYS, COVE, GULL, QUAY, WRECK } from '../systems/port';
@@ -142,6 +143,7 @@ export class AppUI {
   private shotBtn!: HTMLButtonElement;
   private minimapCtx!: CanvasRenderingContext2D;
   private speedBadge!: HTMLElement;
+  private speedSaid = '';
   private interactPromptEl!: HTMLButtonElement;
 
   constructor(root: HTMLElement, store: GameStore, world: CityWorld) {
@@ -440,7 +442,7 @@ export class AppUI {
     const prompt = this.world.getNearestPrompt();
     if (!prompt) return;
     if (prompt.id === 'port_talk' && prompt.target) return this.openDialogue(prompt.target);
-    if ((prompt.id !== 'talk' || prompt.target === 'ped') && this.under?.interact(prompt.id, prompt.target)) return;
+    if ((prompt.id !== 'talk' || prompt.target === 'ped' || prompt.target === 'cop') && this.under?.interact(prompt.id, prompt.target)) return;
     if (prompt.id === 'shady' && prompt.target) return this.shady?.talk(prompt.target);
     if (this.heist?.interact(prompt.id, prompt.target) || this.custody?.interact(prompt.id)) return;
     if (prompt.id === 'pothole') return this.store.reportHole(Number(prompt.target));
@@ -509,9 +511,11 @@ export class AppUI {
     const ms = this.world.getMinimapState();
     if (ms.driving) {
       this.speedBadge.style.display = 'block';
-      this.speedBadge.textContent = `${ms.speedKmh} KM/H · ${ms.carName ?? 'GT'}`;
+      const cap = this.world.speedLimit(), over = ms.speedKmh > cap + SLACK, say = `${ms.speedKmh} KM/H · ${ms.carName ?? 'GT'}`, key = `${say}|${cap}|${over}`;
+      if (key !== this.speedSaid) { this.speedSaid = key; this.speedBadge.innerHTML = `<i class="limit${over ? ' over' : ''}">${cap}</i>${say}`; }
     } else if (ms.afloat) {
       this.speedBadge.style.display = 'block';
+      this.speedSaid = '';
       this.speedBadge.textContent = `${ms.knots} KNOTS`;
     } else {
       this.speedBadge.style.display = 'none';
@@ -1792,6 +1796,11 @@ export class AppUI {
         this.dlg.tree = getTalkTree(key, this.dialogueCtx()) ?? this.dlg.tree;
         next = 'start';
         break;
+      case 'plate':
+        this.showScene({ speaker: 'Joe (Mechanic)', text: `"Personal plate? $${PLATE_FEE}. People love them. You will never be able to deny you were anywhere again." Yours says ${this.store.plate}.`, html: '<input class="plate-in" maxlength="8" placeholder="BIG BOSS" aria-label="What should it say?" autocomplete="off" spellcheck="false" onkeydown="event.stopPropagation()">', choices: [
+          { label: `Fit it. ($${PLATE_FEE})`, pick: () => { const v = document.querySelector<HTMLInputElement>('.plate-in')?.value ?? ''; if (this.store.buyPlate(v)) { this.world.setOwnPlate(this.store.plate); playSfx('coin'); this.showScene(null); this.store.toast('New plate', `Your GT now says ${this.store.plate}.`, 'success'); } } },
+          { label: 'Leave it as it is.', pick: () => this.showScene(null) }] });
+        return;
       case 'insure':
         this.store.buyInsurance();
         this.dlg.tree = getTalkTree(key, this.dialogueCtx()) ?? this.dlg.tree;

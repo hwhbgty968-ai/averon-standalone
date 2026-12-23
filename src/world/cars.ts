@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { FleetPlates } from './plates';
 
 export type CarKind = 'sedan' | 'suv' | 'sport';
 export type Livery = 'plain' | 'police' | 'taxi';
@@ -146,6 +147,13 @@ function sheet(s: Shell, rows: THREE.Vector3[][], closed: boolean, face: (i: num
     const k = (j + 1) % C;
     for (const [y, x] of flip > 0 ? [[i, j], [i, k], [i + 1, j], [i, k], [i + 1, k], [i + 1, j]] : [[i, j], [i + 1, j], [i, k], [i, k], [i + 1, j], [i + 1, k]]) s.vert(rows[y][x].clone().addScaledVector(nor[y][x], lift), nor[y][x], f[0], f[1]);
   }
+}
+
+/** Where the number plates go: height, how far along, and which way they face. */
+export function plateSpots(kind: RideKind): { y: number; z: number; d: 1 | -1 }[] {
+  if (kind === 'van' || kind === 'bus') { const T = TRUCK[kind], y = T.sill + 0.12; return [{ y, z: -T.L / 2 - 0.09, d: -1 }, { y, z: T.L / 2 + 0.11, d: 1 }]; }
+  const S = SPEC[kind], zb = S.half[0][0], zf = S.half[S.half.length - 1][0];
+  return [{ y: at(S.top, zb) - 0.2, z: zb, d: -1 }, { y: S.sill + 0.15, z: zf + 0.02, d: 1 }];
 }
 
 export interface CarParts {
@@ -577,6 +585,7 @@ export class CarFleet {
   private readonly far: Record<'sedan' | 'suv', THREE.InstancedMesh>;
   private readonly lamps: Record<'sedan' | 'suv', THREE.InstancedMesh>;
   readonly lampMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  private readonly plates: FleetPlates;
 
   constructor(parent: THREE.Object3D, max: number, private readonly nearMax = 26, private readonly reach = 62) {
     const paint = carMaterial();
@@ -589,6 +598,7 @@ export class CarFleet {
       return im;
     };
     const both = (f: (k: 'sedan' | 'suv') => THREE.InstancedMesh): Record<'sedan' | 'suv', THREE.InstancedMesh> => ({ sedan: f('sedan'), suv: f('suv') });
+    this.plates = new FleetPlates(parent, nearMax);
     this.near = both((k) => mk(buildCar(k).body, paint, nearMax, true));
     this.far = both((k) => mk(buildCar(k, 'plain', true).body, paint, max, false));
     this.lamps = both((k) => mk(buildCar(k).lights, this.lampMat, max, false));
@@ -596,16 +606,19 @@ export class CarFleet {
 
   begin(): void {
     for (const s of [this.near, this.far, this.lamps]) s.sedan.count = s.suv.count = 0;
+    this.plates.begin();
   }
 
-  add(kind: 'sedan' | 'suv', m: THREE.Matrix4, color: THREE.Color, dist: number): void {
+  add(kind: 'sedan' | 'suv', m: THREE.Matrix4, color: THREE.Color, dist: number, plate = 0): void {
     const close = dist < this.reach && this.near[kind].count < this.nearMax, im = close ? this.near[kind] : this.far[kind], l = this.lamps[kind];
     if (im.count >= im.instanceMatrix.count) return;
     im.setMatrixAt(im.count, m); im.setColorAt(im.count, color); im.count++;
+    if (close && dist < 45) this.plates.add(kind, m, plate);
     l.setMatrixAt(l.count++, m);
   }
 
   end(): void {
+    this.plates.end();
     for (const s of [this.near, this.far, this.lamps]) for (const im of [s.sedan, s.suv]) {
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;

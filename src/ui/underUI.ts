@@ -16,6 +16,7 @@ import type { Agent, JailNews } from '../world/jail';
 import type { Front } from '../world/hideaways';
 import { blockMap } from './blockMap';
 import type { SceneNode } from './justiceFlow';
+import { StopUI } from './stopUI';
 import { CardTable, PeopleUI, type Sharp } from './peopleUI';
 import { memory } from '../systems/people';
 
@@ -43,6 +44,8 @@ export class UnderUI {
   private sec = 0;
   private jail: HTMLElement;
   private alarm: HTMLElement;
+  private pull: HTMLElement;
+  private stops: StopUI;
   readonly people: PeopleUI;
   private table: CardTable;
   private night = false;
@@ -57,7 +60,17 @@ export class UnderUI {
     this.alarm = document.createElement('div');
     this.alarm.className = 'jail-warn';
     hud.appendChild(this.alarm);
+    this.pull = document.createElement('div');
+    this.pull.className = 'jail-warn pull';
+    hud.appendChild(this.pull);
     this.people = new PeopleUI((n) => ui.showScene(n), st, () => ({ inside: world.isJailed(), day: st.life.day ?? 0, hour: st.clockTime, wet: world.rain > 0.3, season: '', fame: st.crime.rep / 4, wanted: world.crime.wanted.stars > 0 }));
+    this.stops = new StopUI((n) => ui.showScene(n), st, world, (b, by) => this.people.think(b, by));
+    const beat = world.beat!;
+    beat.onClocked = (o, b) => { const n = `Officer ${b.name.split(' ')[1]}`; world.say(n, o.kind === 'speed' ? 'You. In the hurry. Pull over.' : o.kind === 'stolen' ? 'Driver, that car is not yours. Pull over NOW.' : 'Driver, pull over, please. Side of the road.'); };
+    beat.onWindow = (o, b) => { if (ui.busy()) return false; this.stops.open(o, b); return true; };
+    beat.onFled = () => { if (!world.crime.wanted.stars) world.crime.commit('fled_stop', true); };
+    beat.onJoin = (at) => world.crime.join(at);
+    beat.onGun = () => { world.crime.commit('brandish', true); };
     world.crime.feel = (seed) => memory(st.life.people ?? {}, seed).f;
     world.crime.onUpset = (b, by) => this.people.think(b, by);
     world.crime.onRing = (f) => st.toast(f.row?.why === 'crash' ? 'They rang the police' : 'Someone rang the police', f.row?.why === 'crash' ? 'You did not settle it, so somebody else will.' : `${f.name ?? 'They'} described you very well.`, 'warning');
@@ -117,6 +130,25 @@ export class UnderUI {
       this.bye('Say nothing.'),
     ]);
   }
+  /** The ones in uniform have names as well, and some of them talk too much. */
+  private officer(): void {
+    const at = this.world.playerAt(), q = this.world.beat?.officer(at.x, at.z);
+    if (!q) return;
+    const b = q.b, name = `Officer ${b.name.split(' ')[1]}`, posts = this.world.beat!.posts.filter((p) => !p.busy);
+    this.people.open(b, name, { staff: true, does: (a) => { if (a !== 'leave') { this.world.crime.commit('assault', true); } }, also: () => [
+      { label: 'Anywhere I should drive slowly today?', pick: () => {
+        const f = memory(this.st.life.people ?? {}, b.seed).f, p = posts[(b.seed + (this.st.life.day ?? 0)) % Math.max(1, posts.length)];
+        this.say(name, !p ? '"Everywhere. That is the idea."' : f + b.t.warmth > 62 ? `They look both ways. "${p.where}. You did not hear it from me. You heard it from the wind."` : '"Yes. All of it. There are signs."', [{ label: 'Right.', pick: () => this.ui.showScene(null) }]);
+      } },
+    ] });
+  }
+  /** Blue lights in the mirror, and how long you have got. */
+  private mirror(): void {
+    const h = this.ui.busy() ? null : this.world.beat?.hud() ?? null, t = h ? `<b>${Math.ceil(h.left)}</b><span>PULL OVER. ${h.text[0].toUpperCase()}${h.text.slice(1)}</span>` : '';
+    if (t === this.pulled) return;
+    this.pulled = t; if (t) this.pull.innerHTML = t; this.pull.classList.toggle('on', !!t);
+  }
+  private pulled = '';
   knows(id: string): boolean { return !!soul(id); }
 
   /** Everything the prompt can point at that belongs here. */
@@ -127,6 +159,7 @@ export class UnderUI {
     if (kind === 'jail') { this.wing(target); return true; }
     if (kind !== 'talk') return false;
     if (target === 'ped') { this.passer(); return true; }
+    if (target === 'cop') { this.officer(); return true; }
     if (target.startsWith('soul_')) { this.inmate(target.slice(5)); return true; }
     if (target.startsWith('jail_')) { this.staff(target.slice(5)); return true; }
     if (target.startsWith('uw_')) { this.belowTalk(target.slice(3)); return true; }
@@ -464,6 +497,7 @@ export class UnderUI {
 
   tick(dt: number): void {
     this.warn();
+    this.mirror();
     this.hue();
     this.sec += dt;
     if (this.sec < 1) return;

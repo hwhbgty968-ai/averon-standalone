@@ -728,7 +728,7 @@ export class Outlands {
       D.rotation.set(-Math.atan2((b.y - a.y) * c.dir, L), c.ry, 0, 'YXZ');
       D.scale.setScalar(CAR_SCALE);
       D.updateMatrix();
-      if (!far) this.fleet.add(this.kind(i) as 'sedan' | 'suv', D.matrix, this.paints[i], Math.hypot(x - cam.x, z - cam.z));
+      if (!far) this.fleet.add(this.kind(i) as 'sedan' | 'suv', D.matrix, this.paints[i], Math.hypot(x - cam.x, z - cam.z), 60 + i);
     });
     this.fleet.end();
   }
