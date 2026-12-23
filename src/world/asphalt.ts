@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WORLD_FX } from './cinematic';
+import { mark } from './season';
 
 let grainMap: THREE.DataTexture | null = null;
 let wearMap: THREE.CanvasTexture | null = null;
@@ -80,6 +81,7 @@ function wear(): THREE.CanvasTexture {
  * stone grain, cracks, sealed cracks, dug-up patches, oil, manholes and paint that has worn off the high spots.
  */
 export function addAsphalt(m: THREE.MeshStandardMaterial, o: { base?: string; manholes?: boolean } = {}): void {
+  mark(m, 'SNOW_ROAD');
   const before = m.onBeforeCompile, base = new THREE.Color(o.base ?? '#4a4b4e'), key = m.customProgramCacheKey();
   const id = `asphalt|${o.manholes ?? true}|${base.getHexString()}|${m.name}|${key}`;
   m.customProgramCacheKey = () => id;

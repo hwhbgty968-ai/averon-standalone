@@ -33,6 +33,7 @@ import {
 import { computeMetrics, getUpgradeCost } from './economy';
 import { playSfx } from './audio';
 import { PLATE_FEE, plateOf, vanity } from './speed';
+import { feastOn, seasonOf, dayOf } from './seasons';
 import { PER_FILL, TYRE_FEE, claim, fill, newRoads, report, shift, shiftSec, tickRoads, type Hole, type RoadSave } from './roads';
 import { WORKSITES, HUSTLE_ROUTES, incomeTax, type JobLegSpec } from './jobs';
 import { BOATS, FERRY_FARE, FISH, HIRE_SEC, ROD_PRICE, RUNS, catchValue, isNight, newPort, type Fish, type OwnBoat, type PortSave } from './port';
@@ -373,14 +374,14 @@ export class GameStore {
   }
 
   /** Called every second. ctx = what the player is doing right now. Returns world-affecting events. */
-  public tickLife(ctx: { driving: boolean; speedKmh: number }): LifeEvent[] {
-    const l = this.life;
+  public tickLife(ctx: { driving: boolean; speedKmh: number; out?: boolean }): LifeEvent[] {
+    const l = this.life, yr = seasonOf(l.day ?? 0);
     const events: LifeEvent[] = [];
 
     // Needs drain over time
-    l.hunger = clamp(l.hunger - 0.07);
-    l.energy = clamp(l.energy - (l.hangoverSec > 0 ? 0.07 : 0.04));
-    l.mood = clamp(l.mood - 0.012 + (l.hunger > 60 && l.energy > 50 ? 0.01 : 0));
+    l.hunger = clamp(l.hunger - 0.07 * yr.hunger);
+    l.energy = clamp(l.energy - (l.hangoverSec > 0 ? 0.07 : 0.04) * (ctx.out ? yr.tiring : 1));
+    l.mood = clamp(l.mood - 0.012 + yr.mood + (feastOn(l.day ?? 0) ? 0.01 : 0) + (l.hunger > 60 && l.energy > 50 ? 0.01 : 0));
 
     // Alcohol wears off; a hangover follows a heavy session
     const wasHeavy = l.tipsy >= 40;
@@ -648,7 +649,16 @@ export class GameStore {
     this.life.day = (this.life.day ?? 0) + 1;
     dailyDrift(c, Math.min(18, (this.life.arrests ?? 0) + this.crime.jobs * 0.4));
     const home = HOUSING.find((h) => h.id === this.state.housing.currentHomeId);
-    const bill = dailyBill(home?.valuation ?? 0, c);
+    const day = this.life.day, yr = seasonOf(day), feast = feastOn(day);
+    if (dayOf(day) === 1) {
+      this.toast(`${yr.name} is here`, `${yr.up} ${yr.down}`, 'info');
+      this.pushNews('City', `${yr.name} arrives in AVERON`, yr.open);
+    }
+    if (feast) {
+      this.toast(feast.name, `${feast.text} Businesses are up ${Math.round((feast.trade - 1) * 100)}% today.`, 'success');
+      this.pushNews('City', `Today is ${feast.name}`, feast.text);
+    }
+    const bill = Math.round(dailyBill(home?.valuation ?? 0, c) * yr.bills);
     c.bills += bill;
     if (c.bills > bill * 4) {
       this.life.mood = clamp(this.life.mood - 12);

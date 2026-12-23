@@ -61,7 +61,7 @@ const SOFTEN = `
 
 /** Real reflections in streets and water, only for flat ground. rgb is light to add, a is how much of the ground it hides. */
 const MIRROR = `
-  uniform sampler2D tScene; ${VIEW} uniform mat4 uView, uInvView, uProj; uniform float uTime, uDamp, uWet, uNight; varying vec2 vUv;
+  uniform sampler2D tScene; ${VIEW} uniform mat4 uView, uInvView, uProj; uniform float uTime, uDamp, uWet, uNight, uSnow; varying vec2 vUv;
   ${NOISE}
   void main(){
     gl_FragColor = vec4(0.);
@@ -85,7 +85,7 @@ const MIRROR = `
       float puddle = smoothstep(.5 - uWet * .22, .72 - uWet * .2, cfN(p.xz * .16) * .65 + cfN(p.xz * .55 + 9.) * .35);
       float road = smoothstep(.16, .1, p.y);
       gloss = mix(.18, .38, road) * uDamp + puddle * mix(.14, .56, road) * uDamp;
-      gloss = min(gloss + uWet * .34, .96) * (1. - park) * (1. - beach) * (1. - smoothstep(.0, .06 * hi + .004, green));
+      gloss = min(gloss + uWet * .34, .96) * (1. - park) * (1. - beach) * (1. - smoothstep(.0, .06 * hi + .004, green)) * (1. - uSnow * mix(.96, .45, road)); // snow does not shine
       gloss *= 1. - smoothstep(160., 250., dist);
       rip = (vec2(cfN(p.xz * 9.), cfN(p.zx * 9. + 4.)) - .5) * mix(.02, .005, puddle);
     }
@@ -232,7 +232,7 @@ export class Picture {
     this.mDepth = mat(DEPTH, { tDepth: d, uNearFar: nf });
     this.mContact = mat(CONTACT, { tZ: z, uTan: tan, uPix: { value: 1 }, uR: { value: 1.9 } });
     this.mSoften = mat(SOFTEN, { tZ: z, tAo: { value: this.aoRaw.texture } });
-    this.mMirror = mat(MIRROR, { tScene: s, tZ: z, uTan: tan, uView: { value: camera.matrixWorldInverse }, uInvView: { value: camera.matrixWorld }, uProj: { value: camera.projectionMatrix }, uTime: WORLD_FX.uTime, uDamp: WORLD_FX.uDamp, uWet: WORLD_FX.uWet, uNight: WORLD_FX.uNight });
+    this.mMirror = mat(MIRROR, { tScene: s, tZ: z, uTan: tan, uView: { value: camera.matrixWorldInverse }, uInvView: { value: camera.matrixWorld }, uProj: { value: camera.projectionMatrix }, uSnow: WORLD_FX.uSnow, uTime: WORLD_FX.uTime, uDamp: WORLD_FX.uDamp, uWet: WORLD_FX.uWet, uNight: WORLD_FX.uNight });
     this.mBright = mat(BRIGHT, { tScene: s, tMirror: { value: this.none }, uPx: { value: new THREE.Vector2() } });
     this.mRays = mat(RAYS, { tScene: s, uSun: { value: this.sun }, uAspect: { value: 1.7 } });
     this.mFinal = mat(FINAL, {

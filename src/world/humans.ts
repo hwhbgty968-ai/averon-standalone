@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mark } from './season';
 import { unzlibSync } from 'three/examples/jsm/libs/fflate.module.js';
 import { HUMAN_DATA, HUMAN_META as META } from './humanData';
 
@@ -839,7 +840,7 @@ let shared: THREE.MeshStandardMaterial | null = null;
 /** Skin, cloth, hair, leather and eyes: one material for everybody, so a person is one draw call. */
 function material(): THREE.MeshStandardMaterial {
   if (shared) return shared;
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide });
+  const m = mark(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, metalness: 0, side: THREE.DoubleSide, shadowSide: THREE.DoubleSide }), 'NO_SEASON');
   const uDetail = { value: detailTexture() }, uHair = { value: hairTexture() };
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, { uDetail, uHair, uClock: clock });

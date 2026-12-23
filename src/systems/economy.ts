@@ -1,3 +1,4 @@
+import { tradeAt } from './seasons';
 import { HOME_UPGRADES } from './places';
 import { defOf, typeOf, EMPLOYEE_ROLES, HOUSING, RANKS, roundCent } from './catalogs';
 import { siteOf, type LegalForm, type SiteId } from './company';
@@ -231,7 +232,7 @@ export function computeMetrics(
     const ev = evaluateBusiness(def, biz, state.employees, {
       clockTime,
       marketIndex,
-      eventMult: eventMult * custom * Math.pow(0.88, Math.max(0, (crowd[patch(id, biz)] ?? 1) - 1)),
+      eventMult: eventMult * custom * tradeAt(state.life?.day ?? 0, def.industry) * Math.pow(0.88, Math.max(0, (crowd[patch(id, biz)] ?? 1) - 1)),
       playerSat: customerSatisfaction,
       assignedWagesPerSec: wagesByBiz[id] ?? 0,
     });

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mark } from './season';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CITY_CELLS, type Cell } from '../systems/cityPlan';
 import { CAR_SCALE, buildCar, carMaterial } from './cars';
@@ -162,7 +163,7 @@ export class Streetscape {
         float rg = fract(vLP.y * 3.4 + sin(vLP.x * 14. + vLP.z * 11.) * .09);
         diffuseColor.rgb *= (.62 + .5 * smoothstep(0., .35, rg) - .22 * smoothstep(.8, 1., rg)) * (.9 + .2 * fract(sin(floor(vLP.y * 3.4) * 78.2) * 437.5));`);
     };
-    const leaf = new THREE.MeshStandardMaterial({ map: frondTexture(), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.62, color: '#dfeed2' });
+    const leaf = mark(new THREE.MeshStandardMaterial({ map: frondTexture(), alphaTest: 0.4, side: THREE.DoubleSide, roughness: 0.62, color: '#dfeed2' }), 'EVERGREEN');
     leaf.onBeforeCompile = (sh) => {
       sh.uniforms.uTime = WORLD_FX.uTime;
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;').replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -192,7 +193,7 @@ export class Streetscape {
     this.poolMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 1.45, 0.95), map: pt, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8, fog: false });
     this.mk('pool', glowOnGround(17, 3, 1.42, 0.085, 0.19), this.poolMat, 620, false).receiveShadow = false;
 
-    const carMat = carMaterial();
+    const carMat = mark(carMaterial(), 'SNOWY');
     for (const k of ['sedan', 'suv'] as const) {
       this.mk(k, buildCar(k).body, carMat, 60, true);
       this.mk(`${k}Far`, buildCar(k, 'plain', true).body, carMat, 420, false);
@@ -238,7 +239,7 @@ export class Streetscape {
 
   private buildPeople(r: () => number): void {
     const N = 110;
-    const m = new THREE.MeshStandardMaterial({ roughness: 0.8, side: THREE.DoubleSide });
+    const m = mark(new THREE.MeshStandardMaterial({ roughness: 0.8, side: THREE.DoubleSide }), 'NO_SEASON');
     m.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float aPart, aLimb, iPhase; attribute vec3 iTop, iLeg, iSkin, iHair, aTint; varying vec3 vCol;')

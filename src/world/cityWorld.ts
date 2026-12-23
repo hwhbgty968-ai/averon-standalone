@@ -30,6 +30,8 @@ import { CafeTerrace, Fountain, signalGeometry } from './plaza';
 import { CarFx, Springs, type CarRig } from './carFx';
 import { Wear, type WearSave } from './wear';
 import { Beat } from './beat';
+import { SeasonFx, teachSeasons } from './season';
+import { seasonOf, sunTime } from '../systems/seasons';
 import { plateMesh } from './plates';
 import { limitAt, plateOf } from '../systems/speed';
 import { buildPalm, frondTexture, sideStep, type Streetscape } from './streetscape';
@@ -220,6 +222,8 @@ function pavedBox(w: number, h: number, d: number, tile = 8): THREE.BoxGeometry 
 /** Remembers how sharply this computer can draw, so it starts smooth next time. */
 const SHARP_KEY = 'averon_sharp_';
 
+teachSeasons();
+const TINT = new THREE.Color();
 export class CityWorld {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -2495,7 +2499,7 @@ export class CityWorld {
     this.traffic.sites = () => save().sites;
     this.traffic.blocks = () => [...this.left.filter((v) => !v.goes), this.taken, this.impImpounded ? null : this.ownCar].filter((v): v is Vehicle => !!v && !(this.isDriving && v === this.cur)).map((v): { x: number; z: number } => v.pos).concat(this.beat?.standing() ?? []);
   }
-  public get rain(): number { return this.weatherLevel; }
+  public get rain(): number { return this.weatherLevel * (this.year.snowing ? 0.4 : 1); }
   public get flatTyre(): boolean { return this.isDriving && !!this.cur.flat; }
   public fixTyre(): void { this.cur.flat = false; playSfx('rack'); }
 
@@ -3141,7 +3145,11 @@ export class CityWorld {
   private lightningTimer = 6;
   private thunderDelay = -1;
 
+  /** What day it is, for the time of year. */
+  public day = 0;
+  public year!: SeasonFx;
   private buildRain(): void {
+    this.year = new SeasonFx(this.scene);
     const N = 4500;
     this.rainHeads = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) {
@@ -3164,7 +3172,7 @@ export class CityWorld {
   public setWeather(w: 'clear' | 'rain' | 'storm'): void {
     this.weather = w;
     this.weatherTimer = 100 + Math.random() * 100;
-    setRainSound(w === 'clear' ? 0 : w === 'rain' ? 0.6 : 1);
+    setRainSound(w === 'clear' || this.year.snowing ? 0 : w === 'rain' ? 0.6 : 1);
   }
 
   public cycleWeather(): 'clear' | 'rain' | 'storm' {
@@ -3176,7 +3184,8 @@ export class CityWorld {
     this.weatherTimer -= dt;
     if (this.weatherTimer <= 0) {
       const r = Math.random();
-      this.setWeather(r < 0.55 ? 'clear' : r < 0.85 ? 'rain' : 'storm');
+      const s = seasonOf(this.day);
+      this.setWeather(r < s.clear ? 'clear' : r < 1 - s.storm ? 'rain' : 'storm');
     }
     const target = this.weather === 'clear' ? 0 : this.weather === 'rain' ? 0.7 : 1;
     this.weatherLevel += (target - this.weatherLevel) * Math.min(1, dt * 0.5);
@@ -3185,7 +3194,7 @@ export class CityWorld {
 
     // Lightning + delayed thunder
     this.lightning = Math.max(0, this.lightning - dt * 3.2);
-    if (this.weather === 'storm') {
+    if (this.weather === 'storm' && !this.year.snowing) {
       this.lightningTimer -= dt;
       if (this.lightningTimer <= 0) {
         this.lightning = 1;
@@ -3219,7 +3228,7 @@ export class CityWorld {
     }
 
     // Rain streaks follow the camera
-    const rainOn = lv > 0.02;
+    const rainOn = lv > 0.02 && !this.year.snowing;
     this.rainLines.visible = rainOn;
     if (rainOn) {
       (this.rainLines.material as THREE.LineBasicMaterial).opacity = 0.42 * lv;
@@ -3247,7 +3256,7 @@ export class CityWorld {
   }
 
   public getWeatherGrip(): number {
-    return 1 - 0.14 * this.weatherLevel;
+    return this.year.grip(this.weatherLevel);
   }
 
 
@@ -5018,7 +5027,7 @@ export class CityWorld {
 
   public updateLightingForClockTime(clockTime: number): void {
     const t = ((clockTime % 24) + 24) % 24;
-    const st = timeOfDay(t);
+    const hour = sunTime(t, this.year.look), st = timeOfDay(hour);
     // The wide shadow only moves in big steps, so building shadows stay put instead of crawling as you walk
     const look = this.camera.getWorldDirection(new THREE.Vector3());
     const wx = this.focusX + look.x * 45, wz = this.focusZ + look.z * 45;
@@ -5038,6 +5047,8 @@ export class CityWorld {
     this.skyDome.position.copy(this.camera.position);
     applySky(this.skyMat, st);
     this.skyMat.uniforms.uTime.value = this.simTime;
+    const yl = this.interiorId ? null : this.year.look;
+    if (yl) { st.sun.lerp(TINT.set('#ffc98a'), yl.leaf * 0.16 * (1 - st.night)); st.hemi.lerp(TINT.set('#cfe0f4'), yl.cold * 0.3 * (1 - st.night)); st.fog.lerp(TINT.set('#dfe7f0'), yl.cold * 0.22 * (1 - st.night)); }
     this.sunLight.color.copy(st.sun);
     this.sunLight.intensity = st.sunI;
     this.hemiLight.color.copy(st.hemi);
@@ -5050,9 +5061,11 @@ export class CityWorld {
     this.scene.environmentIntensity = st.env;
     WORLD_FX.uTime.value = this.simTime;
     WORLD_FX.uNight.value = st.night;
-    WORLD_FX.uHour.value = t;
-    WORLD_FX.uWet.value = this.weatherLevel;
-    WORLD_FX.uDamp.value = dampness(t, this.weatherLevel);
+    WORLD_FX.uHour.value = hour;
+    const wet = this.weatherLevel * (this.year.snowing ? 0.2 : 1);
+    WORLD_FX.uWet.value = wet;
+    WORLD_FX.uSnow.value = this.interiorId ? 0 : Math.min(1, this.year.lying * 1.5);
+    WORLD_FX.uDamp.value = Math.max(dampness(t, wet), this.year.lying * 0.45);
     if (this.picture) {
       const p = this.camera.position.clone().addScaledVector(st.sunDir, 500).project(this.camera);
       const facing = look.dot(st.sunDir);
@@ -5215,6 +5228,7 @@ export class CityWorld {
     this.focusZ = this.isDriving ? this.heroCarPos.z : this.playerPos.z;
     this.updateLightingForClockTime(clockTime);
     this.updateWeather(clampedDt);
+    this.year.update(clampedDt, this.simTime, this.day, clockTime, this.weatherLevel, this.camera.position, !this.interiorId);
     this.stepLeft(clampedDt);
     this.crashScene.setSmoke(this.heroCarPos, this.carHealthPct < 60 ? Math.min(1, (60 - this.carHealthPct) / 50) : 0);
     this.crashScene.setFirePos(this.heroCarPos);

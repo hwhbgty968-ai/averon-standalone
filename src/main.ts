@@ -1,3 +1,4 @@
+import { feastOn } from './systems/seasons';
 import { DISTRICT_NAME } from './systems/cityPlan';
 import './ui/styles.css';
 import { GameStore } from './systems/gameStore';
@@ -79,6 +80,8 @@ ui.bag = new BagUI(store, world, { redraw: () => ui.redraw() });
 world.setOwnFuel(store.life.fuel ?? 100);
 let pendingCivic: 'debate' | 'result' | null = null;
 let seasonShown = '';
+let partied = -1;
+world.day = store.life.day ?? 0;
 world.onRedLight = (own, plate) => {
   if (!own) { store.toast('Flash!', `Red light camera. The fine goes to whoever owns ${plate}. They are going to be very confused.`, 'info'); return; }
   const paid = store.payFor(80, 'Red light camera');
@@ -365,7 +368,9 @@ function animate(now: number): void {
     custody.second({ hour: store.clockTime });
     store.tickRoads(world.rain, world.playerAt());
     world.beat?.setDay(store.life.day ?? 0);
-    const evs = store.tickLife({ driving: ms.driving, speedKmh: ms.speedKmh });
+    world.day = store.life.day ?? 0;
+    if (feastOn(world.day) && store.clockTime > 20 && partied !== world.day) { partied = world.day; world.services.celebrate(90); store.toast(feastOn(world.day)!.name, 'Look up.', 'success'); }
+    const evs = store.tickLife({ driving: ms.driving, speedKmh: ms.speedKmh, out: !world.getInteriorInfo() });
     world.setJailed((store.life.jailSec ?? 0) > 0);
     for (const e of evs) {
       if (e.type === 'police_stop') {

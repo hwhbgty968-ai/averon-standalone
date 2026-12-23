@@ -4,6 +4,8 @@ import * as THREE from 'three';
 export const WORLD_FX = {
   uTime: { value: 0 },
   uWet: { value: 0 },
+  /** Lying snow. */
+  uSnow: { value: 0 },
   /** 0 = bone dry midday ground, 1 = glossy: rain, or the damp sheen of evening and night. */
   uDamp: { value: 1 },
   uNight: { value: 0 },

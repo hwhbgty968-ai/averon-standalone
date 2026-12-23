@@ -1,7 +1,7 @@
 import { playSfx } from '../systems/audio';
 import { Brag, FACE, Pontoon, SUIT, handName, total, type Card } from '../systems/cards';
 import type { GameStore } from '../systems/gameStore';
-import { answerTo, memory, moodOf, opinion, remember, swings, type Act, type Answer, type Being, type Scene } from '../systems/people';
+import { answerTo, gloomOf, memory, moodOf, opinion, remember, swings, type Act, type Answer, type Being, type Scene } from '../systems/people';
 import type { SceneNode } from './justiceFlow';
 
 type Choice = SceneNode['choices'][number];
@@ -24,7 +24,7 @@ export class PeopleUI {
     this.line(b, name, a, o, []);
   }
   private line(b: Being, name: string, a: Answer, o: Parameters<PeopleUI['open']>[2], said: Act[]): void {
-    const c = this.scene(), m = memory(this.save, b.seed), mood = moodOf(b, c.day, c.wet ? 1 : 0);
+    const c = this.scene(), m = memory(this.save, b.seed), mood = moodOf(b, c.day, gloomOf(c));
     const card = `<div class="who"><b>${c.inside || o.staff ? '' : `${b.job[0].toUpperCase()}${b.job.slice(1)}. `}${b.words[0][0].toUpperCase()}${b.words[0].slice(1)} and ${b.words[1]}</b><span>Today: ${mood.word}</span><i style="--f:${(m.f + 100) / 2}%"></i><em>${opinion(m.f)}</em></div>`;
     if (a.does) { this.show({ speaker: name, text: a.text, html: card, choices: [{ label: a.does === 'fight' ? 'Put your hands up.' : a.does === 'police' ? 'Time to go.' : 'Let them go.', danger: a.does === 'fight', pick: () => { this.show(null); o.does(a.does!); } }] }); return; }
     const say = (act: Act, label: string, danger = false): Choice => ({ label, danger, pick: () => {

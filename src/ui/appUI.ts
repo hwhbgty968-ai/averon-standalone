@@ -32,6 +32,7 @@ import type { CityWorld } from '../world/cityWorld';
 import { CONTACTS } from '../systems/phone';
 import { PER_FILL, TYRE_FEE, WASH_FEE } from '../systems/roads';
 import { PLATE_FEE, SLACK } from '../systems/speed';
+import { dateWord, feastOn, seasonOf } from '../systems/seasons';
 import { DISTRICT_COLOR } from '../systems/cityPlan';
 import { HOME_UPGRADES, homeEntrance } from '../systems/places';
 import { BUOYS, COVE, GULL, QUAY, WRECK } from '../systems/port';
@@ -830,13 +831,14 @@ export class AppUI {
     const ct = ((this.store.clockTime % 24) + 24) % 24;
     const hrs = Math.floor(ct);
     const mins = Math.floor((ct - hrs) * 60);
+    const day = this.store.life.day ?? 0, when = feastOn(day)?.name ?? seasonOf(day).name;
     const clockStr = `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
     if (this.store.activeEvent) {
       const pct = Math.round((this.store.activeEvent.multiplier - 1) * 100);
       const sign = pct >= 0 ? '+' : '';
-      this.worldPill.innerHTML = `<b>${clockStr}</b><span>${this.store.activeEvent.name} ${sign}${pct}%</span>`;
+      this.worldPill.innerHTML = `<b>${clockStr}<i>${when}</i></b><span>${this.store.activeEvent.name} ${sign}${pct}%</span>`;
     } else {
-      this.worldPill.innerHTML = `<b>${clockStr}</b>`;
+      this.worldPill.innerHTML = `<b>${clockStr}<i>${when}</i></b><span>${dateWord(day)}</span>`;
     }
   }
 

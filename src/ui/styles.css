@@ -738,6 +738,7 @@ html, body { font-family: 'Avenir Next', 'Inter', 'Segoe UI', system-ui, -apple-
 .world-pill span { display: none; color: var(--peach); }
 .menu-open .hud-top-bar { flex-wrap: wrap; justify-content: flex-end; max-width: 560px; }
 .menu-open .stat-tile:not(:first-child) { display: flex; }
+.world-pill b i { margin-left: 8px; font-style: normal; font-size: .72em; opacity: .85; color: var(--peach); }
 .menu-open .world-pill { top: 104px; }
 .menu-open .world-pill span { display: inline; }
 .stat-label { text-transform: uppercase; letter-spacing: 0.06em; font-size: 10px; font-weight: 700; }

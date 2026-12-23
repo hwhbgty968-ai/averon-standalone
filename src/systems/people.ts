@@ -33,6 +33,8 @@ export function moodOf(b: Being, day: number, gloom = 0): { word: string; v: num
   const word = at(v > 0.16 ? GOOD_MOODS : v < -0.16 ? BAD_MOODS : FLAT_MOODS, hash(b.seed, 200 + day));
   return { word, v };
 }
+/** Weather, time of year and holidays all get into people. */
+export const gloomOf = (c: Scene): number => (c.wet ? 1 : 0) + (c.season === 'winter' ? 0.35 : c.season === 'spring' ? -0.4 : 0) - (c.feast ? 1 : 0);
 export const an = (w: string): string => `${/^[aeiou]/i.test(w) ? 'an' : 'a'} ${w}`;
 
 export function memory(s: PeopleSave, seed: number): Memory { return s[seed] ?? { f: 0, met: 0, day: -1 }; }
@@ -50,7 +52,7 @@ export function remember(s: PeopleSave, seed: number, by: number, day: number): 
 export const opinion = (f: number): string => (f <= -45 ? 'Cannot stand you' : f <= -12 ? 'Does not like you' : f < 12 ? 'No opinion of you yet' : f < 40 ? 'Likes you' : 'A friend');
 
 export type Act = 'hello' | 'day' | 'job' | 'praise' | 'insult' | 'joke' | 'sorry' | 'gift' | 'rumour' | 'bye';
-export interface Scene { inside?: boolean; day: number; hour: number; wet: boolean; season: string; fame: number; wanted: boolean; rumours: string[] }
+export interface Scene { inside?: boolean; day: number; hour: number; wet: boolean; season: string; feast?: boolean; fame: number; wanted: boolean; rumours: string[] }
 export interface Answer { text: string; by: number; does?: 'fight' | 'leave' | 'police' }
 
 const HELLO = {
@@ -79,7 +81,7 @@ const pick = (l: readonly string[], r: number): string => l[Math.floor(r * l.len
 
 /** What they say, how much it changes what they think of you, and whether they do something about it. */
 export function answerTo(b: Being, m: Memory, act: Act, c: Scene, rnd: () => number = Math.random): Answer {
-  const { temper, nerve, warmth, honest, talk } = b.t, mood = moodOf(b, c.day, c.wet ? 1 : 0), r = rnd(), cross = temper - 50 + (mood.v < -0.16 ? 14 : 0) - m.f * 0.3;
+  const { temper, nerve, warmth, honest, talk } = b.t, mood = moodOf(b, c.day, gloomOf(c)), r = rnd(), cross = temper - 50 + (mood.v < -0.16 ? 14 : 0) - m.f * 0.3;
   if (act === 'hello') {
     if (c.wanted) return nerve > 72 && honest > 55 ? { text: '"I know exactly who you are, and I am dialling."', by: -8, does: 'police' } : { text: pick(FEAR, r), by: -4, does: 'leave' };
     if (m.grudge) return { text: pick(HELLO.grudge, r), by: 0 };

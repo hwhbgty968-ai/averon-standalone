@@ -19,6 +19,7 @@ import type { SceneNode } from './justiceFlow';
 import { StopUI } from './stopUI';
 import { CardTable, PeopleUI, type Sharp } from './peopleUI';
 import { memory } from '../systems/people';
+import { feastOn, seasonOf } from '../systems/seasons';
 
 export type UnderTab = 'jobs' | 'heists' | 'ops' | 'crew' | 'fence' | 'arms' | 'hire' | 'below';
 export interface UnderHost {
@@ -63,7 +64,7 @@ export class UnderUI {
     this.pull = document.createElement('div');
     this.pull.className = 'jail-warn pull';
     hud.appendChild(this.pull);
-    this.people = new PeopleUI((n) => ui.showScene(n), st, () => ({ inside: world.isJailed(), day: st.life.day ?? 0, hour: st.clockTime, wet: world.rain > 0.3, season: '', fame: st.crime.rep / 4, wanted: world.crime.wanted.stars > 0 }));
+    this.people = new PeopleUI((n) => ui.showScene(n), st, () => ({ inside: world.isJailed(), day: st.life.day ?? 0, hour: st.clockTime, wet: world.rain > 0.3, season: seasonOf(st.life.day ?? 0).id, feast: !!feastOn(st.life.day ?? 0), fame: st.crime.rep / 4, wanted: world.crime.wanted.stars > 0 }));
     this.stops = new StopUI((n) => ui.showScene(n), st, world, (b, by) => this.people.think(b, by));
     const beat = world.beat!;
     beat.onClocked = (o, b) => { const n = `Officer ${b.name.split(' ')[1]}`; world.say(n, o.kind === 'speed' ? 'You. In the hurry. Pull over.' : o.kind === 'stolen' ? 'Driver, that car is not yours. Pull over NOW.' : 'Driver, pull over, please. Side of the road.'); };
