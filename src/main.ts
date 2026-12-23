@@ -18,6 +18,8 @@ import { playSfx, setEngine, unlockAudio } from './systems/audio';
 import { RadioSystem, type RadioContextSnapshot } from './systems/radio';
 import { GarageRaceUI } from './ui/garageRaceUI';
 import { TouchGamepadController } from './ui/touchGamepad';
+import { AddictiveLoopSystem } from './systems/addictiveLoop';
+import { ProgressionUI } from './ui/progressionUI';
 
 for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, () => unlockAudio(), { passive: true });
 
@@ -122,6 +124,8 @@ world.onSceneEvent = (e) => {
 };
 
 function handleCrash(kmh: number, preset?: { severity: 'none' | 'minor' | 'major' | 'severe'; fire: boolean; injured: boolean; wrecked: boolean }): void {
+  const lostCombo = addictive.crashCombo();
+  if (lostCombo >= 120) store.toast('Combo Lost!', `Crashed with ${lostCombo.toLocaleString()} unbanked drift pts!`, 'warning');
   if (!preset && world.inTakenCar()) { // not your car: no insurance or lawyers, but it still hurts
     playSfx('crash');
     ui.flashHurt(Math.min(0.8, kmh / 160));
@@ -156,6 +160,9 @@ const getRadioSnapshot = (): RadioContextSnapshot => ({
   topHeadline: store.state.newsFeed[0]?.headline ?? null,
 });
 
+const addictive = new AddictiveLoopSystem();
+const progUI = new ProgressionUI(uiRoot, store, addictive);
+
 const garageRace = new GarageRaceUI(uiRoot, store, {
   onApplyMods: (st) => world.applyCarMods(st),
   onStartRace: (raceId) => {
@@ -171,6 +178,15 @@ const garageRace = new GarageRaceUI(uiRoot, store, {
     garageRace.updateRaceHud(null);
     store.toast('Race Cancelled', 'Returned to free roam.', 'info');
   },
+  onValetDeliver: () => {
+    if (world.deliverCarToCurb()) {
+      playSfx('horn');
+      store.toast('Valet Delivery', 'Your car is waiting right at the curb!', 'success');
+    } else {
+      store.toast('Valet Busy', 'Step outside onto an open street to summon your car.', 'info');
+    }
+  },
+  getModDiscountPct: () => addictive.getRankInfo().current.modDiscountPct,
   isRacing: () => world.races.isRacing(),
 });
 radio.setBannerHandler((st, sub) => garageRace.showRadioBanner(st, sub));
@@ -189,6 +205,8 @@ const touchPad = new TouchGamepadController(uiRoot, {
   isDriving: () => world.isDrivingCar(),
 });
 
+ui.onContracts = () => progUI.toggle();
+ui.onDealership = () => garageRace.open('dealership');
 ui.onModShop = () => garageRace.open('modshop');
 ui.onRaces = () => garageRace.open('races');
 ui.onRadio = () => { radio.nextStation(getRadioSnapshot()); };
@@ -199,7 +217,7 @@ ui.onToggleTouch = () => {
 };
 
 const shell = new Shell(world, ui.hud, {
-  closePanels: () => garageRace.close() || ui.closePanels(),
+  closePanels: () => progUI.close() || garageRace.close() || ui.closePanels(),
   quality: () => ui.qualityName,
   cycleQuality: () => ui.pickQuality(),
   hasSave: store.hadSave,
@@ -396,16 +414,41 @@ function animate(now: number): void {
     radio.setInCar(m.driving, rSnap);
     radio.tick(now, m.playerZ, rSnap);
 
+    // High-speed Drift & Clean Driving Combo + Contracts tracker
+    const heroPos = world.getHeroCarPos();
+    const driveTick = addictive.tickDriving(smoothDt, m.driving, heroPos, m.speedKmh, world.tyreSqueal);
+    progUI.updateComboHud(driveTick.combo);
+    if (driveTick.banked) {
+      const b = driveTick.banked;
+      store.state.cash = Math.round((store.state.cash + b.cash) * 100) / 100;
+      store.state.lifetimeEarnings = Math.round((store.state.lifetimeEarnings + b.cash) * 100) / 100;
+      store.save();
+      playSfx(b.leveledUp ? 'cheer' : 'coin');
+      store.toast(
+        b.leveledUp ? `RANK UP: ${b.newRank.title}!` : `COMBO BANKED: ${b.points.toLocaleString()} pts!`,
+        `Earned +$${b.cash.toLocaleString()} Cash · +${b.xp} Empire XP`,
+        'success'
+      );
+    }
+
     // Stunt jumps tracker
-    const stunt = world.elevation.tickStunt(smoothDt, m.driving, world.getHeroCarPos(), m.speedKmh);
+    const stunt = world.elevation.tickStunt(smoothDt, m.driving, heroPos, m.speedKmh);
     if (stunt) {
       playSfx('cheer');
-      garageRace.recordStunt(stunt.distanceM, stunt.reward);
-      store.toast(`STUNT JUMP: ${stunt.name}!`, `${stunt.distanceM}m flight! Earned +$${stunt.reward.toLocaleString()} Cash!`, 'success');
+      const bonusPct = addictive.getRankInfo().current.rewardBonusPct;
+      const totalReward = Math.round(stunt.reward * (1 + bonusPct / 100));
+      garageRace.recordStunt(stunt.distanceM, totalReward);
+      addictive.recordEvent('race_or_stunt', 1, 'add');
+      const lvl = addictive.addXp(95);
+      store.toast(
+        lvl.leveledUp ? `RANK UP: ${lvl.newRank.title}!` : `STUNT JUMP: ${stunt.name}!`,
+        `${stunt.distanceM}m flight! Earned +$${totalReward.toLocaleString()} Cash · +95 XP`,
+        'success'
+      );
     }
 
     // Active Street Race tracker
-    const raceTick = world.races.tickRace(smoothDt, world.getHeroCarPos(), garageRace.state.bestTimes);
+    const raceTick = world.races.tickRace(smoothDt, heroPos, garageRace.state.bestTimes);
     garageRace.updateRaceHud(raceTick.status);
     if (raceTick.checkpointHit !== undefined) {
       playSfx('coin');
@@ -415,13 +458,20 @@ function animate(now: number): void {
     if (raceTick.finished) {
       const f = raceTick.finished;
       playSfx(f.beatPar ? 'cheer' : 'buy');
-      garageRace.recordRaceFinish(f.race.id, f.elapsedSec, f.beatPar, f.prize);
+      const bonusPct = addictive.getRankInfo().current.rewardBonusPct;
+      const totalPrize = Math.round(f.prize * (1 + bonusPct / 100));
+      garageRace.recordRaceFinish(f.race.id, f.elapsedSec, f.beatPar, totalPrize);
+      addictive.recordEvent('race_or_stunt', 1, 'add');
+      const xpGain = f.beatPar ? 210 : 80;
+      const lvl = addictive.addXp(xpGain);
       store.toast(
-        f.beatPar ? `RACE WON: ${f.race.name}!` : `Finished ${f.race.name}`,
-        `Time: ${f.elapsedSec.toFixed(1)}s (Par ${f.race.parSec}s)${f.isNewBest ? ' ★ NEW BEST!' : ''} · Prize: +$${f.prize.toLocaleString()}`,
+        lvl.leveledUp ? `RANK UP: ${lvl.newRank.title}!` : f.beatPar ? `RACE WON: ${f.race.name}!` : `Finished ${f.race.name}`,
+        `Time: ${f.elapsedSec.toFixed(1)}s (Par ${f.race.parSec}s)${f.isNewBest ? ' ★ NEW BEST!' : ''} · +$${totalPrize.toLocaleString()} · +${xpGain} XP`,
         f.beatPar ? 'success' : 'info'
       );
     }
+
+    progUI.refreshChip();
   }
   ui.updateWorldHud();
 }

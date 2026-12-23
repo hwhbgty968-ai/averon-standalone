@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Solids } from './solids';
+import { loadPolyHavenAsphalt } from './viceAtmosphere';
 
 export interface StuntJumpDef {
   id: string;
@@ -51,7 +52,20 @@ export class ElevationSystem {
     const deckLen = 220; // x = -110 .. +110
     const rampLen = 75;  // 5.8 / 75 = 7.7% smooth grade!
 
-    const asphaltMat = new THREE.MeshStandardMaterial({ color: '#222834', roughness: 0.58, metalness: 0.12 });
+    const phAsphalt = loadPolyHavenAsphalt(20, 2);
+    const asphaltMat = new THREE.MeshStandardMaterial(
+      phAsphalt
+        ? {
+            color: '#9ca3af',
+            map: phAsphalt.map,
+            normalMap: phAsphalt.normalMap,
+            normalScale: new THREE.Vector2(0.85, 0.85),
+            roughnessMap: phAsphalt.roughnessMap,
+            roughness: 0.62,
+            metalness: 0.14,
+          }
+        : { color: '#222834', roughness: 0.58, metalness: 0.12 }
+    );
     const concreteMat = new THREE.MeshStandardMaterial({ color: '#647082', roughness: 0.85, metalness: 0.08 });
     const railMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.4, metalness: 0.65 });
     const stripeMat = new THREE.MeshBasicMaterial({ color: '#facc15' });

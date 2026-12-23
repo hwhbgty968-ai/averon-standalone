@@ -6,6 +6,7 @@ import {
   SPOILER_COST,
   STREET_RACES,
   UNDERGLOW_OPTIONS,
+  VEHICLE_CATALOG,
   getCarPerfMultipliers,
   loadGarageState,
   saveGarageState,
@@ -19,11 +20,14 @@ export interface GarageRaceHooks {
   onApplyMods: (st: GarageState) => void;
   onStartRace: (raceId: string) => void;
   onCancelRace: () => void;
+  onValetDeliver: () => void;
+  getModDiscountPct: () => number;
   isRacing: () => boolean;
 }
 
 /**
  * Modular overlay controller for:
+ * - Dealership & Fleet modal (buy & swap 5 distinct cars + 1-click Curbside Valet Delivery)
  * - Mod Shop & Garage modal (Paint, Neon Underglow, Carbon Spoiler, Turbo Engine, Sport Suspension)
  * - Street Races & Stunt Jumps modal (start any race, view best times & prizes)
  * - Live Race HUD pill (checkpoint counter, timer, distance)
@@ -35,7 +39,7 @@ export class GarageRaceUI {
   private raceHud: HTMLElement;
   private radioBanner: HTMLElement;
   private radioTimer: number | null = null;
-  private openTab: 'modshop' | 'races' | null = null;
+  private openTab: 'modshop' | 'dealership' | 'races' | null = null;
 
   constructor(parent: HTMLElement, private store: GameStore, private hooks: GarageRaceHooks) {
     this.state = loadGarageState();
@@ -59,7 +63,7 @@ export class GarageRaceUI {
     return this.openTab !== null;
   }
 
-  public open(tab: 'modshop' | 'races'): void {
+  public open(tab: 'modshop' | 'dealership' | 'races'): void {
     this.openTab = this.openTab === tab ? null : tab;
     this.render();
   }
@@ -120,6 +124,12 @@ export class GarageRaceUI {
     this.store.save();
   }
 
+  private discounted(rawCost: number): number {
+    if (rawCost <= 0) return 0;
+    const disc = Math.max(0, Math.min(35, this.hooks.getModDiscountPct()));
+    return Math.round(rawCost * (1 - disc / 100));
+  }
+
   private buy(cost: number, label: string): boolean {
     if (cost <= 0) return true;
     const paid = this.store.payFor(cost, label);
@@ -140,45 +150,115 @@ export class GarageRaceUI {
     panel.className = 'panel-modal interactive';
     const header = document.createElement('div');
     header.className = 'panel-header';
-    const title = this.openTab === 'modshop' ? 'AVERON Mod Shop & Garage' : 'AVERON Street Races & Stunts';
+    const title =
+      this.openTab === 'dealership'
+        ? 'AVERON Exotics Dealership & Fleet'
+        : this.openTab === 'modshop'
+        ? 'AVERON Mod Shop & Garage'
+        : 'AVERON Street Races & Stunts';
     header.innerHTML = `<div class="panel-title">${title}</div>`;
 
     const tabRow = document.createElement('div');
     tabRow.style.display = 'flex';
-    tabRow.style.gap = '8px';
-    const bMod = document.createElement('button');
-    bMod.className = `btn ${this.openTab === 'modshop' ? 'primary' : 'dark'}`;
-    bMod.textContent = 'Mod Shop';
-    bMod.onclick = () => { this.openTab = 'modshop'; this.render(); };
-    const bRace = document.createElement('button');
-    bRace.className = `btn ${this.openTab === 'races' ? 'primary' : 'dark'}`;
-    bRace.textContent = 'Street Races';
-    bRace.onclick = () => { this.openTab = 'races'; this.render(); };
+    tabRow.style.gap = '6px';
+    tabRow.style.flexWrap = 'wrap';
+    const mkTab = (id: 'dealership' | 'modshop' | 'races', label: string) => {
+      const b = document.createElement('button');
+      b.className = `btn ${this.openTab === id ? 'primary' : 'dark'}`;
+      b.textContent = label;
+      b.onclick = () => { this.openTab = id; this.render(); };
+      return b;
+    };
+    const bValet = document.createElement('button');
+    bValet.className = 'btn dark';
+    bValet.textContent = 'Valet to Curb';
+    bValet.onclick = () => {
+      this.hooks.onValetDeliver();
+      this.close();
+    };
     const bClose = document.createElement('button');
     bClose.className = 'btn dark';
-    bClose.textContent = 'Close (Esc)';
+    bClose.textContent = 'Close';
     bClose.onclick = () => this.close();
-    tabRow.append(bMod, bRace, bClose);
+    tabRow.append(mkTab('dealership', 'Dealership'), mkTab('modshop', 'Mod Shop'), mkTab('races', 'Street Races'), bValet, bClose);
     header.appendChild(tabRow);
 
     const body = document.createElement('div');
     body.className = 'panel-body';
 
-    if (this.openTab === 'modshop') this.renderModShop(body);
+    if (this.openTab === 'dealership') this.renderDealership(body);
+    else if (this.openTab === 'modshop') this.renderModShop(body);
     else this.renderRaces(body);
 
     panel.append(header, body);
     this.modal.appendChild(panel);
   }
 
+  private renderDealership(body: HTMLElement): void {
+    const activeVeh = VEHICLE_CATALOG.find((v) => v.id === this.state.activeVehicleId) ?? VEHICLE_CATALOG[0];
+    const head = document.createElement('div');
+    head.className = 'card';
+    head.innerHTML = `
+      <div class="card-row">
+        <div>
+          <b>Active Ride: ${activeVeh.name}</b> <span style="color:#36d8cf;font-size:12px;">(${activeVeh.tier})</span>
+          <div style="color:#94a3b8;font-size:12px;margin-top:3px;">Owned Cars: <b>${this.state.ownedVehicles.length}/${VEHICLE_CATALOG.length}</b> · Mods carry onto your active ride!</div>
+        </div>
+        <div style="color:#10b981;font-weight:700;">Cash: $${Math.floor(this.store.state.cash).toLocaleString()}</div>
+      </div>
+    `;
+    body.appendChild(head);
+
+    for (const v of VEHICLE_CATALOG) {
+      const owned = this.state.ownedVehicles.includes(v.id);
+      const equipped = this.state.activeVehicleId === v.id;
+      const card = document.createElement('div');
+      card.className = 'card';
+      const row = document.createElement('div');
+      row.className = 'card-row';
+      row.innerHTML = `
+        <div>
+          <b>${v.name}</b> <span style="color:#ffb46b;font-size:12px;">· ${v.tier}</span>
+          <div style="color:#94a3b8;font-size:12px;margin-top:2px;">${v.desc}</div>
+          <div style="color:#36d8cf;font-size:12px;margin-top:4px;">Speed Bonus: +${Math.round(v.speedBonus * 100)}% · Grip Bonus: +${Math.round(v.gripBonus * 100)}%</div>
+        </div>
+      `;
+      const btn = document.createElement('button');
+      btn.className = `btn ${equipped ? 'dark' : 'primary'}`;
+      btn.disabled = equipped;
+      btn.textContent = equipped ? 'Active ✓' : owned ? 'Drive This' : `Buy $${v.price.toLocaleString()}`;
+      btn.onclick = () => {
+        if (equipped) return;
+        if (!owned) {
+          if (!this.buy(v.price, v.name)) return;
+          this.state.ownedVehicles.push(v.id);
+        } else {
+          playSfx('click');
+        }
+        this.state.activeVehicleId = v.id;
+        this.state.paintHex = v.defaultPaint;
+        saveGarageState(this.state);
+        this.hooks.onApplyMods(this.state);
+        this.hooks.onValetDeliver();
+        this.store.toast(owned ? `Switched to ${v.name}` : `Purchased ${v.name}!`, 'Valet delivered your car right to the curb!', 'success');
+        this.render();
+      };
+      row.appendChild(btn);
+      card.appendChild(row);
+      body.appendChild(card);
+    }
+  }
+
   private renderModShop(body: HTMLElement): void {
     const perf = getCarPerfMultipliers(this.state);
+    const activeVeh = VEHICLE_CATALOG.find((v) => v.id === this.state.activeVehicleId) ?? VEHICLE_CATALOG[0];
+    const disc = this.hooks.getModDiscountPct();
     const summary = document.createElement('div');
     summary.className = 'card';
     summary.innerHTML = `
       <div class="card-row">
         <div>
-          <b>Your AVERON GT Performance</b>
+          <b>${activeVeh.name} Tuning</b>${disc > 0 ? ` <span style="color:#36d8cf;font-size:12px;">(${disc}% Rank Discount!)</span>` : ''}
           <div style="color:#94a3b8;font-size:13px;margin-top:4px;">
             Top Speed: <b>+${Math.round((perf.speedMult - 1) * 100)}%</b> · Grip & Cornering: <b>+${Math.round((perf.gripMult - 1) * 100)}%</b> · Carbon Wing: <b>${this.state.spoiler ? 'Installed' : 'Stock'}</b>
           </div>
@@ -191,8 +271,9 @@ export class GarageRaceUI {
     // Performance Upgrades
     const perfCard = document.createElement('div');
     perfCard.className = 'card';
-    const nextEng = this.state.engineLevel < 3 ? ENGINE_UPGRADE_COSTS[this.state.engineLevel] : null;
-    const nextHnd = this.state.handlingLevel < 3 ? HANDLING_UPGRADE_COSTS[this.state.handlingLevel] : null;
+    const nextEng = this.state.engineLevel < 3 ? this.discounted(ENGINE_UPGRADE_COSTS[this.state.engineLevel]) : null;
+    const nextHnd = this.state.handlingLevel < 3 ? this.discounted(HANDLING_UPGRADE_COSTS[this.state.handlingLevel]) : null;
+    const wingPrice = this.discounted(SPOILER_COST);
     perfCard.innerHTML = `<div style="font-weight:700;margin-bottom:10px;">Performance Upgrades</div>`;
 
     const makeRow = (label: string, sub: string, btnText: string, disabled: boolean, onClick: () => void): HTMLElement => {
@@ -241,10 +322,10 @@ export class GarageRaceUI {
       makeRow(
         'Carbon GT Rear Wing',
         '3D carbon aero spoiler (+6% high-speed grip)',
-        this.state.spoiler ? 'Installed' : `Install $${SPOILER_COST.toLocaleString()}`,
+        this.state.spoiler ? 'Installed' : `Install $${wingPrice.toLocaleString()}`,
         this.state.spoiler,
         () => {
-          if (!this.buy(SPOILER_COST, 'Carbon GT Spoiler')) return;
+          if (!this.buy(wingPrice, 'Carbon GT Spoiler')) return;
           this.state.spoiler = true;
           saveGarageState(this.state);
           this.hooks.onApplyMods(this.state);

@@ -33,12 +33,33 @@ export interface StreetRaceDef {
   checkpoints: RaceCheckpoint[];
 }
 
+export interface VehicleModelDef {
+  id: string;
+  name: string;
+  tier: string;
+  desc: string;
+  price: number;
+  defaultPaint: string;
+  speedBonus: number;
+  gripBonus: number;
+}
+
+export const VEHICLE_CATALOG: VehicleModelDef[] = [
+  { id: 'averon_gt', name: 'AVERON GT', tier: 'Starter Sports', desc: 'Balanced coastal grand tourer with crisp handling.', price: 0, defaultPaint: '#141821', speedBonus: 0, gripBonus: 0 },
+  { id: 'solaris_cabrio', name: 'Solaris Cabrio', tier: 'Boulevard Coupe', desc: 'Sunset cruiser tuned for smooth cornering along Vice Bay.', price: 3800, defaultPaint: '#e11d48', speedBonus: 0.08, gripBonus: 0.12 },
+  { id: 'titan_suv', name: 'Titan Harbour SUV', tier: 'Luxury Heavy', desc: 'High-traction executive cruiser built for rain & rough roads.', price: 6500, defaultPaint: '#1e293b', speedBonus: 0.04, gripBonus: 0.2 },
+  { id: 'apex_rs', name: 'Apex Velocity RS', tier: 'Track Supercar', desc: 'Razor-sharp twin-turbo track weapon for downtown sprints.', price: 14500, defaultPaint: '#0284c7', speedBonus: 0.24, gripBonus: 0.18 },
+  { id: 'hyperion_v12', name: 'Sovereign Hyperion V12', tier: 'Flagship Hypercar', desc: 'Ultra-rare AVERON flagship capable of blistering Skyway speeds.', price: 38000, defaultPaint: '#ca8a04', speedBonus: 0.38, gripBonus: 0.28 },
+];
+
 export interface GarageState {
   paintHex: string;
   underglowHex: string | null;
   spoiler: boolean;
   engineLevel: number; // 0..3
   handlingLevel: number; // 0..3
+  ownedVehicles: string[];
+  activeVehicleId: string;
   bestTimes: Record<string, number>; // raceId -> best seconds
   racesWon: number;
   stuntsCompleted: number;
@@ -132,6 +153,8 @@ export function defaultGarageState(): GarageState {
     spoiler: false,
     engineLevel: 0,
     handlingLevel: 0,
+    ownedVehicles: ['averon_gt'],
+    activeVehicleId: 'averon_gt',
     bestTimes: {},
     racesWon: 0,
     stuntsCompleted: 0,
@@ -146,9 +169,12 @@ export function loadGarageState(): GarageState {
     const raw = localStorage.getItem(GARAGE_STORAGE_KEY);
     if (!raw) return base;
     const parsed = JSON.parse(raw) as Partial<GarageState>;
+    const owned = Array.isArray(parsed.ownedVehicles) && parsed.ownedVehicles.length > 0 ? parsed.ownedVehicles : ['averon_gt'];
     return {
       ...base,
       ...parsed,
+      ownedVehicles: owned,
+      activeVehicleId: parsed.activeVehicleId && owned.includes(parsed.activeVehicleId) ? parsed.activeVehicleId : owned[0],
       bestTimes: { ...(parsed.bestTimes ?? {}) },
     };
   } catch {
@@ -165,9 +191,10 @@ export function saveGarageState(st: GarageState): void {
   }
 }
 
-/** Speed & handling multipliers derived from installed Mod Shop upgrades. */
+/** Speed & handling multipliers derived from active vehicle + Mod Shop upgrades. */
 export function getCarPerfMultipliers(st: GarageState): { speedMult: number; gripMult: number } {
-  const speedMult = 1 + Math.max(0, Math.min(3, st.engineLevel)) * 0.12;
-  const gripMult = 1 + Math.max(0, Math.min(3, st.handlingLevel)) * 0.1 + (st.spoiler ? 0.06 : 0);
+  const veh = VEHICLE_CATALOG.find((v) => v.id === st.activeVehicleId) ?? VEHICLE_CATALOG[0];
+  const speedMult = 1 + veh.speedBonus + Math.max(0, Math.min(3, st.engineLevel)) * 0.12;
+  const gripMult = 1 + veh.gripBonus + Math.max(0, Math.min(3, st.handlingLevel)) * 0.1 + (st.spoiler ? 0.06 : 0);
   return { speedMult, gripMult };
 }

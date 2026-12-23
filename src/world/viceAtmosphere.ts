@@ -4,13 +4,17 @@ import exoticsUrl from '../assets/billboard_exotics.webp';
 import pulseUrl from '../assets/billboard_pulse.webp';
 import pavingAlbedoUrl from '../assets/paving_albedo.webp';
 import pavingNormalUrl from '../assets/paving_normal.webp';
+import asphaltAlbedoUrl from '../assets/asphalt_ph_albedo.webp';
+import asphaltNormalUrl from '../assets/asphalt_ph_normal.webp';
+import asphaltRoughUrl from '../assets/asphalt_ph_rough.webp';
+import envSunsetUrl from '../assets/env_sunset_ph.webp';
 
 function loadTex(url: string, srgb: boolean, repeat = false): THREE.Texture | null {
   if (typeof window === 'undefined' || typeof Image === 'undefined') return null;
   const loader = new THREE.TextureLoader();
   const t = loader.load(url);
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
+  t.anisotropy = 16;
   if (repeat) {
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
@@ -24,6 +28,39 @@ export function loadVicePavingTextures(): { map: THREE.Texture; normalMap: THREE
   const normalMap = loadTex(pavingNormalUrl, false, true);
   if (!map || !normalMap) return null;
   return { map, normalMap };
+}
+
+/** Loads real scanned CC0 Poly Haven asphalt PBR maps (albedo, normal, roughness). */
+export function loadPolyHavenAsphalt(rx = 1, ry = 1): { map: THREE.Texture; normalMap: THREE.Texture; roughnessMap: THREE.Texture } | null {
+  const map = loadTex(asphaltAlbedoUrl, true, true);
+  const normalMap = loadTex(asphaltNormalUrl, false, true);
+  const roughnessMap = loadTex(asphaltRoughUrl, false, true);
+  if (!map || !normalMap || !roughnessMap) return null;
+  for (const t of [map, normalMap, roughnessMap]) t.repeat.set(rx, ry);
+  return { map, normalMap, roughnessMap };
+}
+
+/**
+ * Loads real photographed CC0 Poly Haven sunset sky (belfast_sunset_puresky) into a PMREM reflection cubemap
+ * so car clearcoat paint, ocean waves, and skyscraper glass reflect authentic sunset clouds!
+ */
+export function loadPolyHavenSunsetEnv(renderer: THREE.WebGLRenderer, onReady: (env: THREE.Texture) => void): void {
+  if (typeof window === 'undefined' || typeof Image === 'undefined') return;
+  const loader = new THREE.TextureLoader();
+  loader.load(envSunsetUrl, (eq) => {
+    try {
+      eq.mapping = THREE.EquirectangularReflectionMapping;
+      eq.colorSpace = THREE.SRGBColorSpace;
+      const pm = new THREE.PMREMGenerator(renderer);
+      pm.compileEquirectangularShader();
+      const rt = pm.fromEquirectangular(eq);
+      eq.dispose();
+      pm.dispose();
+      onReady(rt.texture);
+    } catch {
+      // Fallback safely to procedural sky environment if PMREM fails
+    }
+  });
 }
 
 interface SearchlightRig {

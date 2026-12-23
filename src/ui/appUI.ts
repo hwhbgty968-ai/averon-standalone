@@ -63,6 +63,8 @@ export class AppUI {
   private jobKey = '';
   private hurtFlash = 0;
 
+  public onContracts?: () => void;
+  public onDealership?: () => void;
   public onModShop?: () => void;
   public onRaces?: () => void;
   public onRadio?: () => void;
@@ -288,6 +290,14 @@ export class AppUI {
     this.hurtEl = document.createElement('div');
     this.hurtEl.className = 'hurt-overlay';
     document.body.appendChild(this.hurtEl);
+    const contractsBtn = document.createElement('button');
+    contractsBtn.className = 'dock-btn';
+    contractsBtn.textContent = 'Contracts & XP';
+    contractsBtn.onclick = () => this.onContracts?.();
+    const dealerBtn = document.createElement('button');
+    dealerBtn.className = 'dock-btn';
+    dealerBtn.textContent = 'Dealership & Cars';
+    dealerBtn.onclick = () => this.onDealership?.();
     const modBtn = document.createElement('button');
     modBtn.className = 'dock-btn';
     modBtn.textContent = 'Mod Shop';
@@ -296,7 +306,7 @@ export class AppUI {
     raceBtn.className = 'dock-btn';
     raceBtn.textContent = 'Street Races';
     raceBtn.onclick = () => this.onRaces?.();
-    dock.append(modBtn, raceBtn);
+    dock.append(contractsBtn, dealerBtn, modBtn, raceBtn);
 
     const camModeBtn = document.createElement('button');
     camModeBtn.className = 'mini-btn';
@@ -329,11 +339,16 @@ export class AppUI {
     this.hudWrapper.append(this.menuEl, this.menuBtn);
     window.addEventListener('pointerdown', (e) => { if (this.menuOpen && !(e.target as HTMLElement).closest?.('.quick-menu, .menu-btn')) this.toggleMenu(false); });
 
-    // Top-left Controls Hint
+    // Auto-fading Controls Hint (clears itself once you start exploring so the screen stays pure)
     const hint = document.createElement('div');
     hint.className = 'controls-hint';
-    hint.textContent = 'Press E to use things or take a car, Q to punch, B for the menu, and Esc for all controls.';
+    hint.textContent = 'E interact / car · V camera · R radio · B menu · Esc controls';
     this.hudWrapper.appendChild(hint);
+    const fadeHint = () => hint.classList.add('faded');
+    window.setTimeout(fadeHint, 12000);
+    window.addEventListener('keydown', (e) => {
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyB'].includes(e.code)) window.setTimeout(fadeHint, 3500);
+    }, { once: true });
 
     // Bottom-left Live GTA-style City Minimap + Speedometer
     const mapBox = document.createElement('div');

@@ -97,6 +97,7 @@ export class TouchGamepadController {
   public setVisible(show: boolean): void {
     this.visible = show;
     this.root.style.display = show ? 'block' : 'none';
+    if (typeof document !== 'undefined') document.body.classList.toggle('touch-on', show);
     if (!show) {
       for (const k of this.touchKeys) this.hooks.setVirtualKey(k, false);
       this.touchKeys.clear();

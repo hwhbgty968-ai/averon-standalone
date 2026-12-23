@@ -40,7 +40,7 @@ import { CrashScene, type SceneEvent } from './crashScene';
 import { buildInterior, type InteriorDef } from './interiors';
 import { ElevationSystem } from './elevation';
 import { RacesAndModsWorld } from './racesWorld';
-import { ViceAtmosphere, loadVicePavingTextures } from './viceAtmosphere';
+import { ViceAtmosphere, loadPolyHavenAsphalt, loadPolyHavenSunsetEnv, loadVicePavingTextures } from './viceAtmosphere';
 import { getCarPerfMultipliers, type GarageState } from '../systems/garageAndRaces';
 import {
   createSignTexture,
@@ -307,11 +307,15 @@ export class CityWorld {
 
     this.camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.4, 4200);
 
-    // Pre-generate real PMREM environment reflection maps (wrapped in try/catch for Safari GPU safety)
+    // Pre-generate real PMREM environment reflection maps (upgraded asynchronously with photographed CC0 Poly Haven sunset!)
     try {
       this.envGolden = bakeSkyEnvironment(this.renderer, 17.7);
       this.envDay = bakeSkyEnvironment(this.renderer, 12);
       this.envNight = bakeSkyEnvironment(this.renderer, 22);
+      loadPolyHavenSunsetEnv(this.renderer, (phEnv) => {
+        this.envGolden = phEnv;
+        if (this.activeEnvMode === 'golden') this.scene.environment = phEnv;
+      });
     } catch {
       this.envGolden = null;
       this.envDay = null;
@@ -545,6 +549,33 @@ export class CityWorld {
     return this.isDriving;
   }
 
+  /** Valet delivers the player's own tuned car cleanly to the curb beside them. */
+  public deliverCarToCurb(): boolean {
+    if (this.interiorId || this.isDriving) return false;
+    const base = this.playerPos;
+    const offsets: [number, number][] = [
+      [4.2, 0], [-4.2, 0], [0, 4.2], [0, -4.2], [5.8, 3.2], [-5.8, -3.2],
+    ];
+    for (const [ox, oz] of offsets) {
+      const tx = base.x + ox;
+      const tz = base.z + oz;
+      const fl = this.solids.floorAt(tx, tz, base.y + 0.5, 1.5);
+      if (fl !== null && !this.collidesAt(tx, fl, tz, 1.45)) {
+        this.heroCarPos.set(tx, fl + 0.02, tz);
+        this.heroCarYaw = this.playerYaw;
+        this.heroCarSpeed = 0;
+        this.heroCarGroup.position.copy(this.heroCarPos);
+        this.heroCarGroup.rotation.set(0, this.heroCarYaw, 0, 'YXZ');
+        if (this.ownCar) {
+          this.ownCar.pos.copy(this.heroCarPos);
+          this.ownCar.yaw = this.heroCarYaw;
+        }
+        return true;
+      }
+    }
+    return false;
+  }
+
   /** Weld the old centre's thousands of props together, and hand every lamp to the light pool. */
   /** Send everyone round the walls, benches and planters instead of through them. */
   private planWalks(): void {
@@ -688,12 +719,15 @@ export class CityWorld {
     const { map: roadMap, roughnessMap: roadRough } = createWetAsphaltTextures();
     roadMap.repeat.set(34, 1);
     roadRough.repeat.set(34, 1);
+    const phRoad = loadPolyHavenAsphalt(34, 1);
     const roadMat = new THREE.MeshStandardMaterial({
       map: roadMap,
+      normalMap: phRoad?.normalMap ?? undefined,
+      normalScale: new THREE.Vector2(0.7, 0.7),
       roughnessMap: roadRough,
       roughness: 0.16,
       metalness: 0.3,
-      envMapIntensity: 1.35,
+      envMapIntensity: 1.4,
     });
     addDamp(roadMat, 0.9, 1);
     addAsphalt(roadMat);

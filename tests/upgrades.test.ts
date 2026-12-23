@@ -9,6 +9,8 @@ import {
   getCarPerfMultipliers,
 } from '../src/systems/garageAndRaces';
 import { RADIO_STATIONS, RadioSystem } from '../src/systems/radio';
+import { VEHICLE_CATALOG } from '../src/systems/garageAndRaces';
+import { AddictiveLoopSystem, EMPIRE_RANKS } from '../src/systems/addictiveLoop';
 
 describe('AVERON 5-System Upgrade Suite', () => {
   it('Skyway flyover has smooth climbable on-ramps, deck at 5.8m, and clear underpass beneath', () => {
@@ -52,7 +54,7 @@ describe('AVERON 5-System Upgrade Suite', () => {
     expect(res!.reward).toBeGreaterThanOrEqual(200);
   });
 
-  it('Mod Shop upgrades scale speed/grip and attach 3D underglow + spoiler', () => {
+  it('Mod Shop upgrades and Dealership vehicles scale speed/grip and attach 3D underglow + spoiler', () => {
     const st = defaultGarageState();
     const base = getCarPerfMultipliers(st);
     expect(base.speedMult).toBe(1);
@@ -65,6 +67,12 @@ describe('AVERON 5-System Upgrade Suite', () => {
     const mod = getCarPerfMultipliers(st);
     expect(mod.speedMult).toBeCloseTo(1.36, 2);
     expect(mod.gripMult).toBeCloseTo(1.26, 2);
+
+    // Switching to flagship hypercar boosts speed/grip further
+    st.activeVehicleId = VEHICLE_CATALOG[VEHICLE_CATALOG.length - 1].id;
+    const hyper = getCarPerfMultipliers(st);
+    expect(hyper.speedMult).toBeGreaterThan(1.7);
+    expect(hyper.gripMult).toBeGreaterThan(1.5);
 
     const scene = new THREE.Scene();
     const rw = new RacesAndModsWorld(scene);
@@ -119,5 +127,42 @@ describe('AVERON 5-System Upgrade Suite', () => {
       topHeadline: null,
     });
     expect(marketNews).toContain('+12%');
+  });
+
+  it('AddictiveLoopSystem tracks drift combos, banks cash+XP, wipes on crash, and rotates contracts', () => {
+    const loop = new AddictiveLoopSystem();
+    expect(EMPIRE_RANKS.length).toBe(10);
+
+    // Build a drift combo across several frames
+    let combo = loop.tickDriving(0.5, true, { x: 0, y: 0, z: 0 }, 95, 0.8);
+    combo = loop.tickDriving(0.5, true, { x: 12, y: 0, z: 0 }, 105, 0.9);
+    combo = loop.tickDriving(0.5, true, { x: 25, y: 0, z: 0 }, 110, 0.9);
+    expect(combo.combo.active).toBe(true);
+    expect(combo.combo.points).toBeGreaterThan(200);
+
+    // Hold clean cruise to bank combo
+    let banked = null;
+    for (let i = 0; i < 6; i++) {
+      const r = loop.tickDriving(0.5, true, { x: 25 + i * 2, y: 0, z: 0 }, 30, 0);
+      if (r.banked) banked = r.banked;
+    }
+    expect(banked).not.toBeNull();
+    expect(banked!.cash).toBeGreaterThan(0);
+    expect(banked!.xp).toBeGreaterThan(0);
+
+    // Build another combo and crash -> wipes unbanked combo
+    loop.tickDriving(0.8, true, { x: 50, y: 0, z: 0 }, 115, 0.8);
+    expect(loop.crashCombo()).toBeGreaterThan(100);
+    expect(loop.crashCombo()).toBe(0);
+
+    // Complete & claim all 5 contracts -> rotates to Tier 2 with streak multiplier > 1!
+    for (const c of [...loop.state.contracts]) {
+      loop.recordEvent(c.metric, c.target, 'max');
+      const claimed = loop.claimContract(c.id);
+      expect(claimed).not.toBeNull();
+    }
+    expect(loop.state.tier).toBe(1);
+    expect(loop.getStreakMultiplier()).toBeGreaterThan(1.5);
+    expect(loop.getRankInfo().current.level).toBeGreaterThanOrEqual(2);
   });
 });
