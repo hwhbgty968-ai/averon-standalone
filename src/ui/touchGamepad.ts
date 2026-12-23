@@ -11,12 +11,23 @@ export interface TouchGamepadHooks {
   onCamera: () => void;
   onRadio: () => void;
   isDriving: () => boolean;
+  /** Inside on a heist, where staying low matters more than robbing people. */
+  onJob: () => boolean;
+  /** A gun in your hands: the Fight button becomes Fire. */
+  armed: () => boolean;
+  onFire: (down: boolean) => void;
 }
 
 export class TouchGamepadController {
   private root: HTMLElement;
   private driveCluster: HTMLElement;
   private footCluster: HTMLElement;
+  private crouch!: HTMLElement;
+  private rob!: HTMLElement;
+  private fight!: HTMLElement;
+  private fire!: HTMLElement;
+  private cam!: HTMLElement;
+  private firing = false;
   private visible = false;
   private wasDriving = false;
 
@@ -57,9 +68,11 @@ export class TouchGamepadController {
       this.makeHoldBtn('Jump', 'Space', 'secondary'),
       this.makeTapBtn('Interact (E)', () => this.hooks.onInteract(), 'primary'),
       this.makeHoldBtn('Use (F)', 'KeyF', 'secondary'), // work, fishing, fuel and jobs all ask for F
-      this.makeHoldBtn('Fight (Q)', 'KeyQ', 'mini', true),
-      this.makeHoldBtn('Rob (R)', 'KeyR', 'mini', true),
-      this.makeTapBtn('Camera', () => this.hooks.onCamera(), 'mini'),
+      this.fight = this.makeHoldBtn('Fight (Q)', 'KeyQ', 'mini', true),
+      this.fire = this.makeHoldBtn('Fire', '', 'mini danger', (on) => this.setFire(on)),
+      this.rob = this.makeHoldBtn('Rob (R)', 'KeyR', 'mini', true),
+      this.crouch = this.makeHoldBtn('Crouch (Z)', 'KeyZ', 'mini', true),
+      this.cam = this.makeTapBtn('Camera', () => this.hooks.onCamera(), 'mini'),
       this.makeTapBtn('Menu', () => this.hooks.onMenu(), 'mini')
     );
 
@@ -116,6 +129,7 @@ export class TouchGamepadController {
     this.root.querySelectorAll('.pressed').forEach((b) => b.classList.remove('pressed'));
     for (const k of [...this.touchKeys]) this.setTouchKey(k, false);
     for (const k of [...this.eventKeys]) this.sendKey(k, false);
+    this.setFire(false);
   }
 
   /** Fighting and robbing listen for real key presses, so these two buttons send one. */
@@ -126,14 +140,20 @@ export class TouchGamepadController {
     window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup', { code, bubbles: true }));
   }
 
+  private setFire(on: boolean): void {
+    if (this.firing === on) return;
+    this.firing = on;
+    this.hooks.onFire(on);
+  }
+
   private setTouchKey(code: string, down: boolean): void {
     if (down) this.touchKeys.add(code);
     else this.touchKeys.delete(code);
     this.hooks.setVirtualKey(code, down);
   }
 
-  private makeHoldBtn(label: string, code: string, kind: string, asEvent = false): HTMLButtonElement {
-    const set = (on: boolean): void => (asEvent ? this.sendKey(code, on) : this.setTouchKey(code, on));
+  private makeHoldBtn(label: string, code: string, kind: string, asEvent: boolean | ((on: boolean) => void) = false): HTMLButtonElement {
+    const set = (on: boolean): void => (typeof asEvent === 'function' ? asEvent(on) : asEvent ? this.sendKey(code, on) : this.setTouchKey(code, on));
     const b = document.createElement('button');
     b.className = `touch-btn ${kind}`;
     b.textContent = label;
@@ -256,13 +276,19 @@ export class TouchGamepadController {
     const driving = this.hooks.isDriving();
     if (this.visible) {
       // styles.css hides the controls behind menus and conversations; let go of anything still held
-      if (this.touchKeys.size + this.eventKeys.size > 0 && getComputedStyle(this.root).visibility === 'hidden') this.releaseAll();
+      if ((this.firing || this.touchKeys.size + this.eventKeys.size > 0) && getComputedStyle(this.root).visibility === 'hidden') this.releaseAll();
       if (driving !== this.wasDriving) {
         this.wasDriving = driving;
         this.releaseAll(); // walking forward into a car must not leave its pedal down
       }
       this.driveCluster.style.display = driving ? 'grid' : 'none';
       this.footCluster.style.display = driving ? 'none' : 'grid';
+      const job = this.hooks.onJob(), gun = this.hooks.armed();
+      const show = (el: HTMLElement, on: boolean): void => { el.style.display = on ? '' : 'none'; };
+      show(this.crouch, job); show(this.cam, !job);
+      show(this.fire, gun); show(this.fight, !gun);
+      if (!gun && this.firing) this.setFire(false);
+      this.rob.textContent = gun ? 'Reload (R)' : 'Rob (R)';
     }
 
     if (typeof navigator === 'undefined' || !navigator.getGamepads) return;

@@ -7,7 +7,7 @@ import { buildHuman, fist, type Human } from './humans';
 import { buildPlane } from './planes';
 import type { Solids } from './solids';
 import { addAsphalt } from './asphalt';
-import { CarFleet } from './cars';
+import { CAR_SCALE, CarFleet, type RideKind } from './cars';
 import { createSignTexture } from './textures';
 
 export interface OutlandsHost {
@@ -148,18 +148,20 @@ export class Outlands {
   person(x: number, z: number): FarPerson | null { return this.people.find((p) => Math.hypot(p.spec.x - x, p.spec.z - z) < 2.9)?.spec ?? null; }
   pump(x: number, z: number): boolean { return FAR_PUMPS.some((p) => Math.hypot(p.x - x, p.z - z) < 6); }
   /** Everything too far away for contact shadows. */
-  distant(cam: THREE.Vector3): THREE.Object3D[] { return this.root.visible ? this.far.filter((f) => f.o.visible && Math.hypot(f.x - cam.x, f.z - cam.z) - f.r > 90).map((f) => f.o) : []; }
   crew(): THREE.Object3D[] { return this.people.map((p) => p.h.group); }
-  near(x: number, z: number, r: number): { x: number; z: number; ry: number; color: string } | null {
-    let best = null;
-    for (const c of this.cars) { const d = Math.hypot(c.x - x, c.z - z); if (d < r) { r = d; best = c; } }
-    return best;
+  private kind(i: number): RideKind { return i % 3 === 1 ? 'suv' : 'sedan'; }
+  near(x: number, z: number, r: number): { x: number; z: number; ry: number; color: string; kind: RideKind } | null {
+    let best = -1;
+    this.cars.forEach((c, i) => { const d = Math.hypot(c.x - x, c.z - z); if (d < r) { r = d; best = i; } });
+    if (best < 0) return null;
+    const c = this.cars[best];
+    return { x: c.x, z: c.z, ry: c.ry, color: c.color, kind: this.kind(best) };
   }
   /** Somebody else's car, and they are not getting it back. */
-  take(x: number, z: number, r: number): { x: number; z: number; ry: number; color: string; suv: boolean } | null {
-    const c = this.near(x, z, r) as (typeof this.cars)[number] | null;
-    if (!c) return null;
-    const out = { x: c.x, z: c.z, ry: c.ry, color: c.color, suv: this.cars.indexOf(c) % 3 === 1 };
+  take(x: number, z: number, r: number): { x: number; z: number; ry: number; color: string; kind: RideKind } | null {
+    const out = this.near(x, z, r);
+    if (!out) return null;
+    const c = this.cars.find((q) => q.x === out.x && q.z === out.z)!;
     c.s = c.s > c.len / 2 ? 0 : c.len;
     c.x = c.z = 1e6;
     return out;
@@ -724,8 +726,9 @@ export class Outlands {
       c.ry = Math.atan2(ux * c.dir, uz * c.dir);
       D.position.set(x, far ? -200 : a.y + (b.y - a.y) * t + 0.06, z);
       D.rotation.set(-Math.atan2((b.y - a.y) * c.dir, L), c.ry, 0, 'YXZ');
+      D.scale.setScalar(CAR_SCALE);
       D.updateMatrix();
-      if (!far) this.fleet.add(i % 3 === 1 ? 'suv' : 'sedan', D.matrix, this.paints[i], Math.hypot(x - cam.x, z - cam.z));
+      if (!far) this.fleet.add(this.kind(i) as 'sedan' | 'suv', D.matrix, this.paints[i], Math.hypot(x - cam.x, z - cam.z));
     });
     this.fleet.end();
   }

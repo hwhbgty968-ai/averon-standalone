@@ -27,7 +27,7 @@ export const CRIMES: Record<CrimeKind, { heat: number; label: string }> = {
 };
 CRIMES.robbery.label = 'Store robbery';
 
-const STEPS = [10, 30, 55, 80, 110];
+export const STEPS = [10, 30, 55, 80, 110];
 export const MAX_HEAT = 140;
 
 export interface EvadeCtx {
@@ -262,7 +262,7 @@ export interface CrimeSave {
   fenced: number;
   guns: Partial<Record<GunId, number>>; // spare rounds per owned gun
   armour: number;
-  quiet: boolean; // suppressor fitted
+  quiet: boolean; // older saves only: suppressors now belong to each gun
   hits: { id: string; at: number }[]; // contracts running (game-seconds left)
   gone: Record<string, number>; // rival id -> times removed
   case: CaseFile;
@@ -293,15 +293,15 @@ export interface CrimeSave {
 }
 
 // ---------- The Undercroft: how you get in, and what is sold there ----------
-export type GunId = 'sidewinder' | 'longhorn' | 'hornet';
-export interface GunDef { id: GunId; name: string; blurb: string; price: number; ammoPrice: number; mag: number; pack: number; dmg: number; rate: number; range: number; spread: number; pellets: number; auto: boolean; kick: number; reload: number }
+export type GunId = 'sidewinder' | 'longhorn' | 'hornet' | 'drover';
+export interface GunDef { id: GunId; name: string; blurb: string; price: number; ammoPrice: number; mag: number; pack: number; dmg: number; rate: number; range: number; spread: number; pellets: number; auto: boolean; kick: number; reload: number; slot: 'side' | 'long'; kg: number }
 export const GUNS: GunDef[] = [
-  { id: 'sidewinder', name: 'Sidewinder', blurb: 'Compact pistol. Accurate, easy to hide.', price: 900, ammoPrice: 60, mag: 12, pack: 36, dmg: 17, rate: 0.24, range: 60, spread: 0.008, pellets: 1, auto: false, kick: 0.012, reload: 1.1 },
-  { id: 'longhorn', name: 'Longhorn', blurb: 'Pump shotgun. Ends an argument up close, useless down the street.', price: 2200, ammoPrice: 90, mag: 6, pack: 18, dmg: 9, rate: 0.85, range: 22, spread: 0.055, pellets: 7, auto: false, kick: 0.045, reload: 1.9 },
-  { id: 'hornet', name: 'Hornet', blurb: 'Fast little SMG. Hold to fire, and watch it climb.', price: 3600, ammoPrice: 110, mag: 30, pack: 90, dmg: 10, rate: 0.085, range: 45, spread: 0.022, pellets: 1, auto: true, kick: 0.009, reload: 1.5 },
+  { id: 'sidewinder', name: 'Sidewinder', blurb: 'Compact pistol. Accurate, easy to hide.', price: 900, ammoPrice: 60, mag: 12, pack: 36, dmg: 17, rate: 0.24, range: 60, spread: 0.008, pellets: 1, auto: false, kick: 0.014, reload: 1.3, slot: 'side', kg: 0.9 },
+  { id: 'longhorn', name: 'Longhorn', blurb: 'Pump shotgun. Ends an argument up close, useless down the street.', price: 2200, ammoPrice: 90, mag: 6, pack: 18, dmg: 9, rate: 0.85, range: 22, spread: 0.055, pellets: 7, auto: false, kick: 0.05, reload: 2.4, slot: 'long', kg: 3.4 },
+  { id: 'hornet', name: 'Hornet', blurb: 'Fast little SMG. Hold to fire, and watch it climb.', price: 3600, ammoPrice: 110, mag: 30, pack: 90, dmg: 10, rate: 0.085, range: 45, spread: 0.022, pellets: 1, auto: true, kick: 0.009, reload: 1.8, slot: 'side', kg: 2.3 },
+  { id: 'drover', name: 'Drover', blurb: 'Carbine. Hits hard a long way off, and everybody can see you carrying it.', price: 6800, ammoPrice: 160, mag: 30, pack: 90, dmg: 19, rate: 0.11, range: 110, spread: 0.011, pellets: 1, auto: true, kick: 0.015, reload: 2.2, slot: 'long', kg: 3.6 },
 ];
 export const ARMOUR_PRICE = 500;
-export const QUIET_PRICE = 1400;
 export const CLEAN_PRICE = 700;
 export const GUARD_PRICE = 1200;
 

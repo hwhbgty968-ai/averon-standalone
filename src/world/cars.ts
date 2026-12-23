@@ -3,6 +3,14 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 
 export type CarKind = 'sedan' | 'suv' | 'sport';
 export type Livery = 'plain' | 'police' | 'taxi';
+/**
+ * Cars are drawn a little over life size. At their true size they look like toys beside people, because the camera stands
+ * close behind you and makes whatever is nearest look big.
+ */
+export const CAR_SCALE = 1.14;
+/** Everything there is to know about a vehicle's looks, so the one you take is the one you drive away in. */
+export type RideKind = CarKind | 'van' | 'bus';
+export interface CarLook { kind: RideKind; color: string; livery: Livery }
 
 /** What each part is made of. Only paint takes the car's colour. */
 const PAINT = 0, RUBBER = 1, GLASS = 2, METAL = 3, TRIM = 4;
@@ -81,6 +89,38 @@ class Shell {
     return g;
   }
 }
+
+/** How far outside its panels a vehicle still counts as around the camera: a little more than the nearest thing it can draw. */
+const LENS = 0.45;
+
+/** Writes a vehicle's size (half width, height, back, front) on its shape, so the shader can tell when the camera is inside it. */
+function sized(g: THREE.BufferGeometry, body = g): THREE.BufferGeometry {
+  if (!body.boundingBox) body.computeBoundingBox();
+  const b = body.boundingBox!, n = g.getAttribute('position').count, a = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) a.set([b.max.x, b.max.y, b.min.z, b.max.z], i * 4);
+  g.setAttribute('aBox', new THREE.BufferAttribute(a, 4));
+  return g;
+}
+
+/** Is this point inside the vehicle, or right up against it? */
+export function around(p: THREE.Vector3, m: THREE.Matrix4, b: THREE.Box3): boolean {
+  const e = m.elements, k = e[0] ** 2 + e[1] ** 2 + e[2] ** 2, x = p.x - e[12], y = p.y - e[13], z = p.z - e[14];
+  const on = (i: number): number => (x * e[i] + y * e[i + 1] + z * e[i + 2]) / k;
+  const lx = on(0), ly = on(4), lz = on(8);
+  return Math.abs(lx) < b.max.x + LENS && ly > -LENS && ly < b.max.y + LENS && lz > b.min.z - LENS && lz < b.max.z + LENS;
+}
+
+/** The same test in the shader: a vehicle with the camera inside it is not drawn, but keeps its shadow. */
+const AROUND = `#include <project_vertex>
+  {
+    #ifdef USE_INSTANCING
+      mat4 hereM = modelMatrix * instanceMatrix;
+    #else
+      mat4 hereM = modelMatrix;
+    #endif
+    vec3 eye = (cameraPosition - hereM[3].xyz) * mat3(hereM) / dot(hereM[0].xyz, hereM[0].xyz);
+    if (abs(eye.x) < aBox.x + ${LENS} && eye.y > -${LENS} && eye.y < aBox.y + ${LENS} && eye.z > aBox.z - ${LENS} && eye.z < aBox.w + ${LENS}) gl_Position = vec4(2., 2., 2., 1.);
+  }`;
 
 /** A sheet of points, smoothly shaded, where each square can be painted, glazed or left out. */
 function sheet(s: Shell, rows: THREE.Vector3[][], closed: boolean, face: (i: number, j: number) => [string, number] | null, lift = 0): void {
@@ -330,23 +370,25 @@ export function buildCar(kind: CarKind, livery: Livery = 'plain', far = false, o
     cabin.box(cab.w0 * 1.8, 0.03, 0.55, 0, belt(cab.b0) - 0.04, cab.b0 + 0.34, '#17181b', TRIM);
     const seats: [number, number][] = [[-0.38, seatZ], [0.38, seatZ]];
     if (kind !== 'sport') seats.push([-0.38, seatZ - 0.86], [0.38, seatZ - 0.86]);
+    const low = Math.max(0, y + 1.01 - (cab.roof - 0.09)); // headrests stay under the roof
     for (const [x, z] of seats) {
       cabin.box(0.5, 0.16, 0.5, x, y + 0.2, z, hide, TRIM);
-      cabin.box(0.48, 0.62, 0.13, x, y + 0.54, z - 0.3, hide, TRIM, -0.2);
-      cabin.box(0.24, 0.16, 0.09, x, y + 0.92, z - 0.39, hide, TRIM, -0.15);
+      cabin.box(0.48, 0.62, 0.13, x, y + 0.54 - low, z - 0.3, hide, TRIM, -0.2);
+      cabin.box(0.24, 0.16, 0.09, x, y + 0.92 - low, z - 0.39, hide, TRIM, -0.15);
     }
     cabin.add(new THREE.TorusGeometry(0.17, 0.018, 6, 20).rotateX(-0.42).translate(0.38, belt(0.4) - 0.02, cab.f0 - 0.72), '#0b0b0c', TRIM);
-    const head = y + 0.95;
-    driver.add(new THREE.CapsuleGeometry(0.19, 0.3, 4, 10).scale(1.05, 1, 0.72).translate(0.38, y + 0.53, seatZ - 0.12), '#262b36', TRIM);
+    const head = Math.min(y + 0.95, cab.roof - 0.19), sit = y + 0.95 - head; // low roofs mean sitting low
+    driver.add(new THREE.CapsuleGeometry(0.19, 0.3, 4, 10).scale(1.05, 1, 0.72).translate(0.38, y + 0.53 - sit, seatZ - 0.12), '#262b36', TRIM);
     driver.add(new THREE.SphereGeometry(0.105, 14, 10).scale(0.88, 1.16, 1).translate(0.38, head, seatZ - 0.1), '#a5745a', RUBBER);
     driver.add(new THREE.SphereGeometry(0.113, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.52).scale(0.92, 1.12, 1.03).translate(0.38, head + 0.015, seatZ - 0.115), '#17110d', RUBBER);
     for (const x of [-1, 1]) {
-      const a = new THREE.Vector3(0.38 + x * 0.2, y + 0.68, seatZ - 0.1), b = new THREE.Vector3(0.38 + x * 0.14, belt(0.4) - 0.02, cab.f0 - 0.74), d = b.clone().sub(a);
+      const a = new THREE.Vector3(0.38 + x * 0.2, y + 0.68 - sit, seatZ - 0.1), b = new THREE.Vector3(0.38 + x * 0.14, belt(0.4) - 0.02, cab.f0 - 0.74), d = b.clone().sub(a);
       const g = new THREE.CapsuleGeometry(0.05, d.length() - 0.06, 3, 8).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.clone().normalize())).translate((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
       driver.add(g, '#262b36', TRIM);
     }
   }
-  const parts = { body: s.build(), lights: lamps.build(), glass: glass.build(), cabin: cabin.build(), driver: driver.build(), brakes: brakes.build() };
+  const body = sized(s.build());
+  const parts = { body, lights: sized(lamps.build(), body), glass: glass.build(), cabin: cabin.build(), driver: driver.build(), brakes: brakes.build() };
   cache.set(key, parts);
   return parts;
 }
@@ -457,7 +499,7 @@ export function buildTruck(kind: TruckKind): THREE.BufferGeometry {
     for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; s.add(new THREE.BoxGeometry(0.03, 0.05, 0.05).translate(hx + x * 0.06, R + Math.cos(a) * R * 0.33, z + Math.sin(a) * R * 0.33), '#3a3d42', METAL, hub); }
     s.add(new THREE.CircleGeometry(arch, 18, 0, Math.PI).rotateY((x * Math.PI) / 2).translate(hx - x * 0.2, R, z), '#050506', RUBBER);
   });
-  const g = s.build();
+  const g = sized(s.build());
   trucks.set(kind, g);
   return g;
 }
@@ -470,7 +512,8 @@ export interface CarDrive { uSpin: { value: number }; uSteer: { value: number } 
  */
 export function carMaterial(color = '#ffffff', drive?: CarDrive, matt = false): THREE.MeshPhysicalMaterial {
   const m = new THREE.MeshPhysicalMaterial({ color, vertexColors: true, roughness: 0.27, metalness: 0.42, clearcoat: matt ? 0.35 : 1, clearcoatRoughness: matt ? 0.3 : 0.035, envMapIntensity: 1.55, side: THREE.DoubleSide });
-  m.customProgramCacheKey = () => (drive ? 'car-own' : 'car');
+  const solo = !!drive || matt; // cars made of several pieces are hidden whole, by the city
+  m.customProgramCacheKey = () => (drive ? 'car-own' : matt ? 'car-matt' : 'car');
   m.onBeforeCompile = (sh) => {
     if (drive) { sh.uniforms.uSpin = drive.uSpin; sh.uniforms.uSteer = drive.uSteer; }
     const spin = drive ? 'uSpin' : `dot(${'carM'}[3].xyz, normalize(${'carM'}[2].xyz)) / max(aHub.y, .1)`;
@@ -490,6 +533,7 @@ export function carMaterial(color = '#ffffff', drive?: CarDrive, matt = false): 
         vMat = aMat; if (aHub.w > .5) transformed = wheelTurn(transformed - aHub.xyz, wA, wS) + aHub.xyz; vCarP = transformed;`)
       .replace('#include <color_vertex>', `#include <color_vertex>
         if (aMat > .5) vColor.rgb = color.rgb;`);
+    if (!solo) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aBox;').replace('#include <project_vertex>', AROUND);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying float vMat; varying vec3 vCarP;\nfloat cH(vec3 p){ p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }')
       .replace('#include <color_fragment>', `#include <color_fragment>
@@ -523,6 +567,7 @@ export class CarFleet {
 
   constructor(parent: THREE.Object3D, max: number, private readonly nearMax = 26, private readonly reach = 62) {
     const paint = carMaterial();
+    this.lampMat.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aBox;').replace('#include <project_vertex>', AROUND); };
     const mk = (g: THREE.BufferGeometry, m: THREE.Material, n: number, cast: boolean): THREE.InstancedMesh => {
       const im = new THREE.InstancedMesh(g, m, n);
       im.frustumCulled = false; im.castShadow = cast; im.receiveShadow = m === paint; im.count = 0; im.userData.solid = false;

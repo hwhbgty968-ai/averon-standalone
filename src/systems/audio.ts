@@ -1,13 +1,15 @@
 // Synthesized sound (no audio files). Safe in non-browser environments (tests).
 export type Sfx =
+  | 'alarm' | 'beep' | 'drill' | 'glass' | 'pin'
   | 'punch'
   | 'whoosh'
   | 'screech' | 'splash' | 'reel' | 'gull' | 'foghorn'
   | 'shot'
   | 'shot_quiet'
   | 'shotgun'
-  | 'reload'
+  | 'reload' | 'rifle' | 'case' | 'mag_out' | 'rack'
   | 'gavel'
+  | 'pothole' | 'burst' | 'cone' | 'breaker'
   | 'firework'
   | 'buy' | 'clink' | 'siren' | 'crash' | 'blackout' | 'thunder' | 'error' | 'coin'
   | 'click' | 'door' | 'clang' | 'taser' | 'bell' | 'step' | 'cheer' | 'horn';
@@ -189,6 +191,22 @@ export function playSfx(name: Sfx): void {
     case 'thunder':
       noise(c, 0, 2.6, 0.9, 300);
       break;
+    case 'pothole':
+      tone(c, 74, 0, 0.13, 'sine', 0.6, 36);
+      noise(c, 0, 0.07, 0.34, 700);
+      noise(c, 0.11, 0.05, 0.2, 1100);
+      break;
+    case 'burst':
+      noise(c, 0, 0.07, 0.75, 2600, 240);
+      noise(c, 0.06, 0.9, 0.24, 5200, 1500);
+      break;
+    case 'cone':
+      tone(c, 210, 0, 0.09, 'triangle', 0.3, 110);
+      noise(c, 0, 0.05, 0.24, 1700);
+      break;
+    case 'breaker':
+      for (let i = 0; i < 9; i++) noise(c, i * 0.055, 0.03, 0.075, 1500, 260);
+      break;
     case 'punch':
       noise(c, 0, 0.09, 0.55, 900);
       tone(c, 130, 0, 0.12, 'sine', 0.4, 55);
@@ -206,6 +224,21 @@ export function playSfx(name: Sfx): void {
       tone(c, 95, 0, 0.2, 'square', 0.35, 35);
       noise(c, 0.42, 0.06, 0.2, 3500, 900);
       noise(c, 0.55, 0.06, 0.22, 3000, 700);
+      break;
+    case 'rifle':
+      noise(c, 0, 0.12, 0.75, 4200, 260);
+      tone(c, 190, 0, 0.09, 'square', 0.3, 50);
+      noise(c, 0.04, 0.7, 0.16, 1100);
+      break;
+    case 'case':
+      tone(c, 3400 + Math.random() * 900, 0, 0.05, 'sine', 0.025);
+      break;
+    case 'mag_out':
+      noise(c, 0, 0.05, 0.2, 2600, 800);
+      break;
+    case 'rack':
+      noise(c, 0, 0.07, 0.24, 3400, 900);
+      noise(c, 0.5, 0.06, 0.26, 3800, 1100);
       break;
     case 'reload':
       noise(c, 0, 0.05, 0.2, 4000, 1200);
@@ -235,6 +268,25 @@ export function playSfx(name: Sfx): void {
     case 'screech':
       tone(c, 980, 0, 0.22, 'sawtooth', 0.05, 620);
       noise(c, 0, 0.3, 0.2, 3200, 900);
+      break;
+    case 'alarm':
+      tone(c, 880, 0, 0.42, 'square', 0.05);
+      tone(c, 660, 0.46, 0.42, 'square', 0.05);
+      break;
+    case 'beep':
+      tone(c, 1760, 0, 0.07, 'square', 0.07);
+      break;
+    case 'pin':
+      tone(c, 2100, 0, 0.05, 'triangle', 0.16);
+      noise(c, 0.02, 0.05, 0.16, 5200, 1800);
+      break;
+    case 'drill':
+      tone(c, 118, 0, 0.5, 'sawtooth', 0.07, 126);
+      noise(c, 0, 0.5, 0.1, 5200, 1500);
+      break;
+    case 'glass':
+      noise(c, 0, 0.35, 0.4, 9000, 3000);
+      for (const [i, f] of [2600, 3400, 4100, 2900].entries()) tone(c, f, 0.03 + i * 0.05, 0.14, 'sine', 0.07);
       break;
     case 'whoosh':
       noise(c, 0, 0.13, 0.12, 2400, 700);

@@ -303,6 +303,7 @@ export class Underground {
     const r = finishWork(this.prison, b), l = this.s.life;
     if (!r) return 'You have done your shift for today.';
     l.jailSec = Math.max(1, (l.jailSec ?? 1) - r.off);
+    if (b.hits) this.s.law.worked = true; // the parole board hears about it
     this.s.state.cash += r.pay;
     l.energy = Math.max(0, l.energy - 8);
     this.done();
@@ -350,6 +351,8 @@ export class Underground {
     p.tries++;
     const team = c.crew.filter((m) => m.loyalty >= 55 && !m.away);
     if (ok) {
+      const law = this.s.law;
+      Object.assign(law, { fugitive: true, owed: l.jailSec ?? 0, escapes: law.escapes + 1, count: 0 }); // out, but not forgiven
       l.jailSec = 0;
       l.noBail = false;
       delete l.prison;

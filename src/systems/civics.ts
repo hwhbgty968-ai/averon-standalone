@@ -7,7 +7,7 @@ export type Policy = Record<Lever, number>;
 export const LEVERS: Record<Lever, { label: string; steps: [string, string, string, string, string]; note: string }> = {
   tax: { label: 'Business tax', steps: ['8%', '14%', '20%', '27%', '34%'], note: 'Pays for everything else. Comes out of your company profits too.' },
   police: { label: 'Policing', steps: ['Skeleton crew', 'Light', 'Normal', 'Heavy', 'On every corner'], note: 'More police means safer streets and longer manhunts.' },
-  transit: { label: 'Public transport', steps: ['$6 metro', '$4 metro', '$3 metro', '$2 metro', 'Free metro'], note: 'Cheaper fares, happier commuters.' },
+  transit: { label: 'Transport and roads', steps: ['$6 metro', '$4 metro', '$3 metro', '$2 metro', 'Free metro'], note: 'Cheaper fares, and more crews out mending the roads.' },
   health: { label: 'Health care', steps: ['Pay in full', 'Mostly private', 'Mixed', 'Subsidised', 'Nearly free'], note: 'Sets what a hospital visit costs you.' },
 };
 export const TAX_RATES = [0.08, 0.14, 0.2, 0.27, 0.34];

@@ -223,6 +223,10 @@ export interface LifeState {
   board?: import('./company').Board;
   shady?: import('./shady').ShadySave;
   fly?: import('./outlands').FlySave;
+  heist?: import('./heist').HeistSave;
+  bag?: import('./inventory').BagSave;
+  law?: import('./custody').LawSave;
+  roads?: import('./roads').RoadSave;
 }
 
 export interface VenueItem {

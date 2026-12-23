@@ -1,3 +1,4 @@
+import { condition } from '../systems/roads';
 import { playSfx } from '../systems/audio';
 import {
   CANDIDATES, DECISIONS, DEPOSIT, DISTRICTS, FARES, LEVERS, QUESTIONS, TAX_RATES, VOTERS, budget, giveMomentum, judgeAnswer, poll, presidentName, rally, runners,
@@ -56,6 +57,8 @@ export class CivicUI {
     if (this.tab === 'city') {
       card(`${t(`President: ${presidentName(c.president)}`, c.phase === 'term' ? `Term ${c.term}. Next campaign in ${clock(c.t)}.` : c.phase === 'campaign' ? `Election ${c.term}: polls open in ${clock(c.t)}.` : `Voting now. Polls close in ${clock(c.t)}.`)}${bar('Approval', c.approval)}${bar('Economy', c.economy)}${bar('Safety', c.safety)}${bar('Public mood', c.mood)}`);
       card(t('Your household bills', c.bills > 0 ? `$${c.bills.toLocaleString()} owing for power, water and council charge.` : 'All paid. The next one comes at midnight.'), [['Pay', () => this.store.payBills(), c.bills <= 0, 'btn gold']]);
+      { const r = this.store.roads, told = r.holes.filter((h) => h.told >= 0).length, out = r.sites.filter(Boolean).length;
+        card(`${bar('Roads', condition(r))}${t('The state of the roads', `${r.holes.length} potholes, ${told} booked in for repair. ${out ? `${out} ${out === 1 ? 'crew is' : 'crews are'} out now.` : 'No crews out just now.'}`, `Report one by standing next to it. You have reported ${r.reported}. More spending on transport means more crews.`)}`); }
       card(t('Law of the land', (Object.keys(LEVERS) as Lever[]).map((k) => `${LEVERS[k].label}: <b>${LEVERS[k].steps[c.policy[k]]}</b>`).join(' · '), 'These change with every president.'));
       for (const n of this.store.state.newsFeed.slice(0, 6)) card(t(n.headline, n.summary, ''));
     } else if (this.tab === 'election') this.renderElection(card, t);

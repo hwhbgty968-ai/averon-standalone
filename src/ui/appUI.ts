@@ -6,6 +6,10 @@ import type { CivicUI } from './civicUI';
 import type { PortUI } from './portUI';
 import type { ShadyUI } from './shadyUI';
 import type { FlyUI } from './flyUI';
+import type { HeistUI } from './heistUI';
+import type { BagUI } from './bagUI';
+import type { CustodyUI } from './custodyUI';
+import { NEW_NAME } from '../systems/custody';
 import { LAND_Z, ROADS, STRIPS, climate } from '../systems/outlands';
 import {
   defOf,
@@ -26,11 +30,12 @@ import type { GameStore, StoreUpdateReason } from '../systems/gameStore';
 import type { QualityPreset, ToastMessage } from '../systems/types';
 import type { CityWorld } from '../world/cityWorld';
 import { CONTACTS } from '../systems/phone';
+import { PER_FILL, TYRE_FEE } from '../systems/roads';
 import { DISTRICT_COLOR } from '../systems/cityPlan';
 import { HOME_UPGRADES, homeEntrance } from '../systems/places';
 import { BUOYS, COVE, GULL, QUAY, WRECK } from '../systems/port';
 
-type PanelTab = 'Phone' | 'GPS' | 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'City' | 'Metro' | 'Underworld' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | 'Dialogue' | 'Port' | 'Journal' | null;
+type PanelTab = 'Phone' | 'GPS' | 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'City' | 'Metro' | 'Underworld' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | 'Dialogue' | 'Port' | 'Journal' | 'Bag' | 'Law' | null;
 
 export class AppUI {
   private root: HTMLElement;
@@ -225,6 +230,8 @@ export class AppUI {
       { id: 'Stocks', label: 'Stocks (ASX)' },
       { id: 'Careers', label: 'Careers & Gigs' },
       { id: 'City', label: 'City' },
+      { id: 'Bag', label: 'Inventory (I)' },
+      { id: 'Law', label: 'The law (L)' },
       { id: 'Underworld', label: 'Underworld' },
       { id: 'Port', label: 'Port' },
       { id: 'Journal', label: 'Journal (J)' },
@@ -435,6 +442,9 @@ export class AppUI {
     if (prompt.id === 'port_talk' && prompt.target) return this.openDialogue(prompt.target);
     if (prompt.id !== 'talk' && this.under?.interact(prompt.id, prompt.target)) return;
     if (prompt.id === 'shady' && prompt.target) return this.shady?.talk(prompt.target);
+    if (this.heist?.interact(prompt.id, prompt.target) || this.custody?.interact(prompt.id)) return;
+    if (prompt.id === 'pothole') return this.store.reportHole(Number(prompt.target));
+    if (prompt.id === 'road_crew') { this.store.startRoadShift(this.world.playerAt()); return; }
     if (this.fly?.interact(prompt.id, prompt.target)) return;
     if (this.port?.interact(prompt.id, prompt.target)) return;
     if (prompt.id === 'car') {
@@ -510,6 +520,7 @@ export class AppUI {
     const ctx = this.minimapCtx;
     ctx.setTransform(2, 0, 0, 2, 0, 0);
     ctx.clearRect(0, 0, 144, 144);
+    if (this.heist?.map(ctx, 144)) return;
     ctx.fillStyle = '#26383a';
     ctx.fillRect(0, 0, 144, 144);
 
@@ -602,6 +613,9 @@ export class AppUI {
       ctx.fillRect(toX(ms.carX) - 3, toY(ms.carZ) - 3, 6, 6);
     }
 
+    // Road works: orange, with a dark edge
+    for (const q of this.store.roads.sites) if (q) { const x = toX(q.x), y = toY(q.z); if (x < 3 || x > 141 || y < 3 || y > 141) continue; ctx.fillStyle = '#ff8a1f'; ctx.strokeStyle = '#1b1208'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(x, y - 4.4); ctx.lineTo(x + 4.4, y + 3.4); ctx.lineTo(x - 4.4, y + 3.4); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+
     // Draw Player Arrow at center
     if (ms.gpsX !== undefined && ms.gpsZ !== undefined) {
       const gx = Math.max(6, Math.min(138, toX(ms.gpsX)));
@@ -675,6 +689,10 @@ export class AppUI {
         this.togglePanel('City');
       } else if (e.code === 'KeyU') {
         if (this.store.crime.contact) this.togglePanel('Underworld');
+      } else if (e.code === 'KeyI') {
+        this.togglePanel('Bag');
+      } else if (e.code === 'KeyL') {
+        this.togglePanel('Law');
       } else if (e.code === 'KeyJ') {
         this.togglePanel('Journal');
       } else if (e.code === 'KeyG') {
@@ -686,7 +704,7 @@ export class AppUI {
       } else if (e.code === 'KeyV') {
         const m = this.world.cycleCameraMode();
         this.store.toast('Camera View', `Switched to ${m} camera.`, 'info');
-      } else if (e.code === 'KeyR' && this.world.isDrivingCar()) {
+      } else if (e.code === 'KeyR' && this.world.isDrivingCar() && !this.world.guns.gun) { // with a gun out of the window, R reloads
         this.onRadio?.();
       } else if (e.code === 'F8') {
         e.preventDefault();
@@ -733,9 +751,14 @@ export class AppUI {
   public shady: ShadyUI | null = null;
   under: UnderUI | null = null;
   public fly: FlyUI | null = null;
+  heist: HeistUI | null = null;
+  bag: BagUI | null = null;
+  custody: CustodyUI | null = null;
+  /** Open the planning board. */
+  public openHeists(): void { this.openUnder('heists'); }
   public company: CompanyUI | null = null;
   public get showing(): PanelTab { return this.activePanel; }
-  public open(tab: 'Port' | 'Journal' | 'Businesses' | 'Employees'): void { if (this.activePanel !== tab) this.togglePanel(tab); }
+  public open(tab: 'Port' | 'Journal' | 'Businesses' | 'Employees' | 'Bag' | 'Law'): void { if (this.activePanel !== tab) this.togglePanel(tab); }
   public openUnder(tab: UnderTab): void { if (this.under) this.under.tab = tab; if (this.activePanel !== 'Underworld') this.togglePanel('Underworld'); else this.renderPanel(); }
   public close(): void { if (this.activePanel && !this.scene) this.togglePanel(null); }
   public redraw(): void { if (this.activePanel && !this.scene) this.renderPanel(); }
@@ -869,6 +892,8 @@ export class AppUI {
       Metro: 'AVERON Metro',
       Port: 'Port of Averon',
       Journal: 'Your Journal',
+      Bag: 'What you carry',
+      Law: 'You and the law',
       Underworld: 'The Underworld',
       BankHousing: 'AVERON Bank & Real Estate',
       Relationships: 'AVERON Citizens & Relationships',
@@ -901,6 +926,8 @@ export class AppUI {
     else if (this.activePanel === 'City') this.civic?.render(body);
     else if (this.activePanel === 'Metro') this.civic?.renderMetro(body);
     else if (this.activePanel === 'Underworld') this.under?.render(body);
+    else if (this.activePanel === 'Bag') this.bag?.render(body);
+    else if (this.activePanel === 'Law') this.custody?.render(body);
     else if (this.activePanel === 'Port') this.port?.render(body);
     else if (this.activePanel === 'Journal') this.port?.renderJournal(body);
     else if (this.activePanel === 'BankHousing') this.renderBankHousing(body);
@@ -1377,11 +1404,15 @@ export class AppUI {
     if (!this.crimeEl) {
       this.crimeEl = document.createElement('div');
       this.crimeEl.className = 'crime-hud';
+      this.crimeEl.addEventListener('pointerdown', (e) => { // the numbered chips can be tapped as well as typed
+        const k = (e.target as HTMLElement).closest('.strip div')?.querySelector('kbd')?.textContent;
+        if (k) for (const t of ['keydown', 'keyup']) window.dispatchEvent(new KeyboardEvent(t, { code: `Digit${k}`, bubbles: true }));
+      });
       this.hudWrapper.appendChild(this.crimeEl);
     }
     const cr = this.world.crime;
     const w = cr.wanted;
-    const m = this.activePanel ? null : cr.hud();
+    const m = this.activePanel ? null : cr.hud() ?? this.heist?.hud() ?? this.custody?.hud() ?? null;
     const ms = this.world.getMinimapState();
     const rob = this.world.robbery();
     const st = Math.round(this.world.getStamina() * 40);
@@ -1390,11 +1421,11 @@ export class AppUI {
     const blink = w.searching && Math.floor(performance.now() / 350) % 2 === 0;
     const mug = !rob && !this.activePanel && !ms.driving && cr.canMug();
     const g = this.world.guns;
-    const gun = g.gun && !ms.driving && !this.activePanel ? g.gun : null;
+    const gun = g.gun && !this.activePanel ? g.gun : null, bloom = gun ? Math.round(this.world.crosshair()) : 0, strip = this.activePanel || ms.afloat || ms.flying ? '' : this.bag?.strip() ?? '';
     const spare = gun ? this.store.crime.guns[gun.id] ?? 0 : 0;
     const arm = Math.round(this.store.crime.armour);
     const pump = this.world.fuelStop();
-    const key = [ms.driving && Math.round(ms.fuel ?? 0), pump?.id, gun?.id, g.mag, spare, g.reloading > 0, g.aiming, g.recoil > 0.5, arm, w.stars, blink, cr.trail.clean, cr.trail.known, Math.round(cr.trail.doubt * 12), Math.round(w.evade), this.store.crime.dirty, st, m && [m.label, Math.round(m.dist), Math.round(m.time), Math.round(m.hold * 20), Math.round(arrow * 10), m.hint].join(), rob && Math.round(rob.progress * 30), mug, ms.driving].join('|');
+    const key = [ms.driving && Math.round(ms.fuel ?? 0), pump?.id, this.world.flatTyre, gun?.id, g.mag, spare, g.reloading > 0, g.aiming, g.jammed, bloom, strip, arm, w.stars, blink, cr.trail.clean, cr.trail.known, Math.round(cr.trail.doubt * 12), Math.round(w.evade), this.store.crime.dirty, st, m && [m.label, Math.round(m.dist), Math.round(m.time), Math.round(m.hold * 20), Math.round(arrow * 10), m.hint].join(), rob && Math.round(rob.progress * 30), mug, ms.driving].join('|');
     if (key === this.crimeKey) return;
     this.crimeKey = key;
     const time = m && m.time > 0 ? `${Math.floor(m.time / 60)}:${String(Math.floor(m.time % 60)).padStart(2, '0')}` : '';
@@ -1403,10 +1434,11 @@ export class AppUI {
       ${this.store.crime.dirty ? `<div class="dirty">$${this.store.crime.dirty.toLocaleString()} dirty</div>` : ''}
       ${m ? `<div class="cjob"><div class="job-top"><b>${m.title}</b><span>${time}</span></div><div class="job-row">${m.dist ? `<div class="job-arrow" style="transform:rotate(${arrow}rad)">&#10148;</div>` : ''}<div><div class="job-leg">${m.label}</div><div class="job-sub">${[m.dist ? `${Math.round(m.dist)} m` : '', m.hint].filter(Boolean).join(' · ')}</div></div></div>${m.hold > 0 ? `<div class="job-bar"><i style="width:${Math.round(m.hold * 100)}%"></i></div>` : ''}</div>` : ''}
       ${st < 40 && !ms.driving ? `<div class="stam"><b style="width:${st * 2.5}%"></b></div>` : ''}
-      ${gun ? `<div class="cross${g.aiming ? ' aim' : ''}${g.recoil > 0.5 ? ' hot' : ''}"><i></i><i></i><i></i><i></i></div><div class="ammo"><b>${g.reloading > 0 ? 'Reloading' : g.mag}</b><span>/ ${spare}</span><small>${gun.name}</small></div>` : ''}
+      ${gun ? `<div class="cross${g.aiming ? ' aim' : ''}" style="--g:${bloom}px"><i></i><i></i><i></i><i></i></div><div class="ammo${ms.driving ? ' car' : ''}"><b class="${g.jammed ? 'jam' : ''}">${g.jammed ? (g.reloading > 0 ? 'Clearing' : 'Jammed: R') : g.reloading > 0 ? 'Reloading' : g.mag}</b><span>/ ${spare}</span><small>${gun.name}</small></div>` : ''}
       ${arm > 0 ? `<div class="arm"><b style="width:${arm}%"></b></div>` : ''}
       ${ms.driving ? `<div class="fuel${ms.fuel! < 15 ? ' low' : ''}"><b style="width:${Math.round(ms.fuel!)}%"></b></div>` : ''}
-      ${pump ? `<div class="chint">Hold F: fill up at ${pump.name}</div>` : ''}
+      ${strip ? `<div class="strip">${strip}</div>` : ''}
+      ${pump ? `<div class="chint">Hold F: ${this.world.flatTyre ? `new tyre, $${TYRE_FEE}, at` : 'fill up at'} ${pump.name}</div>` : ''}
       ${rob ? `<div class="chint">Hold R: rob ${rob.name}${rob.progress > 0 ? `<div class="job-bar"><i style="width:${Math.round(rob.progress * 100)}%"></i></div>` : ''}</div>` : mug && !gun ? '<div class="chint">R mug · Q punch</div>' : ''}`;
   }
 
@@ -1447,6 +1479,16 @@ export class AppUI {
       };
       row.appendChild(b);
       body.appendChild(row);
+    }
+
+    {
+      const n = this.store.roads.holes.length, row = document.createElement('div');
+      row.className = 'card card-row';
+      row.innerHTML = `<div><div style="font-size:13px;font-weight:700">Road crew</div><div style="font-size:11px;color:#94a3b8">Fill real potholes for the council, up to four a shift. They stay filled. ${n} open across the city.</div></div>`;
+      const b = document.createElement('button');
+      b.className = 'btn gold'; b.textContent = `Start shift ($${PER_FILL} a hole)`;
+      b.onclick = () => { if (this.store.startRoadShift(this.world.playerAt())) this.togglePanel(null); };
+      row.appendChild(b); body.appendChild(row);
     }
 
     const cTitle = document.createElement('div');

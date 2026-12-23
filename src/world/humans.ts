@@ -854,14 +854,35 @@ function material(): THREE.MeshStandardMaterial {
 // ---------- People ----------
 /** Detail is made a few milliseconds per frame while the simpler version is still on screen, so nobody walking up causes a hitch. */
 type Job = { work: Generator<void, THREE.BufferGeometry>; key: string };
-const jobs: Job[] = [], shapes = new Map<string, Shape>(), cache = new Map<string, THREE.BufferGeometry>();
+const jobs: Job[] = [], later: Job[] = [], shapes = new Map<string, Shape>(), cache = new Map<string, THREE.BufferGeometry>();
 let worked = -1;
 function work(frame: number): void {
-  if (frame === worked || !jobs.length) return;
+  if (frame === worked || !(jobs.length || later.length)) return;
   worked = frame;
-  const until = performance.now() + 4;
-  while (jobs.length && performance.now() < until) { const r = jobs[0].work.next(); if (r.done) { r.value.deleteAttribute('aSlot'); cache.set(jobs[0].key, r.value); jobs.shift(); } }
+  const until = performance.now() + (jobs.length ? 4 : 2.5);
+  while (performance.now() < until) {
+    const list = jobs.length ? jobs : later;
+    if (!list.length) return;
+    const r = list[0].work.next();
+    if (r.done) { r.value.deleteAttribute('aSlot'); if (!cache.has(list[0].key)) cache.set(list[0].key, r.value); list.shift(); }
+  }
 }
+
+/**
+ * Is this passer-by ready to be shown in full? If not, they are put together in spare moments, so meeting somebody new
+ * never holds up the game. Ask about everybody once behind the title screen and the whole crowd is ready early on.
+ */
+export function personReady(idx: number): boolean {
+  const id = idx % 60, key = `${id}||2`;
+  if (cache.has(key)) return true;
+  if (!later.some((j) => j.key === key)) later.push({ key, work: (function* (): Generator<void, THREE.BufferGeometry> {
+    const look = lookOf(id, false), shape = shapes.get(`${id}`) ?? crowdShape(id, look);
+    yield;
+    return yield* tailor(look, 2, shape);
+  })() });
+  return false;
+}
+function crowdShape(id: number, look: Look): Shape { const s = shapeOf(look.mix, 0.3 + hash(id + 61) * 1.1); shapes.set(`${id}`, s); return s; }
 
 /** Three levels of detail that share one skeleton. */
 class Figure extends THREE.LOD {

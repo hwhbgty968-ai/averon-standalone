@@ -3,7 +3,8 @@ import { defOf } from '../systems/catalogs';
 import { feeling, soul } from '../systems/bonds';
 import { blockOf, plain } from '../systems/company';
 import { DISTRICT_NAME, type District } from '../systems/cityPlan';
-import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, QUIET_PRICE, RIVALS, fenceCut, payFor, rankFor } from '../systems/crime';
+import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, RIVALS, fenceCut, payFor, rankFor } from '../systems/crime';
+import { NEW_NAME } from '../systems/custody';
 import type { GameStore } from '../systems/gameStore';
 import { evidence } from '../systems/justice';
 import { OPS, OP_LEVELS, PERKS, TROUBLE, memberWage, opDef, upgradeOp, type Op } from '../systems/ops';
@@ -15,13 +16,14 @@ import type { Front } from '../world/hideaways';
 import { blockMap } from './blockMap';
 import type { SceneNode } from './justiceFlow';
 
-export type UnderTab = 'jobs' | 'ops' | 'crew' | 'fence' | 'arms' | 'hire' | 'below';
+export type UnderTab = 'jobs' | 'heists' | 'ops' | 'crew' | 'fence' | 'arms' | 'hire' | 'below';
 export interface UnderHost {
   showScene: (n: SceneNode | null) => void;
   busy: () => boolean;
   redraw: () => void;
   openUnder: (tab: UnderTab) => void;
-  open: (tab: 'Businesses') => void;
+  open: (tab: 'Businesses' | 'Bag' | 'Law') => void;
+  heist: { board: (body: HTMLElement) => void } | null;
   close: () => void;
   readonly showing: string | null;
 }
@@ -264,6 +266,7 @@ export class UnderUI {
       ...(u.odds('cartel') > 0 ? [{ label: `Ask for Bishop's people. ${odds('cartel')} They will send a bill.`, pick: () => this.agree('cartel') }] : []),
       ...(u.odds('below') > 0 ? [{ label: 'Knock three times on the floor.', pick: () => this.agree('below') }] : []),
       { label: `Go alone. ${odds('alone')}`, danger: true, pick: () => this.agree('alone') },
+      { label: 'Do it myself, on foot (L).', pick: () => { this.ui.showScene(null); this.ui.open('Law'); } },
       this.bye('Not yet.'),
     ], u.odds('crew') <= 0 ? `<div class="un-mood">Your own people would come for you, if you had three who were loyal enough. You have ${loyal}.</div>` : '');
   }
@@ -332,7 +335,7 @@ export class UnderUI {
         const to = w === 'crew' ? { x: 153, z: 48 } : { x: GREYWATER.x + 20, z: GREYWATER.z + GREYWATER.d / 2 + 14 };
         this.world.freed('OUT', to);
         if (w !== 'crew') this.world.leaveGetaway(to.x + 6, to.z + 1.5);
-        window.setTimeout(() => { this.world.crime.commit('warrant', true); this.st.toast('Escaped', 'They have your picture on every screen. Lose them and you are free.', 'error'); }, 3200);
+        window.setTimeout(() => { this.world.crime.commit('warrant', true); this.st.toast('Escaped', 'They have your picture on every screen. Lose them, then buy a new name from Silas.', 'error'); }, 3200);
       } }]);
     } }]);
   }
@@ -410,7 +413,7 @@ export class UnderUI {
     };
     const t = (a: string, b: string, k = ''): string => `<div class="uw-t">${a}</div><div class="uw-b">${b}</div>${k ? `<div class="uw-k">${k}</div>` : ''}`;
     if (!c.contact) { row(t('Nothing here', 'You would know if there was.')); return; }
-    const tabs: [UnderTab, string][] = inside ? [['jobs', 'Vesper: work'], ['below', 'The Long Table'], ['arms', 'Silas: guns'], ['hire', 'Kane: hired help'], ['fence', 'Marlow: fence']] : [['jobs', 'Work'], ['ops', 'Operations'], ['crew', 'Your crew'], ['fence', 'Fence'], ...(c.inside ? [['below', 'The Undercroft'] as [UnderTab, string]] : [])];
+    const tabs: [UnderTab, string][] = inside ? [['jobs', 'Vesper: work'], ['heists', 'Heists'], ['below', 'The Long Table'], ['arms', 'Silas: guns'], ['hire', 'Kane: hired help'], ['fence', 'Marlow: fence']] : [['jobs', 'Work'], ['heists', 'Heists'], ['ops', 'Operations'], ['crew', 'Your crew'], ['fence', 'Fence'], ...(c.inside ? [['below', 'The Undercroft'] as [UnderTab, string]] : [])];
     if (!tabs.some(([k]) => k === this.tab)) this.tab = 'jobs';
     const nav = document.createElement('div');
     nav.className = 'uw-nav';
@@ -420,13 +423,14 @@ export class UnderUI {
     row(`<div style="font-size:15px;font-weight:800">${rankFor(c.rep)}</div><div class="uw-b">${c.rep} respect · ${c.jobs} jobs · ${c.escapes} escapes · ${c.busts} arrests · <span style="color:#ffd27a">${usd(c.dirty)} dirty</span></div>${ev > 0 ? `<div class="uw-k">Police file: ${ev}% of what they need. Lie low and it cools.</div>` : ''}`);
     if (c.debt) row(t('You owe the Varelas', `${usd(c.debt.sum)}, within ${clock(c.debt.left)}. After that they add to it, and send people.`), [['Pay them', () => u.payDebt(), 'danger']]);
 
-    if (this.tab === 'jobs') {
+    if (this.tab === 'heists') this.ui.heist?.board(body);
+    else if (this.tab === 'jobs') {
       if (cr.mission) row(t(`On a job: ${cr.mission.title}`, ''), [['Walk away', () => cr.fail('You walked away.'), 'danger']]);
       for (const k of CONTRACTS) {
         const locked = c.rep < k.rep;
         row(t(k.title, k.brief, k.risk), [[locked ? `Needs ${k.rep} respect` : `Take it (${usd(payFor(k, c.rep))})`, () => {
           if (inside) { st.toast('Vesper', 'Step outside and call it in from your phone. Never talk details in here.', 'info'); return; }
-          const err = this.world.isJailed() ? 'Not from in here.' : st.job ? 'Finish your shift first.' : cr.start(k.id);
+          const err = this.world.isJailed() ? 'Not from in here.' : st.job ? 'Finish your shift first.' : st.heistOn ? 'You have a heist on. One thing at a time.' : cr.start(k.id);
           if (err) st.toast('Not now', err, 'warning');
           if (cr.mission) this.ui.close();
         }, '', locked || !!cr.mission]]);
@@ -440,7 +444,8 @@ export class UnderUI {
     } else if (this.tab === 'arms') {
       for (const g of GUNS) { const n = c.guns[g.id]; row(t(g.name + (n !== undefined ? ` · ${n} spare rounds` : ''), g.blurb), [[n !== undefined ? `${g.pack} rounds ($${g.ammoPrice})` : `Buy (${usd(g.price)})`, () => st.buyGun(g.id), '', n !== undefined && n >= g.pack * 5]]); }
       row(t('Body armour', `Soaks most of each hit until it wears out. Yours: ${Math.round(c.armour)}%`), [[`Fit it ($${ARMOUR_PRICE})`, () => st.buyArmour(), '', c.armour >= 100]]);
-      row(t('Suppressors', 'Shots carry 16 metres instead of 70. Fewer witnesses, weaker ballistics.'), [[c.quiet ? 'Fitted' : `Fit them (${usd(QUIET_PRICE)})`, () => st.buyQuiet(), '', c.quiet]]);
+      if (st.law.fugitive) row(t('A new name', 'Papers, a haircut and a different date of birth. Police stop looking for you.'), [[`Buy (${usd(NEW_NAME)})`, () => { st.newName(); }, 'gold']]);
+      row(t('Fittings and supplies', 'Suppressors, sights, long magazines, plates, masks and things for other people\'s doors.'), [['Open inventory', () => this.ui.open('Bag')]]);
       row(t('Clean my guns', 'New barrels. Wipes the ballistics evidence from your file.'), [[`Clean ($${CLEAN_PRICE})`, () => st.cleanGuns(), '', !c.case.proof.ballistics]]);
     } else if (this.tab === 'hire') {
       const left = Math.ceil(cr.guardsLeft);

@@ -1,10 +1,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { squeezed, swerve, type Site } from '../systems/roads';
 import { CITY_CELLS, CORE, LINES, ROAD_W, WORLD_BOUNDS, type ArchId, type Cell } from '../systems/cityPlan';
 import { addAsphalt } from './asphalt';
 import { createSkyscraperFacadeTextures, createStreetTextures, type FacadeStyle } from './textures';
 import { WORLD_FX, addSurfaceDetail, addTowerGlass, addWindowScatter, createWaterMaterial, createWaterNormalTexture } from './cinematic';
-import { CarFleet, buildTruck, carMaterial } from './cars';
+import { CAR_SCALE, CarFleet, buildTruck, carMaterial, type RideKind } from './cars';
 import { Streetscape } from './streetscape';
 import { LeafCards, seeded } from './foliage';
 import type { Solids } from './solids';
@@ -731,10 +732,12 @@ const B: Record<ArchId, Builder> = {
 
 export interface Traffic {
   /** Moving car close to a point, if any. */
-  near: (x: number, z: number, r: number, carsOnly?: boolean) => { x: number; z: number; ry: number; color: string; suv?: boolean } | null;
-  take: (x: number, z: number, r: number) => { x: number; z: number; ry: number; color: string; suv?: boolean } | null;
+  near: (x: number, z: number, r: number, carsOnly?: boolean) => { x: number; z: number; ry: number; color: string; kind: RideKind } | null;
+  take: (x: number, z: number, r: number) => { x: number; z: number; ry: number; color: string; kind: RideKind } | null;
   /** Something to brake for (the player, or the car they are in). */
   obstacle: { x: number; z: number };
+  /** Closed lanes, for drivers to move out of. */
+  sites: () => (Site | null)[];
   /** The clock the signals run on. */
   clock: () => number;
 }
@@ -904,7 +907,7 @@ export function buildMegaCity(
   const palette = ['#8f1d1a', '#1d2b3a', '#eceff1', '#8d9196', '#123f63', '#33373d', '#0f1114', '#c9b28a', '#17483a'];
   const paints = palette.map((h) => new THREE.Color(h));
   const suv = (i: number): boolean => i % 5 === 1 || i % 5 === 3;
-  type Lane = { vertical: boolean; fixed: number; t: number; speed: number; len0: number; len1: number; v: number; x: number; z: number; ry: number; kind: 0 | 1 | 2; g: number; dir: number; line: number; ix: number; iz: number };
+  type Lane = { vertical: boolean; fixed: number; t: number; speed: number; len0: number; len1: number; v: number; x: number; z: number; ry: number; kind: 0 | 1 | 2; g: number; dir: number; line: number; /** How far it has moved over for road works, in metres. */ over: number; slow: boolean; ix: number; iz: number };
   const lanes: Lane[] = [];
   let seed = 77;
   const rr = () => {
@@ -919,7 +922,7 @@ export function buildMegaCity(
     const laneOffset = (vertical ? -dir : dir) * (rr() > 0.6 ? 5.2 : 1.8);
     const len0 = vertical ? minZ + 20 : minX + 20;
     const len1 = vertical ? (line > CORE.x0 && line < CORE.x1 ? north - 10 : 60) : maxX - 20;
-    lanes.push({ vertical, fixed: line + laneOffset, t: len0 + rr() * (len1 - len0), speed: dir * (14 + rr() * 12), len0, len1, v: 1, x: 1e6, z: 1e6, ry: 0, kind: i % 13 === 5 ? 1 : i % 9 === 4 ? 2 : 0, g: 0, dir, line, ix: vertical ? XS.indexOf(line) : -1, iz: vertical ? -1 : ZS.indexOf(line) });
+    lanes.push({ vertical, fixed: line + laneOffset, t: len0 + rr() * (len1 - len0), speed: dir * (14 + rr() * 12), len0, len1, v: 1, x: 1e6, z: 1e6, ry: 0, kind: i % 13 === 5 ? 1 : i % 9 === 4 ? 2 : 0, g: 0, dir, line, over: 0, slow: false, ix: vertical ? XS.indexOf(line) : -1, iz: vertical ? -1 : ZS.indexOf(line) });
   }
   // Who is behind whom: each lane keeps its own running order
   const byLane = new Map<string, Lane[]>();
@@ -936,7 +939,7 @@ export function buildMegaCity(
     scene.add(m);
     return m;
   });
-  const LEN = [4.8, 11.2, 6.6];
+  const LEN = [4.8 * CAR_SCALE, 11.2, 6.6];
   const dummy = new THREE.Object3D();
   const street = new Streetscape(scene);
   let time = 0;
@@ -946,11 +949,11 @@ export function buildMegaCity(
     lanes.forEach((l, i) => { if (skipBig && l.kind) return; const q = (l.x - x) ** 2 + (l.z - z) ** 2; if (q < bd) { bd = q; best = i; } });
     return best;
   };
-  const describe = (i: number) => ({ x: lanes[i].x, z: lanes[i].z, ry: lanes[i].ry, color: palette[i % palette.length], suv: suv(i) });
+  const describe = (i: number) => ({ x: lanes[i].x, z: lanes[i].z, ry: lanes[i].ry, color: lanes[i].kind ? '#ffffff' : palette[i % palette.length], kind: (lanes[i].kind === 1 ? 'bus' : lanes[i].kind === 2 ? 'van' : suv(i) ? 'suv' : 'sedan') as RideKind });
   const traffic: Traffic = {
     near: (x, z, r, cars) => { const i = nearest(x, z, r, cars); return i < 0 ? null : describe(i); },
     take: (x, z, r) => {
-      const i = nearest(x, z, r, true);
+      const i = nearest(x, z, r);
       if (i < 0) return null;
       const d = describe(i);
       lanes[i].t = lanes[i].t - lanes[i].len0 > (lanes[i].len1 - lanes[i].len0) / 2 ? lanes[i].len0 : lanes[i].len1; // rejoins far away
@@ -958,6 +961,7 @@ export function buildMegaCity(
       return d;
     },
     obstacle: { x: 1e6, z: 1e6 },
+    sites: () => [],
     clock: () => time,
   };
   const update = (dt: number, px: number, pz: number): void => {
@@ -972,6 +976,20 @@ export function buildMegaCity(
       ls.sort((a, b) => (b.t - a.t) * d);
       for (let k = 0; k < ls.length; k++) ls[k].g = k === 0 ? 99 : (ls[k - 1].t - ls[k].t) * d - (LEN[ls[k].kind] + LEN[ls[k - 1].kind]) / 2 - 2.2;
     }
+    for (const l of lanes) { l.over = 0; l.slow = false; }
+    for (const q of traffic.sites()) { // two lanes into one: whoever is ahead goes first
+      if (!q) continue;
+      const pack: { l: Lane; a: number }[] = [];
+      for (const l of lanes) {
+        const how = squeezed(q, l.vertical, l.fixed), a = (l.t - (q.vertical ? q.z : q.x)) * l.dir;
+        if (!how || a < -78 || a > 34) continue;
+        pack.push({ l, a });
+        l.slow = true;
+        if (how === 'shut') l.over = (q.other - q.lane) * swerve(a);
+      }
+      pack.sort((m, n) => n.a - m.a);
+      for (let k = 1; k < pack.length; k++) pack[k].l.g = Math.min(pack[k].l.g, pack[k - 1].a - pack[k].a - (LEN[pack[k].l.kind] + LEN[pack[k - 1].l.kind]) / 2 - 2.2);
+    }
     fleet.begin();
     let nb = 0;
     let nv = 0;
@@ -983,7 +1001,7 @@ export function buildMegaCity(
         const o = traffic.obstacle;
         let gap = 99;
         const ahead = ((l.vertical ? o.z : o.x) - l.t) * s;
-        if (Math.abs((l.vertical ? o.x : o.z) - l.fixed) < 2.3 && ahead > -1 && ahead < 26) gap = ahead - LEN[l.kind] / 2 - 4;
+        if (Math.abs((l.vertical ? o.x : o.z) - l.fixed - l.over) < 2.3 && ahead > -1 && ahead < 26) gap = ahead - LEN[l.kind] / 2 - 4;
         gap = Math.min(gap, l.g);
         const cross = l.vertical ? ZS : XS;
         const mine = l.vertical ? l.ix : l.iz;
@@ -994,15 +1012,15 @@ export function buildMegaCity(
           const c = l.vertical ? signal(mine, q, true, time) : signal(q, mine, false, time);
           if (c === 'red' || (c === 'amber' && stop > 8)) gap = Math.min(gap, stop);
         }
-        const want = gap > 20 ? 1 : Math.max(0, gap / 20);
+        const want = (gap > 20 ? 1 : Math.max(0, gap / 20)) * (l.slow ? 0.62 : 1);
         l.v += Math.max(-2.4 * dt, Math.min(0.42 * dt, want - l.v));
         if (gap < 0.4) l.v = 0;
       }
       l.t += l.speed * l.v * dt;
       if (l.t > l.len1) l.t = l.len0;
       if (l.t < l.len0) l.t = l.len1;
-      const x = l.vertical ? l.fixed : l.t;
-      const z = l.vertical ? l.t : l.fixed;
+      const x = l.vertical ? l.fixed + l.over : l.t;
+      const z = l.vertical ? l.t : l.fixed + l.over;
       if (Math.abs(x - px) > 600 || Math.abs(z - pz) > 600) {
         dummy.position.set(0, -50, 0);
         l.x = l.z = 1e6;
@@ -1013,6 +1031,7 @@ export function buildMegaCity(
         l.x = x;
         l.z = z;
       }
+      dummy.scale.setScalar(l.kind ? 1 : CAR_SCALE);
       dummy.updateMatrix();
       if (l.kind) {
         if (dummy.position.y > -1) { if (l.kind === 1) big[0].setMatrixAt(nb++, dummy.matrix); else big[1].setMatrixAt(nv++, dummy.matrix); }

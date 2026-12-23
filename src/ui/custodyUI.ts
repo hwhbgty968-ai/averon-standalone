@@ -1,0 +1,175 @@
+import { playSfx } from '../systems/audio';
+import {
+  BOARD_MIN, BREAKS, COUNT_IN, DOORS, NEW_NAME, PAROLE_PASS, boardDue, boardScore,
+  type BoardAnswer, type BreakDef, type LawEvent,
+} from '../systems/custody';
+import type { GameStore } from '../systems/gameStore';
+import { newPlan, type HeistSim, type Plan } from '../systems/heist';
+import { PROOFS, chargeList, evidence, type Proof } from '../systems/justice';
+import { GREYWATER } from '../systems/outlands';
+import { inDays } from '../systems/prison';
+import type { CityWorld } from '../world/cityWorld';
+import type { MissionHud } from '../world/crimeWorld';
+import type { SceneHost, SceneNode } from './justiceFlow';
+
+interface Host extends SceneHost { closePanels: () => void; redraw: () => void }
+const clock = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const money = (n: number): string => `$${Math.round(n).toLocaleString()}`;
+
+/** Life between the arrest and the end of the sentence: bail, the cell, the parole board, and the other way out. */
+export class CustodyUI {
+  private marked = false;
+  constructor(private ui: Host, private store: GameStore, private world: CityWorld, private court: { trialDay: () => void; active: boolean }) {}
+
+  private get law() { return this.store.law; }
+  private get left(): number { return this.store.life.jailSec ?? 0; }
+  /** Court is sitting, and it is your turn. */
+  get doors(): boolean { const b = this.law.bail; return !!b && b.due <= DOORS; }
+
+  // ---------- The panel ----------
+  render(body: HTMLElement): void {
+    const st = this.store, l = this.law, b = l.bail, c = st.crime.case;
+    const root = document.createElement('div');
+    root.className = 'law';
+    body.append(root);
+    const make = (cls: string, html = '', parent: HTMLElement = root): HTMLElement => { const e = document.createElement('div'); e.className = cls; e.innerHTML = html; parent.append(e); return e; };
+    const row = (title: string, text: string, label: string, on: (() => void) | null, gold = false): void => {
+      const r = make('law-row', `<div><b>${title}</b><span>${text}</span></div>`), q = document.createElement('button');
+      q.className = `btn ${gold ? 'gold' : 'dark'}`; q.textContent = label; q.disabled = !on;
+      q.onclick = () => { playSfx('click'); on?.(); this.ui.redraw(); };
+      r.append(q);
+    };
+    const strength = (): void => {
+      const e = Math.round(b ? b.iv.evidence : evidence(c));
+      make('law-case', `<h4>${chargeList(c)}</h4><div class="law-bar"><i><b class="${e > 60 ? 'bad' : e > 38 ? 'mid' : ''}" style="width:${e}%"></b></i><span>${e > 60 ? 'Strong case' : e > 38 ? 'Could go either way' : 'Thin case'}</span></div><p>${(Object.keys(c.proof) as Proof[]).map((p) => PROOFS[p].label).join(', ') || 'No evidence on file'}</p>`);
+    };
+
+    if (this.left > 0) {
+      make('law-top', `<b>${inDays(this.left)}</b><span>left to serve in Greywater</span>`);
+      make('law-note', l.heard ? 'The parole board has seen you.' : l.full >= BOARD_MIN ? `The parole board sits half way, with ${inDays(l.full / 2)} left. They like people who ${l.worked ? 'work, and you have' : 'turn up for work when the bell goes'}.` : 'Too short for the parole board to bother with.');
+      make('law-head', '<h4>The other way out</h4><p>Get out and you are a fugitive until you buy a new name. Get caught and it is two more days, in maximum security. Anything police took from you is on the shelves in the evidence room.</p>');
+      for (const k of BREAKS) {
+        const no = k.id === 'shim' ? (st.bag.items.shim ? '' : 'No shim') : st.crime.rep < k.rep ? `Needs ${k.rep} respect` : '';
+        row(`${k.name} <em>${k.who}</em>`, k.text, no || (k.price ? money(k.price) : 'Go'), no ? null : () => this.go(k));
+      }
+      return;
+    }
+    if (b) {
+      make('law-top', `<b>${clock(b.due)}</b><span>${this.doors ? 'Court is sitting. Go to the police station' : `until court. Doors open at ${clock(DOORS)}`}</span>`);
+      strength();
+      make('law-note', [`${b.amount ? `${money(b.amount)} bail${b.bond ? ', put up by Dusty Bonds' : ', yours again once you turn up'}` : 'Released on your word'}.`, b.curfew ? 'Indoors 23:00 to 05:00.' : '', b.unarmed ? 'No weapon in your hands outdoors.' : ''].filter(Boolean).join(' '));
+      make('law-head', '<h4>Get ready</h4>');
+      row('Hire an investigator', 'Finds the hole in every piece of evidence, so you know what to say in court.', b.investigator ? 'Working on it' : money(1200), b.investigator ? null : () => st.prepareCase('investigator'), true);
+      row('Ask for evidence to be thrown out', 'Ms. Reyes goes after whatever was badly handled. It works a little more often than not.', b.motion ? 'Heard' : money(800), b.motion ? null : () => st.prepareCase('motion'));
+      row('Have a word with the witness', 'Vesper knows somebody. If it gets out, your bail is gone and the case gets worse.', !c.proof.witness ? 'No witness' : b.leaned ? 'Done' : money(1500), b.leaned || !c.proof.witness ? null : () => {
+        if (st.prepareCase('witness') === 'caught') { this.ui.closePanels(); this.world.crime.commit('warrant', true); }
+      });
+      return;
+    }
+    if (l.fugitive) {
+      make('law-top', '<b>Wanted</b><span>You walked out of a cell. People will recognise you, less often in a mask</span>');
+      strength();
+      make('law-note', `Silas sells new names for ${money(NEW_NAME)}, down in the Undercroft. The rest of your sentence (${inDays(l.owed)}) is still waiting for you if they catch you first.`);
+      return;
+    }
+    if (l.parole > 0) make('law-top', `<b>${clock(l.parole)}</b><span>left on licence. Get arrested and you serve the rest</span>`);
+    else make('law-top', '<b>Nothing</b><span>You are not due in court</span>');
+    if (evidence(c) > 0) { strength(); make('law-note', c.probe > 0 ? 'Detectives are asking questions. Trails go cold if you stay out of trouble.' : 'This is what police could use if they picked you up today.'); }
+    make('law-note', `Arrested ${st.life.arrests ?? 0} times. Missed court ${l.missed} times. Walked out ${l.escapes} times.`);
+  }
+
+  // ---------- Every second ----------
+  second(now: { hour: number }): void {
+    const st = this.store, w = this.world, l = this.law;
+    if (this.left > 0) {
+      if (boardDue(l, this.left) && !this.ui.busy() && !w.isBusy() && w.isJailed()) this.board();
+      return;
+    }
+    const evs = st.tickLaw({ inside: !!w.getInteriorInfo(), armed: !!w.guns.gun, masked: st.wearing('mask'), hour: now.hour, wanted: w.crime.wanted.stars > 0, held: this.court.active || !!st.crime.custody || w.heist.mode !== null || w.isBusy() });
+    for (const e of evs) this.on(e);
+    const p = this.doors && w.crime.wanted.stars === 0 && !w.getInteriorInfo();
+    if (p !== this.marked) { this.marked = p; const at = w.stationDoor(); w.setObjective(p ? { x: at.x, z: at.z, label: 'Crown Court' } : null); }
+  }
+
+  private on(e: LawEvent): void {
+    const st = this.store, w = this.world;
+    if (e === 'doors') { playSfx('gavel'); st.toast('Court is sitting', `You have ${clock(DOORS)} to get to the police station. Miss it and you lose your bail.`, 'warning'); }
+    else if (e === 'warn') st.toast('Bail conditions', this.law.bail!.unarmed && w.guns.gun ? 'You promised not to carry. Put it away.' : 'You promised to be indoors by now. Get inside.', 'warning');
+    else if (e === 'missed') { st.breakBail('You did not turn up.'); w.crime.commit('warrant', true); }
+    else if (e === 'breached') { st.breakBail('You broke the conditions.'); w.crime.commit('warrant', true); }
+    else if (e === 'count') { playSfx('siren'); st.toast('One short', 'They have counted heads at Greywater. Everybody is looking for you now.', 'error'); w.crime.commit('warrant', true); }
+    else if (e === 'spotted') { st.toast('Recognised', 'Somebody knows your face from the news.', 'error'); w.crime.commit('warrant', true); }
+    else if (e === 'licence') st.toast('Licence over', 'You have served the last of it. Nobody is waiting for you to slip.', 'success');
+  }
+
+  /** At the station door. */
+  interact(id: string): boolean {
+    if (id !== 'court') return false;
+    this.court.trialDay();
+    return true;
+  }
+
+  hud(): MissionHud | null {
+    const b = this.law.bail, w = this.world;
+    if (!b || w.heist.mode || this.court.active || w.getInteriorInfo()) return null;
+    const at = w.stationDoor(), p = w.playerAt(), dx = at.x - p.x, dz = at.z - p.z;
+    return { title: 'On bail', label: this.doors ? 'Get to court' : 'Due in court', dist: this.doors ? Math.hypot(dx, dz) : 0, dx, dz, time: b.due, hold: 0, hint: this.doors ? '' : 'Press L to get your case ready' };
+  }
+
+  // ---------- Parole ----------
+  private board(): void {
+    const st = this.store, l = this.law, said: BoardAnswer[] = [];
+    l.heard = true;
+    const say = (text: string, choices: SceneNode['choices']): void => this.ui.showScene({ speaker: 'Parole board', text, choices });
+    const end = (): void => {
+      const ok = boardScore(l, st.crime.busts, said) >= PAROLE_PASS;
+      playSfx('gavel');
+      say(ok ? 'We are prepared to take a chance on you. You will serve the rest outside, on licence. Do not make us regret it.' : 'We are not satisfied. You will serve the rest of it in here.', [{ label: ok ? 'Thank you.' : 'Right.', pick: () => {
+        this.ui.showScene(null);
+        if (ok) { st.grantParole(); this.world.releaseFromJail(); }
+      } }]);
+    };
+    const pick = (a: BoardAnswer, next: () => void) => () => { said.push(a); next(); };
+    const second = (): void => say('And if we let you out this afternoon, what happens tomorrow morning?', [
+      { label: 'I have people on the payroll. I go back to work.', pick: pick('plan', end) },
+      { label: 'I start by apologising to some people.', pick: pick('sorry', end) },
+      { label: 'Whatever I like.', danger: true, pick: pick('system', end) },
+    ]);
+    say(`Sit down. You have served half of your sentence${l.worked ? ', and the workshop speaks well of you' : ''}. Tell us how you ended up here.`, [
+      { label: 'I hurt people, and I have thought about it every night.', pick: pick('sorry', second) },
+      { label: 'I got lazy and took a short cut. I have a better plan now.', pick: pick('plan', second) },
+      { label: 'The police had it in for me.', danger: true, pick: pick('system', second) },
+    ]);
+  }
+
+  // ---------- Out ----------
+  private go(k: BreakDef): void {
+    const st = this.store, w = this.world;
+    if (w.isBusy() || !w.isJailed() || this.left < 5) return;
+    if (k.id === 'shim' ? !st.takeItem('shim') : !st.payDirty(k.price)) return;
+    const plan: Plan = { ...newPlan('prison'), approach: k.id === 'wall' ? 'loud' : 'quiet', crew: k.id === 'van' ? { hacker: 'pip', driver: 'skid' } : k.id === 'wall' ? { muscle: 'bricks', driver: 'skid' } : {} };
+    this.ui.closePanels();
+    st.startBreak(k.id === 'wall');
+    w.enterBreak(plan, () => st.toast(k.name, k.id === 'wall'
+      ? 'The doors are open and so is the argument. The gun is yours. Any way out will do.'
+      : 'Open the cell door, then stay low. The laundry is at the far end of the block, on the right. Q from behind knocks a guard out.', 'info'));
+  }
+
+  /** Reached a door to the street. */
+  out(by: 'front' | 'side', sim: HeistSim): void {
+    const st = this.store, w = this.world, loud = sim.alarm, mine = sim.loot.some((l) => l.kind === 'locker' && l.taken), car = !!sim.plan.crew.driver;
+    if (car) w.parkGetaway(GREYWATER.gate.x + 14, GREYWATER.gate.z + 5, 'Skid\'s car');
+    w.leaveHeist('prison', by, () => {
+      st.escaped(mine, sim.haul, loud ? 0 : COUNT_IN);
+      st.toast(loud ? 'Out!' : 'Out, and nobody knows', `${loud ? 'Every car in the city is on its way.' : 'They count heads in about a minute. Be a long way off by then.'}${car ? ' Skid left a car just along the road.' : ''}`, loud ? 'warning' : 'success');
+      if (loud) w.crime.commit('warrant', true);
+    });
+  }
+
+  caught(): void {
+    this.world.heist.end();
+    this.store.recaught();
+    this.store.toast('Back inside', 'That is two more days, in maximum security. The other prisoners were impressed, briefly.', 'error');
+    this.world.sendToJail();
+  }
+}
