@@ -332,15 +332,22 @@ export class Streetscape {
   }
 
   /** Remove the closest bystander from the crowd and say where they stood. */
-  public takePerson(x: number, z: number, r: number): { x: number; z: number; ry: number } | null {
+  public takePerson(x: number, z: number, r: number): { x: number; z: number; ry: number; idx: number; who: number } | null {
     let best: (typeof this.pState)[number] | null = null;
     let bd = r * r;
     for (const p of this.pState) { const q = (p.x - x) ** 2 + (p.z - z) ** 2; if (q < bd) { bd = q; best = p; } }
     if (!best) return null;
-    const out = { x: best.x, z: best.z, ry: best.ry };
+    const i = this.pState.indexOf(best), out = { x: best.x, z: best.z, ry: best.ry, idx: i % 60, who: i };
     best.gone = 45;
     best.x = best.z = 1e6;
     return out;
+  }
+
+  /** Who is that? The same number is the same person, every day. */
+  public whoNear(x: number, z: number, r: number): { who: number; d: number } | null {
+    let who = -1, bd = r * r;
+    if (this.walking) this.pState.forEach((p, i) => { const q = (p.x - x) ** 2 + (p.z - z) ** 2; if (p.gone <= 0 && q < bd) { bd = q; who = i; } });
+    return who < 0 ? null : { who, d: Math.sqrt(bd) };
   }
 
   public panic(x: number, z: number, r: number): void {

@@ -10,6 +10,7 @@ import {
 import { ShotFx, aimPose, buildGun, gunArm, letGo } from './gunplay';
 import { falloff } from '../systems/inventory';
 import type { CarRig } from './carFx';
+import { being, rings, stepsIn, swings, type Being } from '../systems/people';
 import { Blood, COMBO, FORCE, IMPACT, MOVE_SEC, fall, guard, reel, rise, strike, unwind, type Move } from './fight';
 import { buildHuman, fist, type Human, type Uniform } from './humans';
 
@@ -26,7 +27,13 @@ export interface CrimeHost {
   police: () => { group: THREE.Group; lights: THREE.MeshBasicMaterial[] };
   key: (code: string) => boolean;
   /** Pull a background pedestrian out of the crowd so they can react. */
-  takePerson: (x: number, z: number, r: number) => { x: number; z: number; ry: number; idx?: number; wear?: Uniform } | null;
+  takePerson: (x: number, z: number, r: number) => { x: number; z: number; ry: number; idx?: number; wear?: Uniform; who?: number } | null;
+  /** The nearest passer-by: which person they are, and how far. */
+  whoNear: (x: number, z: number, r: number) => { who: number; d: number } | null;
+  /** The same as takePerson, but only for people minding their own business. */
+  takePasser: (x: number, z: number, r: number) => { x: number; z: number; ry: number; idx: number; who: number } | null;
+  /** Somebody takes it out on your car. */
+  kickCar: (x: number, z: number) => void;
   witnesses: (x: number, z: number, r: number) => number;
   panic: (x: number, z: number, r: number) => void;
   marker: (p: { x: number; z: number; label: string } | null) => void;
@@ -47,7 +54,7 @@ export interface CrimeHost {
 export interface CrimeReport { kind: CrimeKind; witnesses: number; cop: boolean; gun: boolean; car: boolean }
 
 type Role = 'civ' | 'thug' | 'cop' | 'hostage' | 'crew' | 'ally';
-type Mood = 'flee' | 'fight' | 'down' | 'follow' | 'idle' | 'gone' | 'held';
+type Mood = 'flee' | 'fight' | 'down' | 'follow' | 'idle' | 'gone' | 'held' | 'talk' | 'stroll' | 'cross' | 'home';
 
 export interface Fighter {
   h: Human;
@@ -84,6 +91,11 @@ export interface Fighter {
   /** Short-tempered enough to swing back, if we know them. */
   wild?: boolean;
   name?: string;
+  idx?: number;
+  /** Who they are, once it matters. */
+  b?: Being;
+  /** Why they are coming over, and what happens when they are done with you. */
+  row?: { why: 'crash' | 'grudge' | 'bump'; cost: number; shout: number; kicks: number; phone: number; x: number; z: number; done: () => void };
 }
 
 interface CopCar {
@@ -385,7 +397,7 @@ export class CrimeWorld {
   // ---------- People ----------
   spawn(role: Role, x: number, z: number, mood: Mood, hp: number, idx = Math.floor(Math.random() * 60), wear?: Uniform): Fighter {
     if (role !== 'civ' && idx % 6 === 4) idx++; // that body carries a shopping bag
-    let f = wear ? undefined : this.pool.find((q) => q.role === role);
+    let f = wear ? undefined : this.pool.find((q) => q.role === role && (role !== 'civ' || q.idx === idx));
     if (f) this.pool.splice(this.pool.indexOf(f), 1);
     else {
       const uni = wear ?? (role === 'cop' ? COP : role === 'thug' ? { jacket: ['#26262b', '#3b1f1f', '#20302a'][idx % 3], pants: '#1b1d22' } : undefined);
@@ -393,7 +405,7 @@ export class CrimeWorld {
       this.host.scene.add(h.group);
       f = { h, role, mood, x, z, yaw: 0, hp, t: 0, swing: 0, stagger: 0, atk: 0, phase: Math.random() * 6, vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, gun: null, loot: 0, blow: null, hurt: null, full: hp, up: 0, cover: 0 };
     }
-    Object.assign(f, { mood, x, z, one: !!wear, hp, t: 0, swing: 0, stagger: 0, atk: 0.8 + Math.random(), vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, loot: 0, blow: null, hurt: null, full: hp, up: 0, cover: 0, wild: undefined, name: undefined });
+    Object.assign(f, { mood, x, z, one: !!wear, hp, t: 0, swing: 0, stagger: 0, atk: 0.8 + Math.random(), vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, loot: 0, blow: null, hurt: null, full: hp, up: 0, cover: 0, wild: undefined, name: undefined, idx, b: undefined, row: undefined });
     Blood.clean(f.h);
     if (f.gun) f.gun.visible = false;
     f.h.group.visible = true;
@@ -413,6 +425,84 @@ export class CrimeWorld {
     if (i >= 0) this.fighters.splice(i, 1);
     if (f.one) { this.host.scene.remove(f.h.group); return; }
     this.pool.push(f);
+    const spare = this.pool.filter((q) => q.role === 'civ');
+    if (spare.length > 12) { this.pool.splice(this.pool.indexOf(spare[0]), 1); this.host.scene.remove(spare[0].h.group); }
+  }
+
+  /** What they think of you already, and telling them what you just did. */
+  feel: (seed: number) => number = () => 0;
+  onUpset: (b: Being, by: number) => void = () => {};
+  onRing: (f: Fighter) => void = () => {};
+  /** Give one of the crowd their name and nature. */
+  private known(f: Fighter, who?: number): Fighter {
+    if (who === undefined) return f;
+    f.b = being(who); f.name = f.b.first; f.wild = swings(f.b, this.feel(who));
+    return f;
+  }
+  /** Stop somebody for a word. */
+  greet(): Fighter | null {
+    const p = this.host.player(), f = this.closest(2.9, (q) => q.role === 'civ' && !!q.b && ['talk', 'cross', 'stroll', 'idle', 'home'].includes(q.mood));
+    if (f) { if (f.mood !== 'cross') f.mood = 'talk'; f.t = 0; return f; }
+    const t = this.host.takePasser(p.x, p.z, 2.6);
+    if (!t) return null;
+    const n = this.known(this.spawn('civ', t.x, t.z, 'talk', 34, t.idx), t.who);
+    n.yaw = t.ry;
+    return n;
+  }
+  /** Is there anybody to talk to, and do you know them? */
+  passer(r = 2.6): { name: string; cross: boolean } | null {
+    const p = this.host.player(), f = this.closest(r + 0.3, (q) => q.role === 'civ' && !!q.b && ['talk', 'cross', 'stroll', 'home'].includes(q.mood));
+    if (f) return { name: f.mood === 'cross' ? (f.row?.why === 'crash' ? 'the other driver' : f.b!.first) : this.feel(f.b!.seed) ? f.b!.first : '', cross: f.mood === 'cross' };
+    const w = this.host.whoNear(p.x, p.z, r);
+    return w ? { name: this.feel(w.who) ? being(w.who).first : '', cross: false } : null;
+  }
+  /** How a conversation ended. */
+  settle(f: Fighter, how: 'bye' | 'fight' | 'leave' | 'police' | 'square'): void {
+    if (f.mood === 'down' || f.mood === 'gone') return;
+    f.t = 0;
+    if (how === 'fight') { f.mood = 'fight'; f.wild = true; f.atk = 0.5; this.host.say(f.name ?? 'Stranger', MAD[Math.floor(Math.random() * MAD.length)]); return; }
+    if (how === 'police') { f.mood = 'cross'; f.row ??= { why: 'grudge', cost: 0, shout: 9, kicks: 0, phone: 0, x: f.x, z: f.z, done: () => {} }; f.row.phone = 5; return; }
+    if (how === 'bye' && f.mood === 'cross') return; // walking off does not make them less cross
+    f.mood = f.row?.why === 'crash' ? 'home' : how === 'leave' ? 'flee' : 'stroll';
+    f.yaw += how === 'square' ? 0 : 0.8;
+  }
+  /** A driver you have hit gets out to talk about it. */
+  driverOut(x: number, z: number, who: number, cost: number, done: () => void): Fighter {
+    const f = this.known(this.spawn('civ', x, z, 'cross', 40, who % 60), who);
+    f.stagger = 1.1;
+    f.row = { why: 'crash', cost, shout: 1.6, kicks: 0, phone: 0, x, z, done };
+    return f;
+  }
+  /** Somebody has had enough of you. */
+  confront(r: number, why: 'grudge' | 'bump'): boolean {
+    const p = this.host.player(), t = this.host.takePasser(p.x, p.z, r);
+    if (!t) return false;
+    const f = this.known(this.spawn('civ', t.x, t.z, 'cross', 44, t.idx), t.who);
+    f.yaw = t.ry; f.row = { why, cost: 0, shout: 0.2, kicks: 0, phone: 0, x: t.x, z: t.z, done: () => {} };
+    return true;
+  }
+  private oldT = 14;
+  private bumpT = 0;
+  /** Once in a while the person walking past is one who remembers you. */
+  private stepOld(dt: number): void {
+    this.bumpT = Math.max(0, this.bumpT - dt);
+    if ((this.oldT -= dt) > 0) return;
+    this.oldT = 5;
+    const p = this.host.player();
+    if (p.driving || p.indoors !== 'none' || this.wanted.stars || this.fighters.some((f) => f.mood === 'cross' || f.mood === 'fight')) return;
+    const w = this.host.whoNear(p.x, p.z, 7);
+    if (w && this.feel(w.who) <= -45 && being(w.who).t.nerve > 45) { this.confront(7.5, 'grudge'); this.oldT = 40; }
+  }
+  /** You walked into somebody. Most people say something; a few have been waiting all day for this. */
+  bump(x: number, z: number, hard: boolean): void {
+    if (this.bumpT > 0 || !hard) return;
+    const w = this.host.whoNear(x, z, 1.2);
+    if (!w) return;
+    this.bumpT = 5;
+    const b = being(w.who);
+    this.onUpset(b, -4);
+    if (b.t.temper > 72 && b.t.nerve > 48 && this.confront(1.3, 'bump')) return;
+    this.host.say(this.feel(w.who) ? b.first : 'Passer-by', (b.t.warmth > 55 ? OOPS : OI)[Math.floor(Math.random() * 4)]);
   }
 
   private closest(r: number, want: (f: Fighter) => boolean, coneYaw?: number): Fighter | null {
@@ -437,7 +527,7 @@ export class CrimeWorld {
     const p = this.host.player();
     const t = this.host.takePerson(p.x, p.z, r);
     if (!t) return null;
-    const n = this.spawn('civ', t.x, t.z, 'idle', t.wear ? 55 : 34, t.idx, t.wear);
+    const n = this.known(this.spawn('civ', t.x, t.z, 'idle', t.wear ? 55 : 34, t.idx, t.wear), t.who);
     n.yaw = t.ry;
     return n;
   }
@@ -501,11 +591,11 @@ export class CrimeWorld {
   private standUp(victim: Fighter): void {
     if (this.shoutCd > 0 || this.fighters.filter((q) => q.mood === 'fight').length > 3) return;
     this.shoutCd = 7;
-    const r = Math.random(), p = this.host.player();
-    if (r > 0.4) { if (r < 0.8) this.host.say('Bystander', SHOCK[Math.floor(Math.random() * SHOCK.length)]); return; }
+    const r = Math.random(), p = this.host.player(), who = this.host.whoNear(p.x, p.z, 11);
+    if (r > 0.75 || (who && !stepsIn(being(who.who)))) { if (r < 0.8) this.host.say('Bystander', SHOCK[Math.floor(Math.random() * SHOCK.length)]); return; }
     const t = this.host.takePerson(p.x, p.z, 11);
     if (!t) return;
-    const n = this.spawn('civ', t.x, t.z, 'fight', t.wear ? 60 : 44, t.idx, t.wear);
+    const n = this.known(this.spawn('civ', t.x, t.z, 'fight', t.wear ? 60 : 44, t.idx, t.wear), t.who);
     n.yaw = t.ry; n.atk = 1.2;
     this.host.say('Bystander', BRAVE[Math.floor(Math.random() * BRAVE.length)]);
     void victim;
@@ -513,6 +603,7 @@ export class CrimeWorld {
 
   private hit(f: Fighter, dmg: number, yaw: number, push: number, move: Move | null = null): void {
     f.hp -= dmg;
+    if (f.b) this.onUpset(f.b, move === 'jab' ? -14 : -26);
     const light = move === 'jab' || move === 'cross';
     f.stagger = light ? 0.16 : 0.45;
     f.grab = 0;
@@ -548,7 +639,8 @@ export class CrimeWorld {
     if (!f || f.role !== 'civ') return false;
     f.yaw = Math.atan2(p.x - f.x, p.z - f.z);
     f.t = 0;
-    const r = Math.random();
+    if (f.b) this.onUpset(f.b, -50);
+    const r = f.b ? (f.wild ? 0.95 : f.b.t.nerve > 58 ? 0.7 : 0.2) : Math.random();
     if (r < 0.55) {
       this.onLoot(20 + Math.floor(Math.random() * 160), 'Wallet');
       f.mood = 'flee';
@@ -621,6 +713,9 @@ export class CrimeWorld {
     } else {
       g.rotation.x += (0 - g.rotation.x) * Math.min(1, dt * 6);
       if (f.stagger > 0) speed = 0;
+      else if (f.mood === 'talk') { want = Math.atan2(dx, dz); if (d > 6) { f.mood = 'stroll'; f.t = 0; } }
+      else if (f.mood === 'stroll') { want = f.yaw + Math.sin(f.t * 0.5 + f.phase * 0.01) * 0.2; speed = 1.5; if ((f.t > 5 && d > 26) || d > 60) return this.drop(f); }
+      else if (f.mood === 'cross' || f.mood === 'home') { const q = this.stepRow(f, dt, d); if (!q) return; want = q.want; speed = q.speed; }
       else if (f.mood === 'flee') {
         want = Math.atan2(-dx, -dz) + Math.sin(f.phase + f.t * 0.7) * 0.5;
         speed = f.loot ? 5.7 : 6.2; // a thief runs a little slower than you sprint
@@ -723,9 +818,44 @@ export class CrimeWorld {
     else if (f.blow) strike(f.h, f.blow.move, f.blow.t / (MOVE_SEC[f.blow.move] * 1.35), f.phase, f.blow.flip);
     else if (f.mood === 'fight' && f.role !== 'cop' && d < 3.4) { const legs = [f.h.leftLeg, f.h.rightLeg].map((l) => [l.rotation.x, (l.userData.lower as THREE.Object3D).rotation.x]); guard(f.h, this.time + f.full); if (speed > 0.4) [f.h.leftLeg, f.h.rightLeg].forEach((l, i) => { l.rotation.x = legs[i][0]; (l.userData.lower as THREE.Object3D).rotation.x = legs[i][1]; }); }
     if ((f.cover = Math.max(0, f.cover - dt)) > 0 && !f.blow) guard(f.h, this.time, true);
+    if (f.row && f.mood === 'cross' && !f.blow) rant(f.h, f.t, f.row.phone > 0, d < 7);
     if (f.hurt) reel(f.h, f.hurt.move, f.hurt.t / 0.5, f.hurt.side);
     if (f.mood === 'held') { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = 0.55; }
     if (f.role === 'cop' && f.grab > 0.05) { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = -1.35; }
+  }
+
+  /** Somebody with something to say to you: they come over, they say it, and then it depends who they are. */
+  private stepRow(f: Fighter, dt: number, d: number): { want: number; speed: number } | null {
+    const p = this.host.player(), q = f.row!, b = f.b!;
+    if (f.mood === 'home') {
+      const hx = q.x - f.x, hz = q.z - f.z, far = Math.hypot(hx, hz);
+      if (far < 0.7 || f.t > 25) { q.done(); this.drop(f); return null; }
+      return { want: Math.atan2(hx, hz), speed: 2 };
+    }
+    const want = Math.atan2(p.x - f.x, p.z - f.z), near = p.driving ? 2.6 : 1.5;
+    if (q.phone > 0) {
+      if ((q.phone -= dt) <= 0) { this.reports.push({ t: 5, kind: q.why === 'crash' ? 'hit_ped' : 'assault' }); this.onRing(f); f.mood = 'home'; f.t = 0; if (q.why !== 'crash') f.mood = 'stroll'; }
+      return { want: want + 0.7, speed: d < 4 ? 1.1 : 0 };
+    }
+    if ((q.shout -= dt) <= 0 && d < 14) {
+      q.shout = 3 + Math.random() * 1.6;
+      const l = q.why === 'crash' ? (b.t.temper > 55 ? ROAD_MAD : ROAD_SAD) : q.why === 'bump' ? BUMPED : GRUDGE;
+      this.host.say(q.why === 'crash' ? 'The other driver' : f.name ?? 'Stranger', l[Math.floor(Math.random() * l.length)]);
+    }
+    if (d > 32) { // you left
+      if (q.why === 'crash' && rings(b)) { q.phone = 3; this.host.say('The other driver', 'I have got your number plate! I have GOT it!'); } else { f.mood = q.why === 'crash' ? 'home' : 'stroll'; f.t = 0; }
+      return { want, speed: 0 };
+    }
+    if (f.t > (f.wild ? 7 : 12) && d < near + 0.8) {
+      if (f.wild && !p.driving) { this.settle(f, 'fight'); return { want, speed: 0 }; }
+      if (f.wild && q.kicks < 3) { // you will not get out, so the car gets it
+        f.t = 5.4; q.kicks++;
+        f.blow = { move: 'shove', t: 0, done: true, flip: false };
+        this.host.kickCar(f.x, f.z);
+      } else if (q.why === 'crash' && rings(b)) { q.phone = 5; this.host.say('The other driver', 'Right. I am ringing them. I am ringing them NOW.'); }
+      else { this.host.say(q.why === 'crash' ? 'The other driver' : f.name ?? 'Stranger', SHRUG[Math.floor(Math.random() * SHRUG.length)]); f.mood = q.why === 'crash' ? 'home' : 'stroll'; f.t = 0; }
+    }
+    return { want, speed: d > near ? (d > 7 ? 3.8 : 2.2) : 0 };
   }
 
   /** Officers grab, tase and cuff. They never use lethal force. */
@@ -1192,12 +1322,30 @@ export class CrimeWorld {
     this.blood.update(dt);
     this.runOver();
     this.pickAttackers();
+    this.stepOld(dt);
     for (const f of [...this.fighters]) this.stepFighter(f, dt);
     this.stepPolice(dt);
     this.stepMission(dt);
   }
 }
 
+/** Arms doing the talking: a finger, a fist, both hands at the sky. Or a phone, which is worse. */
+function rant(h: Human, t: number, phone: boolean, near: boolean): void {
+  const low = (a: THREE.Object3D, r: number): void => { const l = a.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x = r; };
+  if (phone) { h.rightArm.rotation.x = -1.15; h.rightArm.rotation.z = 0.35; low(h.rightArm, -2.3); return; }
+  if (!near) return;
+  const k = (t * 0.45) % 1, s = Math.sin(t * 11);
+  if (k < 0.45) { h.rightArm.rotation.x = -1.3 + s * 0.13; low(h.rightArm, -0.3 - s * 0.12); h.leftArm.rotation.x = 0.1; low(h.leftArm, -1.5); }
+  else if (k < 0.75) { h.leftArm.rotation.x = h.rightArm.rotation.x = -0.85 + s * 0.1; h.leftArm.rotation.z = -0.5; h.rightArm.rotation.z = 0.5; low(h.leftArm, -1.0); low(h.rightArm, -1.0); }
+  else { h.leftArm.rotation.z = -0.55; h.rightArm.rotation.z = 0.55; low(h.leftArm, -1.7); low(h.rightArm, -1.7); }
+}
+const ROAD_MAD = ['Are you BLIND? Look at it! LOOK at it!', 'Get out. Get out of the car and look at my door!', 'I have had this car for nine DAYS!', 'Who gave you a licence? I want names!', 'That was a straight road! It was a STRAIGHT ROAD!'];
+const ROAD_SAD = ['Oh no. Oh no, no. My mum is going to kill me.', 'Did you not see me? I am quite big.', 'I only popped out for milk.', 'I think we need to swap details. Is that what people do?', 'I have never been hit before. I do not like it.'];
+const BUMPED = ['Did you just SHOULDER me?', 'There is a whole pavement! A WHOLE one!', 'Say sorry. Go on. I will wait.'];
+const GRUDGE = ['You. I have been hoping to run into you.', 'Do you remember me? Because I remember YOU.', 'You have got some nerve walking down this street.'];
+const SHRUG = ['You know what? You are not worth it.', 'I hope your milk goes off. All of it.', 'Unbelievable. Un-be-LIEVABLE.'];
+const OOPS = ['Oh! Sorry! That was me. Was that me?', 'Careful, love, there is only one of me.', 'Whoops. After you.', 'In a hurry? So was I, once.'];
+const OI = ['Oi! Walk much?', 'Do you mind?', 'Watch it.', 'I am not a door.'];
 const MAD = ['Right. RIGHT. Hold my shopping.', 'You hit me? You hit ME?', 'Oh, you have picked the wrong morning.', 'I did four years of judo and I have been waiting.', 'My mother hits harder than that!', 'Come here. Come HERE.'];
 const SCARED = ['Ow! What did I do?', 'Help! Somebody!', 'Take it, take it, whatever it is!', 'My nose! That is my actual nose!', 'You are insane!'];
 const SHOCK = ['Leave them alone!', 'I am ringing the police!', 'Did you SEE that?', 'What is wrong with you?', 'Oh my days.'];

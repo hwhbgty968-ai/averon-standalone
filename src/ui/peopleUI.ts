@@ -17,8 +17,8 @@ export class PeopleUI {
   think(b: Being, by: number): void { remember(this.save, b.seed, by, this.scene().day); }
 
   /** `does` is told when words were not enough. */
-  open(b: Being, name: string, o: { staff?: boolean; also?: () => Choice[]; does: (a: NonNullable<Answer['does']>) => void }): void {
-    const m = memory(this.save, b.seed), c = this.scene(), a = answerTo(b, m, 'hello', c);
+  open(b: Being, name: string, o: { staff?: boolean; first?: Answer; end?: () => void; also?: () => Choice[]; does: (a: NonNullable<Answer['does']>) => void }): void {
+    const m = memory(this.save, b.seed), c = this.scene(), a = o.first ?? answerTo(b, m, 'hello', c);
     m.met++;
     remember(this.save, b.seed, a.by, c.day).met = m.met;
     this.line(b, name, a, o, []);
@@ -41,7 +41,7 @@ export class PeopleUI {
       ...left.slice(0, 4).map((q) => say(q, words[q])),
       ...(!said.includes('gift') && this.st.state.cash >= 40 ? [say('gift', 'Get yourself something. ($40)')] : []),
       ...(!said.includes('insult') ? [say('insult', 'Insult them.', true)] : []),
-      { label: 'See you.', pick: () => this.show(null) },
+      { label: 'See you.', pick: () => { this.show(null); o.end?.(); } },
     ] });
   }
 }

@@ -31,3 +31,7 @@ Your progress saves automatically to your computer's local browser storage every
 - As president you can change one law a day from the desk in City Hall. Get convicted and you are impeached.
 - Press E at a red M sign to ride the metro. Hold F beside a pump to refuel. Red light cameras fine you $80.
 - All candidates and parties are invented.
+
+## Credits
+
+People in the city get their names, jobs, moods and characters from word lists in [dariusk/corpora](https://github.com/dariusk/corpora) (public domain, CC0). The lists are built into the game file, so nothing is downloaded while you play.

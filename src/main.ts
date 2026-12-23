@@ -20,7 +20,7 @@ import { CustodyUI } from './ui/custodyUI';
 import { carried, pace, weight } from './systems/inventory';
 import { COUNTY_Z, FAR_PLACES, LAND_Z } from './systems/outlands';
 import { MANHUNT } from './systems/civics';
-import { TYRE_FEE } from './systems/roads';
+import { TYRE_FEE, WASH_FEE } from './systems/roads';
 import { FUEL_PRICE } from './systems/services';
 import { playSfx, setEngine, unlockAudio } from './systems/audio';
 import { RadioSystem, type RadioContextSnapshot } from './systems/radio';
@@ -183,7 +183,9 @@ if ((store.life.jailSec ?? 0) > 0) world.sendToJail();
 
 store.hooks.gps = (x, z, label) => world.setGps({ x, z, label });
 store.hooks.cab = (x, z) => world.teleportPlayer(x, z);
-store.hooks.carFixed = () => world.setCarHealth(100);
+store.hooks.carFixed = () => { world.setCarHealth(100); world.mendCar(); };
+world.onWear = (w) => { store.life.carWear = w; };
+world.loadWear(store.life.carWear);
 world.setHomeInfo(store.state.housing.currentHomeId, store.state.housing.ownedHomes, store.life.homeUpgrades ?? {});
 
 const radio = new RadioSystem();
@@ -422,6 +424,7 @@ function animate(now: number): void {
   }
 
   if (world.isKeyDown('KeyF') && world.fuelStop() && world.flatTyre && store.payFor(TYRE_FEE, 'New tyre')) world.fixTyre();
+  if (world.isKeyDown('KeyF') && world.fuelStop() && !world.flatTyre && world.fuel > 99.5 && world.carDirt > 0.12 && store.payFor(WASH_FEE, 'Car wash')) { world.washCar(); playSfx('splash'); }
   if (world.isKeyDown('KeyF') && world.fuelStop()) {
     const want = Math.min(100 - world.fuel, dt * 16);
     if (want > 0.001) { if (store.payFuel(want * FUEL_PRICE)) world.pump(dt); else store.toast('Declined', 'You cannot afford more fuel.', 'warning'); }

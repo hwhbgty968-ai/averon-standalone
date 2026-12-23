@@ -12,6 +12,7 @@ export const MAX_HOLES = 34;
 export const PER_FILL = 65;
 export const CLAIM_AFTER = 90;
 export const TYRE_FEE = 60;
+export const WASH_FEE = 15;
 /** By how much the president spends on transport: crews out, seconds between their jobs, seconds between new holes. */
 export const CREWS = [1, 1, 2, 2, 3];
 const GAP = [260, 180, 110, 75, 45];

@@ -736,6 +736,8 @@ export interface Traffic {
   take: (x: number, z: number, r: number) => { x: number; z: number; ry: number; color: string; kind: RideKind } | null;
   /** Something to brake for (the player, or the car they are in). */
   obstacle: { x: number; z: number };
+  /** Cars standing in the road, for drivers to go round. */
+  blocks: () => { x: number; z: number }[];
   /** Closed lanes, for drivers to move out of. */
   sites: () => (Site | null)[];
   /** The clock the signals run on. */
@@ -961,6 +963,7 @@ export function buildMegaCity(
       return d;
     },
     obstacle: { x: 1e6, z: 1e6 },
+    blocks: () => [],
     sites: () => [],
     clock: () => time,
   };
@@ -989,6 +992,14 @@ export function buildMegaCity(
       }
       pack.sort((m, n) => n.a - m.a);
       for (let k = 1; k < pack.length; k++) pack[k].l.g = Math.min(pack[k].l.g, pack[k - 1].a - pack[k].a - (LEN[pack[k].l.kind] + LEN[pack[k - 1].l.kind]) / 2 - 2.2);
+    }
+    for (const b of traffic.blocks()) for (const l of lanes) {
+      if (l.over) continue;
+      const lat = (l.vertical ? b.x : b.z) - l.fixed, a = ((l.vertical ? b.z : b.x) - l.t) * l.dir, half = LEN[l.kind] / 2;
+      if (Math.abs(lat) > 2.5 || a < -9 - half || a > 24 + half) continue;
+      const k = a > 7 + half ? 1 - (a - 7 - half) / 17 : a < -4 - half ? 1 + (a + 4 + half) / 5 : 1;
+      l.over = -(lat < 0 ? -1 : 1) * (3.1 - Math.abs(lat)) * k * k * (3 - 2 * k);
+      l.slow = true;
     }
     fleet.begin();
     let nb = 0;

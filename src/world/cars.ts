@@ -504,7 +504,7 @@ export function buildTruck(kind: TruckKind): THREE.BufferGeometry {
   return g;
 }
 
-export interface CarDrive { uSpin: { value: number }; uSteer: { value: number } }
+export interface CarDrive { uSpin: { value: number }; uSteer: { value: number }; uGrime?: { value: number } }
 
 /**
  * Car paint, glass, rubber and alloy in one material, so a whole car is one draw. Wheels turn in the shader: by how far
@@ -515,11 +515,11 @@ export function carMaterial(color = '#ffffff', drive?: CarDrive, matt = false): 
   const solo = !!drive || matt; // cars made of several pieces are hidden whole, by the city
   m.customProgramCacheKey = () => (drive ? 'car-own' : matt ? 'car-matt' : 'car');
   m.onBeforeCompile = (sh) => {
-    if (drive) { sh.uniforms.uSpin = drive.uSpin; sh.uniforms.uSteer = drive.uSteer; }
+    if (drive) { sh.uniforms.uSpin = drive.uSpin; sh.uniforms.uSteer = drive.uSteer; sh.uniforms.uGrime = drive.uGrime ??= { value: 0 }; }
     const spin = drive ? 'uSpin' : `dot(${'carM'}[3].xyz, normalize(${'carM'}[2].xyz)) / max(aHub.y, .1)`;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
-        attribute float aMat; attribute vec4 aHub; varying float vMat; varying vec3 vCarP; ${drive ? 'uniform float uSpin, uSteer;' : ''}
+        attribute float aMat; attribute vec4 aHub; varying float vMat; varying vec3 vCarP; ${drive ? 'uniform float uSpin, uSteer; attribute float aHurt; varying float vHurt;' : ''}
         vec3 wheelTurn(vec3 v, float a, float st){ float c = cos(a), s = sin(a); v = vec3(v.x, v.y * c - v.z * s, v.y * s + v.z * c); c = cos(st); s = sin(st); return vec3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c); }`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
         #ifdef USE_INSTANCING
@@ -530,16 +530,29 @@ export function carMaterial(color = '#ffffff', drive?: CarDrive, matt = false): 
         float wA = 0., wS = 0.;
         if (aHub.w > .5) { wA = ${spin}; wS = ${drive ? 'step(1.5, aHub.w) * uSteer' : '0.'}; objectNormal = wheelTurn(objectNormal, wA, wS); }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-        vMat = aMat; if (aHub.w > .5) transformed = wheelTurn(transformed - aHub.xyz, wA, wS) + aHub.xyz; vCarP = transformed;`)
+        ${drive ? 'vHurt = aHurt;' : ''} vMat = aMat; if (aHub.w > .5) transformed = wheelTurn(transformed - aHub.xyz, wA, wS) + aHub.xyz; vCarP = transformed;`)
       .replace('#include <color_vertex>', `#include <color_vertex>
         if (aMat > .5) vColor.rgb = color.rgb;`);
     if (!solo) sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aBox;').replace('#include <project_vertex>', AROUND);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vMat; varying vec3 vCarP;\nfloat cH(vec3 p){ p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }')
+      .replace('#include <common>', `#include <common>\nvarying float vMat; varying vec3 vCarP; ${drive ? 'varying float vHurt; uniform float uGrime;' : ''}\nfloat cH(vec3 p){ p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }\nfloat cN(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(mix(cH(i), cH(i + vec3(1,0,0)), f.x), mix(cH(i + vec3(0,1,0)), cH(i + vec3(1,1,0)), f.x), f.y), mix(mix(cH(i + vec3(0,0,1)), cH(i + vec3(1,0,1)), f.x), mix(cH(i + vec3(0,1,1)), cH(i + vec3(1,1,1)), f.x), f.y), f.z); }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         if (vMat > .5) diffuseColor.rgb = vColor.rgb;
         float road = (1. - smoothstep(.1, .46, vCarP.y)) * (.55 + .45 * cH(floor(vCarP * 26.))); // dust thrown up by the wheels
-        if (vMat < 1.5 || vMat > 3.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.075, .068, .058), road * .22);`)
+        if (vMat < 1.5 || vMat > 3.5) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.075, .068, .058), road * .22);
+        ${drive ? `float raw = 0.;
+        if (vHurt > .02) { // paint gone to primer, primer gone to metal, all of it dragged the way it was hit
+          float drag = cN(vec3(vCarP.x * 9., vCarP.y * 46., vCarP.z * 5.)) * .6 + cN(vCarP * 21.) * .4;
+          raw = smoothstep(.5, .74, vHurt * .85 + drag * .42);
+          if (vMat < .5) diffuseColor.rgb = mix(diffuseColor.rgb * (1. - vHurt * .3), mix(vec3(.2, .19, .185), vec3(.42, .43, .45), smoothstep(.62, .8, drag)), raw);
+        }
+        if (uGrime > .01) { // it settles low, behind the wheels and on anything flat
+          float low = 1. - smoothstep(.15, 1.25, vCarP.y), spat = cN(vCarP * 7.) * .55 + cN(vCarP * 23.) * .45;
+          float mud = smoothstep(.62 - uGrime * .55, 1.02 - uGrime * .35, low * .75 + spat * .55) * min(1., uGrime * 1.35);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.17, .135, .095) * (.75 + spat * .5), mud * (vMat > 1.5 && vMat < 2.5 ? .45 : .88));
+          road = max(road, mud);
+        }
+        road = max(road, raw * .8);` : ''}`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = vMat < .5 ? roughnessFactor + road * .2 : vMat < 1.5 ? .92 : vMat < 2.5 ? .05 : vMat < 3.5 ? .24 : .52;`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>

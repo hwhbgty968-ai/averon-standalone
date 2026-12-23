@@ -206,6 +206,8 @@ export interface LifeState {
   strength?: number; // 0-100, from the gym
   arrests?: number;
   carHealth?: number; // 0-100, default 100
+  /** Dents and dirt on your own car. */
+  carWear?: { knocks: [number, number, number][]; dirt: number };
   insured?: boolean; // AVERON Mutual cover
   lawsuit?: { amount: number; reason: string; sec: number; lawyer: boolean };
   crashes?: number;

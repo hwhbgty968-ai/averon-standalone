@@ -28,6 +28,7 @@ import { CAR_SCALE, around, buildCar, buildTruck, carGlass, carMaterial, doorSig
 import { addAsphalt } from './asphalt';
 import { CafeTerrace, Fountain, signalGeometry } from './plaza';
 import { CarFx, Springs, type CarRig } from './carFx';
+import { Wear, type WearSave } from './wear';
 import { buildPalm, frondTexture, sideStep, type Streetscape } from './streetscape';
 import { LeafCards, leafMaterial, seeded } from './foliage';
 import { WORLD_FX, applySky, bakeSkyEnvironment, addDamp, addSand, addTowerGlass, dampness, createSkyMaterial, createWaterMaterial, createWaterNormalTexture, timeOfDay, installLightSkip, installNearShadow } from './cinematic';
@@ -35,7 +36,7 @@ import { EARTH, SHORE_Z, STEP, Solids } from './solids';
 import { Port } from './port';
 import { Outlands } from './outlands';
 import { Flight } from './planes';
-import { FAR, LAND_Z } from '../systems/outlands';
+import { FAR, LAND_Z, levelled } from '../systems/outlands';
 import { strike as throwIt, unwind } from './fight';
 import { Shady } from './shady';
 import { Roadworks } from './roadworks';
@@ -117,7 +118,7 @@ const HANDLING: Record<RideKind, { top: number; pull: number; turn: number; back
   bus: { top: 0.64, pull: 0.44, turn: 0.55, back: 15, up: 5, half: 4.2, lift: 2.6, word: 'bus' },
 };
 const rideWord = (l: CarLook): string => (l.livery === 'taxi' ? 'taxi' : HANDLING[l.kind].word);
-interface Vehicle { id: number; ride: CarLook; look: string; group: THREE.Group; pos: THREE.Vector3; yaw: number; hp: number; own: boolean; name: string; target: boolean; fuel: number; flat?: boolean }
+interface Vehicle { id: number; ride: CarLook; look: string; group: THREE.Group; pos: THREE.Vector3; yaw: number; hp: number; own: boolean; name: string; target: boolean; wear?: Wear; goes?: number; fuel: number; flat?: boolean }
 
 export interface WorldPrompt {
   id: 'jail' | 'pothole' | 'road_crew' | 'heist' | 'heist_door' | 'court' | 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft' | 'metro' | 'cityhall' | 'boat' | 'port_talk' | 'port_spot' | 'port_fish' | 'story' | 'shady' | 'plane' | 'stray' | 'far_talk' | 'front' | 'bus';
@@ -2007,6 +2008,69 @@ export class CityWorld {
     return near.look;
   }
 
+  /** The state of whichever car you are in. */
+  private wearOf(v: Vehicle): Wear { return (v.wear ??= new Wear(v.group.userData.car as CarRig)); }
+  public onWear: ((s: WearSave) => void) | null = null;
+  public loadWear(s: WearSave | undefined): void { if (s) this.wearOf(this.ownCar).load(s); }
+  /** Good as new, inside and out. */
+  public mendCar(): void { this.wearOf(this.ownCar).mend(); this.onWear?.(this.ownCar.wear!.save()); }
+  public get carDirt(): number { return this.isDriving ? this.cur.wear?.dirt ?? 0 : 0; }
+  public washCar(): void { this.wearOf(this.cur).wash(); if (this.cur.own) this.onWear?.(this.cur.wear!.save()); }
+  /** Somebody out of the crowd: whoever is nearest, off either kind of pavement. */
+  private takePasser(x: number, z: number, r: number): { x: number; z: number; ry: number; idx: number; who: number } | null {
+    let n = -1;
+    r = this.street.whoNear(x, z, r)?.d ?? r;
+    this.walkers.forEach((w, i) => { const d = w.away ? 1e9 : Math.hypot(w.pos.x - x, w.pos.z - z); if (d < r) { r = d; n = i; } });
+    if (n < 0) return this.street.takePerson(x, z, r + 0.01);
+    const w = this.walkers[n];
+    w.group.visible = false; w.away = 45;
+    return { x: w.group.position.x, z: w.group.position.z, ry: w.group.rotation.y, idx: n, who: 1000 + n };
+  }
+  private rageCd = 0;
+  /** You have hit somebody's car. It stops, it shows, and they get out. */
+  private shunted(x: number, z: number, v: number): void {
+    if (this.rageCd > 0 || this.crime.wanted.stars > 2) return;
+    let t: { x: number; z: number; ry: number; color: string; kind: RideKind } | null = this.traffic.take(x, z, 1.5);
+    if (!t) {
+      const k = this.cars.find((q) => q.y < 1 && !(q.half && q.half > 4) && Math.hypot(q.posX - x, (q.z ?? q.fixedZ) - z) < 2.8), look = k?.group.userData.look as CarLook | undefined;
+      if (!k || !look || look.livery === 'police') return;
+      t = { x: k.posX, z: k.z ?? k.fixedZ, ry: k.group.rotation.y, color: look.color, kind: look.kind };
+      k.posX = k.dir > 0 ? k.minX : k.maxX;
+    }
+    this.rageCd = 9;
+    const car = this.makeTaken(t, { kind: t.kind, color: t.color, livery: 'plain' }), dx = this.heroCarPos.x - t.x, dz = this.heroCarPos.z - t.z, l = Math.hypot(dx, dz) || 1, s = Math.sin(t.ry), c = Math.cos(t.ry);
+    this.wearOf(car).hit((dx * c - dz * s) / l, (dx * s + dz * c) / l, v * 3.8);
+    car.hp = Math.max(25, 100 - v * 3);
+    const by = Math.min(1.4, v * 0.06);
+    if (!this.collidesAt(car.pos.x - (dx / l) * by, 0.1, car.pos.z - (dz / l) * by, 1.3)) { car.pos.x -= (dx / l) * by; car.pos.z -= (dz / l) * by; car.yaw += (Math.random() - 0.5) * Math.min(0.5, v * 0.03); }
+    car.group.position.copy(car.pos); car.group.rotation.y = car.yaw;
+    this.left.push(car);
+    while (this.left.length > 5) this.scrap(this.left.shift()!);
+    const side = [1, -1].find((q) => !this.collidesAt(car.pos.x + c * 1.9 * q, 0.1, car.pos.z - s * 1.9 * q, 0.4)) ?? 1;
+    this.crime.driverOut(car.pos.x + c * 1.9 * side, car.pos.z - s * 1.9 * side, 3000 + Math.floor(Math.random() * 900), Math.round((120 + v * 42) / 10) * 10, () => { if (this.left.includes(car)) { car.goes = 0.1; (car.group.userData.car as CarRig).driver.visible = true; } });
+  }
+  /** Drivers who have got back in, driving off. */
+  private stepLeft(dt: number): void {
+    this.rageCd = Math.max(0, this.rageCd - dt);
+    for (const v of [...this.left]) {
+      if (!v.goes || v === this.cur) continue;
+      v.goes = Math.min(9, v.goes + dt * 2.5);
+      const yaw = Math.round(v.yaw / (Math.PI / 2)) * (Math.PI / 2);
+      v.yaw += Math.atan2(Math.sin(yaw - v.yaw), Math.cos(yaw - v.yaw)) * Math.min(1, dt);
+      v.pos.x += Math.sin(v.yaw) * v.goes * dt; v.pos.z += Math.cos(v.yaw) * v.goes * dt;
+      v.group.position.copy(v.pos); v.group.rotation.y = v.yaw;
+      (v.group.userData.car as CarRig).drive.uSpin.value += (v.goes * dt) / 0.35;
+      const d = Math.hypot(v.pos.x - this.focusX, v.pos.z - this.focusZ);
+      if (d > 110 || (d > 30 && this.collidesAt(v.pos.x, 0.1, v.pos.z, 1.2))) { this.left.splice(this.left.indexOf(v), 1); this.scrap(v); }
+    }
+  }
+  /** Something solid met the bodywork, from this side. */
+  private knockCar(wx: number, wz: number, kmh: number): void {
+    const s = Math.sin(this.heroCarYaw), c = Math.cos(this.heroCarYaw);
+    this.wearOf(this.cur).hit(wx * c - wz * s, wx * s + wz * c, kmh);
+    if (this.cur.own) this.onWear?.(this.cur.wear!.save());
+  }
+
   public inTakenCar(): boolean {
     return this.isDriving && !this.cur.own;
   }
@@ -2124,15 +2188,18 @@ export class CityWorld {
       takePerson: (x, z, r) => {
         const d = this.shady.taken(x, z, r);
         if (d) { this.onShadyHit?.(d.spec.id); return { x: d.x, z: d.z, ry: d.yaw, idx: d.spec.idx, wear: { jacket: d.spec.jacket, pants: d.spec.pants, hat: d.spec.hat } }; }
-        const t = this.street.takePerson(x, z, r);
-        if (t) return t;
-        let best: WalkerAgent | null = null;
-        for (const w of this.walkers) if (!w.away) { const d = Math.hypot(w.pos.x - x, w.pos.z - z); if (d < r) { r = d; best = w; } }
-        if (!best) return null;
-        const out = { x: best.pos.x, z: best.pos.z, ry: best.group.rotation.y };
-        best.group.visible = false;
-        best.away = 45;
-        return out;
+        return this.takePasser(x, z, r);
+      },
+      whoNear: (x, z, r) => {
+        const s = this.street.whoNear(x, z, r);
+        let best = s ? s.d : r, who = s ? s.who : -1;
+        this.walkers.forEach((w, i) => { const d = w.away ? 1e9 : Math.hypot(w.pos.x - x, w.pos.z - z); if (d < best) { best = d; who = 1000 + i; } });
+        return who < 0 ? null : { who, d: best };
+      },
+      takePasser: (x, z, r) => this.takePasser(x, z, r),
+      kickCar: (x, z) => {
+        const dx = x - this.heroCarPos.x, dz = z - this.heroCarPos.z, l = Math.hypot(dx, dz) || 1;
+        this.knockCar(dx / l, dz / l, 14); this.springs.bump(0.3); this.addShake(0.12); playSfx('punch');
       },
       witnesses: (x, z, r) => this.crowdNear(x, z, r),
       panic: (x, z, r) => {
@@ -2385,6 +2452,7 @@ export class CityWorld {
       onShout: () => { if (this.simTime - this.coneTold > 12) { this.coneTold = this.simTime; this.onTip('Road crew', '“Slow down! There are people working here!”'); } },
     });
     this.traffic.sites = () => save().sites;
+    this.traffic.blocks = () => [...this.left.filter((v) => !v.goes), this.taken, this.impImpounded ? null : this.ownCar].filter((v): v is Vehicle => !!v && !(this.isDriving && v === this.cur)).map((v) => v.pos);
   }
   public get rain(): number { return this.weatherLevel; }
   public get flatTyre(): boolean { return this.isDriving && !!this.cur.flat; }
@@ -4403,7 +4471,7 @@ export class CityWorld {
     if (!on) return;
     this.beam.position.set(this.heroCarPos.x, this.heroCarPos.y + 0.12, this.heroCarPos.z);
     this.beam.rotation.y = this.heroCarYaw;
-    (this.beam.material as THREE.MeshBasicMaterial).color.setScalar(0.2 + night * 0.4);
+    (this.beam.material as THREE.MeshBasicMaterial).color.setScalar((0.2 + night * 0.4) * (this.cur.wear?.lamps ?? 1));
   }
 
   private carLightMat: THREE.MeshBasicMaterial | null = null;
@@ -4423,7 +4491,9 @@ export class CityWorld {
     const cabin = new THREE.Mesh(geo.cabin, this.cabinMat), driver = new THREE.Mesh(geo.driver, this.cabinMat);
     const brakes = new THREE.Mesh(geo.brakes, (this.brakeMat ??= new THREE.MeshBasicMaterial({ vertexColors: true, color: new THREE.Color(3.2, 3.2, 3.2) })));
     driver.visible = brakes.visible = false;
-    shell.add(body, new THREE.Mesh(geo.lights, this.carLightMat), glass, cabin, driver, brakes);
+    const lights = new THREE.Mesh(geo.lights, this.carLightMat);
+    body.userData.panel = 'body'; glass.userData.panel = 'glass'; lights.userData.panel = brakes.userData.panel = 'lamp';
+    shell.add(body, lights, glass, cabin, driver, brakes);
     grp.add(shell);
     grp.userData.look = { kind: isSports ? 'sport' : isSUV ? 'suv' : 'sedan', color: colorHex, livery } satisfies CarLook;
     grp.scale.setScalar(CAR_SCALE);
@@ -4446,6 +4516,7 @@ export class CityWorld {
     const lamps = (z: number, y: number, m: THREE.Material): THREE.Mesh => new THREE.Mesh(mergeGeometries([-1, 1].map((x) => new THREE.BoxGeometry(0.26, 0.16, 0.04).translate(x * W, y, z)))!, m);
     const brakes = lamps(-L - 0.02, 0.95, (this.truckBrake ??= new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 0.15, 0.08) })));
     const driver = new THREE.Mesh(); // behind dark glass
+    body.userData.panel = 'body'; brakes.userData.panel = 'lamp';
     brakes.visible = false;
     shell.add(body, brakes, driver);
     grp.add(shell);
@@ -4697,6 +4768,8 @@ export class CityWorld {
   public getNearestPrompt(): WorldPrompt | null {
     if (this.cine || this.intro || this.stage) return null;
     if (this.interiorId) return this.interiorPrompt();
+    const near = !this.isDriving || Math.abs(this.heroCarSpeed) < 1.5 ? this.crime.passer(this.isDriving ? 3.6 : 2.6) : null;
+    if (near?.cross) return { id: 'talk', label: `Press E — ${this.isDriving ? 'Wind the window down' : `Talk to ${near.name}`}`, target: 'ped' };
     if (this.isDriving) {
       return { id: 'car', label: `Press E — Exit ${this.cur.own ? 'AVERON GT Supercar' : 'vehicle'}` };
     }
@@ -4766,6 +4839,7 @@ export class CityWorld {
       }
     }
     if (reach) return { id: 'car', label: reach.label };
+    if (near) return { id: 'talk', label: `Press E — Talk to ${near.name || 'them'}`, target: 'ped' };
     return null;
   }
 
@@ -5084,6 +5158,7 @@ export class CityWorld {
     this.focusZ = this.isDriving ? this.heroCarPos.z : this.playerPos.z;
     this.updateLightingForClockTime(clockTime);
     this.updateWeather(clampedDt);
+    this.stepLeft(clampedDt);
     this.crashScene.setSmoke(this.heroCarPos, this.carHealthPct < 60 ? Math.min(1, (60 - this.carHealthPct) / 50) : 0);
     this.crashScene.setFirePos(this.heroCarPos);
     this.crashScene.update(clampedDt, this.simTime);
@@ -5146,12 +5221,12 @@ export class CityWorld {
         // Hands take a moment to turn a wheel, and less of it at speed
         this.steerNow += THREE.MathUtils.clamp(steerTo - this.steerNow, -1, 1) * this.ease(steerTo === 0 ? 0.24 : 0.17);
         const steer = this.cur.flat && Math.abs(this.heroCarSpeed) > 2 ? THREE.MathUtils.clamp(this.steerNow - 0.13 + Math.sin(this.simTime * 7) * 0.04, -1, 1) : Math.abs(this.steerNow) < 0.004 ? 0 : this.steerNow; // a flat drags it to the right
-        const wasSpeed = this.heroCarSpeed;
+        const wasSpeed = this.heroCarSpeed, bent = Math.min(1, Math.abs(this.heroCarSpeed) / 9) * (this.cur.wear?.pull ?? 0); // knocked out of line, it wants to go its own way
         const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 1.45 : 1.0;
         const H = HANDLING[this.cur.ride.kind];
         const speedMult = this.cur.own ? this.carSpeedMult : 1;
         const gripMult = this.cur.own ? this.carGripMult : 1;
-        const maxSpd = 32 * H.top * boost * speedMult * (this.cur.flat ? 0.42 : 1) * this.getWeatherGrip() * (this.cur.fuel <= 0 ? 0.2 : 1);
+        const maxSpd = 32 * H.top * boost * speedMult * (this.cur.flat ? 0.42 : 1) * (0.7 + 0.3 * Math.min(1, this.carHealthPct / 60)) * this.getWeatherGrip() * (this.cur.fuel <= 0 ? 0.2 : 1);
         this.cur.fuel = Math.max(0, this.cur.fuel - Math.abs(this.heroCarSpeed) * clampedDt * 0.0095 * boost);
         this.watchLights();
 
@@ -5172,7 +5247,7 @@ export class CityWorld {
           // Tyres bite harder at low speed; at pace the car wants to run wide
           const v = Math.abs(this.heroCarSpeed);
           const rate = Math.min(1, v / 7) * (2.15 - Math.min(1.05, v * 0.026)) * Math.min(1.3, gripMult) * (this.keys.has('Space') ? 1.45 : 1);
-          const dYaw = steer * rate * H.turn * clampedDt * dirSign;
+          const dYaw = (steer + bent) * rate * H.turn * clampedDt * dirSign;
           this.heroCarYaw += dYaw;
           this.carSlip -= this.heroCarSpeed * Math.sin(dYaw) * (this.keys.has('Space') ? 0.95 : 0.5);
         }
@@ -5184,18 +5259,20 @@ export class CityWorld {
         const nx = Math.max(wide.minX + 5, Math.min(wide.maxX - 5, this.heroCarPos.x + dx));
         const nz = Math.max(FAR.minZ + 5, Math.min(WALK_MAX_Z, this.heroCarPos.z + dz));
         const spd0 = Math.abs(this.heroCarSpeed);
-        let hit = false;
+        let hit = false, hx = 0, hz = 0, blow = spd0;
         const cy = this.heroCarPos.y;
         const drivable = (x: number, z: number): boolean => !this.collidesAt(x, cy, z, 1.35) && this.solids.floorAt(x, z, cy) !== null;
         const wedged = !drivable(this.heroCarPos.x, this.heroCarPos.z);
         if (wedged || drivable(nx, this.heroCarPos.z)) this.heroCarPos.x = nx;
         else {
           this.heroCarSpeed *= -0.2;
+          hx = Math.sign(dx);
           hit = true;
         }
         if (wedged || drivable(this.heroCarPos.x, nz)) this.heroCarPos.z = nz;
         else {
           this.heroCarSpeed *= -0.2;
+          hz = Math.sign(dz);
           hit = true;
         }
         {
@@ -5204,7 +5281,7 @@ export class CityWorld {
           for (const o of H.half > 3 ? [H.half, 0, -H.half] : [H.half, -H.half]) {
             const cx = this.heroCarPos.x + fwx * o, cz = this.heroCarPos.z + fwz * o;
             let c = this.street.carContact(cx, cz) ?? this.works?.contact(cx, cz, 0.95) ?? null;
-            const t = c ? null : this.traffic.near(cx, cz, 2.7) ?? (() => { for (const k of this.cars) { const bx = THREE.MathUtils.clamp(cx, k.posX - (k.half ?? 0), k.posX + (k.half ?? 0)); if (k.y < 1 && Math.hypot(bx - cx, (k.z ?? k.fixedZ) - cz) < 2.5) return { x: bx, z: k.z ?? k.fixedZ }; } return null; })();
+            const t = c ? null : this.traffic.near(cx, cz, 2.7) ?? (() => { for (const k of this.cars) { const bx = THREE.MathUtils.clamp(cx, k.posX - (k.half ?? 0), k.posX + (k.half ?? 0)); if (k.y < 1 && Math.hypot(bx - cx, (k.z ?? k.fixedZ) - cz) < 2.5) return { x: bx, z: k.z ?? k.fixedZ, ry: k.group.rotation.y }; } return null; })() ?? [...this.left, this.taken, this.ownCar].find((v) => v && v !== this.cur && !(v.own && this.impImpounded) && Math.hypot(v.pos.x - cx, v.pos.z - cz) < 2.4)?.pos ?? null;
             if (t) { const ex = cx - t.x, ez = cz - t.z, d = Math.hypot(ex, ez) || 0.01; c = { x: ex / d, z: ez / d, depth: 2.5 - d }; }
             if (!c) continue;
             if (!this.collidesAt(this.heroCarPos.x + c.x * c.depth, cy, this.heroCarPos.z + c.z * c.depth, 1.2)) {
@@ -5213,22 +5290,27 @@ export class CityWorld {
             }
             const into = -(fwx * c.x + fwz * c.z) * Math.sign(this.heroCarSpeed || 1);
             if (into > 0.25) {
+              hx = -c.x; hz = -c.z;
+              if (t && 'ry' in t) blow = Math.max(3, spd0 - 7 * Math.cos((t as { ry: number }).ry - this.heroCarYaw) * Math.sign(this.heroCarSpeed || 1)); // running into the back of somebody moving is not running into a wall, and head-on is worse
+              if (t && blow > 3.5) this.shunted(t.x, t.z, blow);
               if (into > 0.6) hit = true;
               this.heroCarSpeed *= 1 - Math.min(0.9, into);
             }
           }
         }
         this.wheels(clampedDt);
+        if (spd0 > 1) this.wearOf(this.cur).road(clampedDt, spd0, this.heroCarPos.z < LAND_Z && levelled(this.heroCarPos.x, this.heroCarPos.z).road > 8, this.weatherLevel);
         if (this.impactCooldown > 0) this.impactCooldown -= clampedDt;
-        if (hit && spd0 > 5 && this.sparkWait <= 0) {
+        if (hit && blow > 4 && this.sparkWait <= 0) {
           this.carFx.burst(new THREE.Vector3(this.heroCarPos.x + Math.sin(this.heroCarYaw) * 2.2, this.heroCarPos.y + 0.6, this.heroCarPos.z + Math.cos(this.heroCarYaw) * 2.2), Math.min(1, spd0 / 26));
           this.addShake(Math.min(0.5, spd0 * 0.018));
           this.springs.bump(-Math.min(0.9, spd0 * 0.03));
           this.sparkWait = 0.35;
+          { const f = Math.sign(wasSpeed || 1); this.knockCar(hx * 0.65 + Math.sin(this.heroCarYaw) * f * 0.45, hz * 0.65 + Math.cos(this.heroCarYaw) * f * 0.45, blow * 3.8); }
         }
         this.sparkWait -= clampedDt;
-        if (hit && spd0 * 3.8 >= 30 && this.impactCooldown <= 0) {
-          this.pendingImpactKmh = Math.max(this.pendingImpactKmh, spd0 * 3.8);
+        if (hit && blow * 3.8 >= 30 && this.impactCooldown <= 0) {
+          this.pendingImpactKmh = Math.max(this.pendingImpactKmh, blow * 3.8);
           this.impactCooldown = 1.5;
         }
 
@@ -5381,6 +5463,7 @@ export class CityWorld {
           }
           const jo = this.inJail && this.interiors.get('greywater')!.origin;
           const body = jo ? this.jail!.contact(this.playerPos.x - jo.x, this.playerPos.z - jo.z) : this.interiorId ? this.heist.contact(this.playerPos.x, this.playerPos.z) : this.personContact(this.playerPos.x, this.playerPos.z);
+          if (body && !this.interiorId) this.crime.bump(this.playerPos.x, this.playerPos.z, sprinting);
           if (body && !this.collidesAt(this.playerPos.x + body.x, feet, this.playerPos.z + body.z)) { this.playerPos.x += body.x; this.playerPos.z += body.z; }
           if (this.crime.punchAnim <= 0 && this.heist.punchT <= 0 && !this.inJail?.swinging) this.playerYaw = Math.atan2(dx, dz);
 
@@ -5478,6 +5561,12 @@ export class CityWorld {
           if (!q || !how || a < -78 || a > 34) continue;
           tight = true;
           if (how === 'shut') over = (q.other - q.lane) * swerve(a);
+        }
+        if (!over) for (const b of this.traffic.blocks()) { // somebody has stopped in the lane: go round
+          const lat = b.z - car.fixedZ, a = (b.x - car.posX) * car.dir, half = car.half ?? 0;
+          if (Math.abs(lat) > 2.5 || a < -9 - half || a > 24 + half) continue;
+          over = -(lat < 0 ? -1 : 1) * (3.1 - Math.abs(lat)) * THREE.MathUtils.smoothstep(a > 7 + half ? 24 + half - a : a < -4 - half ? (a + 9 + half) * 3.4 : 17, 0, 17);
+          tight = true;
         }
         car.z = car.fixedZ + over;
         let gap = 99; // whoever is in front

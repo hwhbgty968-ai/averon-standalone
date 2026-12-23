@@ -1612,6 +1612,7 @@ export class GameStore {
       for (const w of finished) {
         if (w.kind === 'repair') {
           this.life.carHealth = 100;
+          delete this.life.carWear;
           this.hooks.carFixed?.();
           this.pushText('mechanic', 'them', 'All done. Brakes, panels and engine checked, she is good as new.', true);
           this.toast('Dave Kowalski', 'Your car has been repaired.', 'success');
@@ -1634,13 +1635,13 @@ export class GameStore {
   }
 
   public getRepairCost(): number {
-    const missing = 100 - this.getCarHealth();
-    const base = this.isCarWrecked() ? 2500 : Math.round(missing * 9);
+    const missing = 100 - this.getCarHealth(), dents = (this.life.carWear?.knocks ?? []).reduce((a, k) => a + k[2], 0);
+    const base = this.isCarWrecked() ? 2500 : Math.round(missing * 9 + dents * 260);
     return this.life.insured ? Math.round(base * 0.2) : base;
   }
 
   public repairCar(): boolean {
-    if (this.getCarHealth() >= 99) {
+    if (this.getCarHealth() >= 99 && !this.life.carWear?.knocks.length) {
       this.toast('Mechanic', 'Your car is fine.', 'info');
       return false;
     }
@@ -1650,6 +1651,8 @@ export class GameStore {
       return false;
     }
     this.life.carHealth = 100;
+    delete this.life.carWear;
+    this.hooks.carFixed?.();
     this.toast('Car repaired', `Good as new (-$${cost.toLocaleString()}${this.life.insured ? ', insurance covered 80%' : ''}).`, 'success');
     this.save();
     this.emit();

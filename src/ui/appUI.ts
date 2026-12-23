@@ -30,7 +30,7 @@ import type { GameStore, StoreUpdateReason } from '../systems/gameStore';
 import type { QualityPreset, ToastMessage } from '../systems/types';
 import type { CityWorld } from '../world/cityWorld';
 import { CONTACTS } from '../systems/phone';
-import { PER_FILL, TYRE_FEE } from '../systems/roads';
+import { PER_FILL, TYRE_FEE, WASH_FEE } from '../systems/roads';
 import { DISTRICT_COLOR } from '../systems/cityPlan';
 import { HOME_UPGRADES, homeEntrance } from '../systems/places';
 import { BUOYS, COVE, GULL, QUAY, WRECK } from '../systems/port';
@@ -440,7 +440,7 @@ export class AppUI {
     const prompt = this.world.getNearestPrompt();
     if (!prompt) return;
     if (prompt.id === 'port_talk' && prompt.target) return this.openDialogue(prompt.target);
-    if (prompt.id !== 'talk' && this.under?.interact(prompt.id, prompt.target)) return;
+    if ((prompt.id !== 'talk' || prompt.target === 'ped') && this.under?.interact(prompt.id, prompt.target)) return;
     if (prompt.id === 'shady' && prompt.target) return this.shady?.talk(prompt.target);
     if (this.heist?.interact(prompt.id, prompt.target) || this.custody?.interact(prompt.id)) return;
     if (prompt.id === 'pothole') return this.store.reportHole(Number(prompt.target));
@@ -1438,7 +1438,7 @@ export class AppUI {
       ${arm > 0 ? `<div class="arm"><b style="width:${arm}%"></b></div>` : ''}
       ${ms.driving ? `<div class="fuel${ms.fuel! < 15 ? ' low' : ''}"><b style="width:${Math.round(ms.fuel!)}%"></b></div>` : ''}
       ${strip ? `<div class="strip">${strip}</div>` : ''}
-      ${pump ? `<div class="chint">Hold F: ${this.world.flatTyre ? `new tyre, $${TYRE_FEE}, at` : 'fill up at'} ${pump.name}</div>` : ''}
+      ${pump ? `<div class="chint">Hold F: ${this.world.flatTyre ? `new tyre, $${TYRE_FEE}, at` : ms.fuel! > 99.5 && this.world.carDirt > 0.12 ? `wash the car, $${WASH_FEE}, at` : 'fill up at'} ${pump.name}</div>` : ''}
       ${rob ? `<div class="chint">Hold R: rob ${rob.name}${rob.progress > 0 ? `<div class="job-bar"><i style="width:${Math.round(rob.progress * 100)}%"></i></div>` : ''}</div>` : mug && !gun ? '<div class="chint">R mug · Q punch</div>' : ''}`;
   }
 

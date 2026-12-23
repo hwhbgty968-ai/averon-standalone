@@ -121,7 +121,7 @@ export class CarFx {
 }
 
 export interface CarRig {
-  drive: { uSpin: { value: number }; uSteer: { value: number } };
+  drive: { uSpin: { value: number }; uSteer: { value: number }; uGrime?: { value: number } };
   shell: THREE.Group;
   driver: THREE.Mesh;
   brakes: THREE.Mesh;

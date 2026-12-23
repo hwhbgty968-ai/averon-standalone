@@ -17,6 +17,7 @@ import type { Front } from '../world/hideaways';
 import { blockMap } from './blockMap';
 import type { SceneNode } from './justiceFlow';
 import { CardTable, PeopleUI, type Sharp } from './peopleUI';
+import { memory } from '../systems/people';
 
 export type UnderTab = 'jobs' | 'heists' | 'ops' | 'crew' | 'fence' | 'arms' | 'hire' | 'below';
 export interface UnderHost {
@@ -57,6 +58,9 @@ export class UnderUI {
     this.alarm.className = 'jail-warn';
     hud.appendChild(this.alarm);
     this.people = new PeopleUI((n) => ui.showScene(n), st, () => ({ inside: world.isJailed(), day: st.life.day ?? 0, hour: st.clockTime, wet: world.rain > 0.3, season: '', fame: st.crime.rep / 4, wanted: world.crime.wanted.stars > 0 }));
+    world.crime.feel = (seed) => memory(st.life.people ?? {}, seed).f;
+    world.crime.onUpset = (b, by) => this.people.think(b, by);
+    world.crime.onRing = (f) => st.toast(f.row?.why === 'crash' ? 'They rang the police' : 'Someone rang the police', f.row?.why === 'crash' ? 'You did not settle it, so somebody else will.' : `${f.name ?? 'They'} described you very well.`, 'warning');
     this.table = new CardTable((n) => ui.showScene(n), st, this.people, (n) => { const p = st.under.prison; p.name = Math.max(0, Math.min(100, p.name + n)); });
     world.onJail = (n, a) => this.inTrouble(n, a);
     world.below = { ways: () => st.crime.ways, inside: () => st.crime.inside, knock: () => st.under.ready && st.crime.invited && !st.crime.rest.knock };
@@ -86,6 +90,33 @@ export class UnderUI {
       this.bye(m.say.length ? 'Another time.' : 'Leave them to it.'),
     ], mood);
   }
+  /** Anybody at all, on any pavement. */
+  private passer(): void {
+    const cr = this.world.crime, f = cr.greet(), b = f?.b;
+    if (!f || !b) return;
+    const met = (memory(this.st.life.people ?? {}, b.seed).met ?? 0) > 0, row = f.mood === 'cross' ? f.row! : null, name = row?.why === 'crash' ? `${b.first}, the other driver` : met ? b.name : b.first;
+    const shut = (how: Parameters<typeof cr.settle>[1]): void => { this.ui.showScene(null); cr.settle(f, how); };
+    if (!row) return this.people.open(b, name, { does: (a) => cr.settle(f, a), end: () => cr.settle(f, 'bye') });
+    const after = (text: string, how: Parameters<typeof cr.settle>[1], label: string, by: number): void => { this.people.think(b, by); this.say(name, text, [{ label, danger: how === 'fight', pick: () => shut(how) }]); };
+    const hot = b.t.temper > 55, chance = (n: number): boolean => Math.random() < n;
+    if (row.why === 'crash') {
+      const quote = Math.round(row.cost * (b.t.honest < 34 ? 1.8 : 1) / 10) * 10, insured = this.st.life.insured;
+      this.say(name, hot ? '"Do you see that? That is a DOOR. It used to be a good one. What are you going to do about it?"' : '"I think it still drives. I am shaking a bit. What do we do now?"', [
+        ...(this.st.state.cash >= quote ? [{ label: `Pay for it, here and now. ($${quote.toLocaleString()})`, pick: () => { if (!this.st.payFor(quote, 'Settling a crash')) return; playSfx('coin'); this.st.life.lawsuit = undefined; /* nobody sues over a thing that has been paid for */ after(b.t.honest < 34 ? 'It is counted fast and put away faster. You have a feeling that was more than a door.' : '"Oh. Well. That is decent of you. That is actually decent."', 'square', 'Drive safely.', 25); } }] : []),
+        { label: insured ? 'Swap insurance details.' : 'Swap details. (You are not insured.)', pick: () => { if (insured) { after('You both write things on the backs of receipts. It is almost friendly.', 'square', 'Mind how you go.', 12); return; } if (b.t.honest > 50) after('"There is no such company as that," they say, looking it up. "There is no such STREET as that."', 'police', 'Oh.', -15); else after('They put the receipt in a pocket without reading it.', 'square', 'Walk away slowly.', 2); } },
+        { label: 'I am so sorry. Are you hurt?', pick: () => { if (chance(0.2 + b.t.warmth / 130 - b.t.temper / 300)) after('"I am all right. I think I am all right." A long breath. "It is only a car. Go on. Go."', 'square', 'Thank you.', 20); else after('"Sorry does not come in door-shaped, does it?"', 'bye', 'Fair.', 4); } },
+        { label: 'You pulled out in front of me!', danger: true, pick: () => { if (b.t.nerve < 42) after('"Did I? Oh. Oh no, did I?" They look at the road as if it might tell them.', 'square', 'Drive more carefully.', -8); else if (f.wild) after('Something behind their eyes goes very quiet. They roll up one sleeve, neatly.', 'fight', 'Put your hands up.', -35); else after('"I was PARKED at a RED LIGHT." The phone is already out.', 'police', 'Time to go.', -25); } },
+        this.bye('Say nothing.'),
+      ]);
+      return;
+    }
+    this.say(name, row.why === 'bump' ? '"You walked straight through me. Like a beaded curtain. I am a PERSON."' : '"I remember what you did. I tell people about it. At parties. I am not invited to many now."', [
+      { label: 'You are right. I am sorry.', pick: () => { if (chance(0.35 + b.t.warmth / 160)) after('It takes a while to go in. "Fine. FINE. Thank you."', 'square', 'Go in peace.', 22); else after('"Not good enough."', f.wild ? 'fight' : 'bye', f.wild ? 'Put your hands up.' : 'Leave it.', 3); } },
+      ...(this.st.state.cash >= 100 ? [{ label: 'Let me make it right. ($100)', pick: () => { if (!this.st.payFor(100, 'An apology')) return; playSfx('coin'); after(b.t.honest > 74 ? '"I do not want your money. I wanted you to offer it."' : '"...That will do."', 'square', 'No hard feelings.', 30); } }] : []),
+      { label: 'Get out of my way.', danger: true, pick: () => (f.wild || b.t.nerve > 55 ? after('"Make me," they say, and hand their phone to a stranger to hold.', 'fight', 'Put your hands up.', -20) : after('They get out of your way. They will be thinking of better answers until Thursday.', 'leave', 'Walk on.', -20)) },
+      this.bye('Say nothing.'),
+    ]);
+  }
   knows(id: string): boolean { return !!soul(id); }
 
   /** Everything the prompt can point at that belongs here. */
@@ -95,6 +126,7 @@ export class UnderUI {
     if (kind === 'bus') { playSfx('door'); this.world.teleportPlayer(35, 24); this.st.toast('The Greywater bus', 'Nobody on it looks at anybody. It stops outside the police station, which feels pointed.', 'info'); return true; }
     if (kind === 'jail') { this.wing(target); return true; }
     if (kind !== 'talk') return false;
+    if (target === 'ped') { this.passer(); return true; }
     if (target.startsWith('soul_')) { this.inmate(target.slice(5)); return true; }
     if (target.startsWith('jail_')) { this.staff(target.slice(5)); return true; }
     if (target.startsWith('uw_')) { this.belowTalk(target.slice(3)); return true; }
