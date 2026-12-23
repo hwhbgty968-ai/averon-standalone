@@ -116,14 +116,7 @@ export class AppUI {
   private savedBudgetText = '500';
   private lastBudgetMsg = '';
   private photoMode = false;
-  private qualityIdx = 1;
-  /** Phones and Safari stay on Med (stability); other desktop browsers start on High. */
-  private static wantsHighByDefault(): boolean {
-    const ua = navigator.userAgent;
-    const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
-    const safari = /Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(ua);
-    return !mobile && !safari;
-  }
+  private qualityIdx = 0;
   private readonly qualityLevels: QualityPreset[] = ['High', 'Med', 'Low'];
 
   private hudCash!: HTMLElement;
@@ -142,15 +135,10 @@ export class AppUI {
   private speedBadge!: HTMLElement;
   private interactPromptEl!: HTMLButtonElement;
 
-  private gfxPicked = false;
-  private slowSec = 0;
-  /** Steps graphics down one level when the frame rate stays low, unless the player chose a level themselves. */
-  public autoTuneGraphics(frameSec: number): void {
-    if (this.gfxPicked || document.hidden || frameSec > 1) return;
-    this.slowSec = frameSec > 1 / 27 ? this.slowSec + frameSec : Math.max(0, this.slowSec - frameSec * 2);
-    if (this.slowSec < 5 || this.qualityIdx >= 2) return;
-    this.slowSec = 0;
-    this.cycleQuality();
+  private gfxPicked = true;
+  /** Always keeps Max graphics active automatically unless the player manually steps down. */
+  public autoTuneGraphics(_frameSec: number): void {
+    // No automatic downgrade
   }
 
   constructor(root: HTMLElement, store: GameStore, world: CityWorld) {
@@ -260,12 +248,9 @@ export class AppUI {
     this.shotBtn.onclick = () => this.cycleShot();
     this.gfxBtn = document.createElement('button');
     this.gfxBtn.className = 'mini-btn';
-    this.gfxBtn.textContent = 'GFX: Med';
-    if (AppUI.wantsHighByDefault() && !this.world.isSoftwareGpu()) {
-      this.qualityIdx = 0;
-      this.gfxBtn.textContent = 'GFX: High';
-      this.world.setQuality('High');
-    }
+    this.gfxBtn.textContent = 'GFX: High';
+    this.qualityIdx = 0;
+    this.world.setQuality('High');
     this.gfxBtn.onclick = () => {
       this.gfxPicked = true;
       this.cycleQuality();

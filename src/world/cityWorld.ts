@@ -275,7 +275,7 @@ export class CityWorld {
   private lastMouseX = 0;
   private lastMouseY = 0;
 
-  private quality: QualityPreset = 'Med';
+  private quality: QualityPreset = 'High';
   private activeShotIdx = -1;
   private simTime = 0;
 
@@ -288,9 +288,9 @@ export class CityWorld {
 
   constructor(container: HTMLElement) {
     installNearShadow();
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default' });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(1);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -318,32 +318,33 @@ export class CityWorld {
       this.envNight = null;
     }
 
-    // Optional Post-processing with UnrealBloom (used only on High quality; safely falls back to direct render)
+    // Full Max Graphics Post-Processing Stack (GTAO + StreetReflections SSR + GodRays + UnrealBloom + Vice Grade)
     try {
       const rt = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, { type: THREE.HalfFloatType, samples: 4 });
       this.composer = new EffectComposer(this.renderer, rt);
+      this.composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       this.composer.addPass(new RenderPass(this.scene, this.camera));
       try {
-        // Ambient occlusion: soft contact shadows under trees, benches, cars, building bases (High only)
+        // Ambient occlusion: soft contact shadows under trees, benches, cars, building bases
         this.aoPass = new GTAOPass(this.scene, this.camera, window.innerWidth, window.innerHeight);
         this.aoPass.output = GTAOPass.OUTPUT.Default;
-        this.aoPass.updateGtaoMaterial({ radius: 2.2, distanceExponent: 1.6, thickness: 2, scale: 1.2, samples: 12 });
-        this.aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
-        this.aoPass.blendIntensity = 0.9;
-        this.aoPass.enabled = false;
-        // Contact shadows are soft, so half resolution looks the same at a quarter of the cost
+        this.aoPass.updateGtaoMaterial({ radius: 2.2, distanceExponent: 1.6, thickness: 2, scale: 1.2, samples: 16 });
+        this.aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 14 });
+        this.aoPass.blendIntensity = 0.92;
+        this.aoPass.enabled = true;
+        // Contact shadows are soft, so half resolution keeps them silky and fast
         const full = this.aoPass.setSize.bind(this.aoPass);
         this.aoPass.setSize = (w: number, h: number) => full(Math.ceil(w / 2), Math.ceil(h / 2));
         this.composer.addPass(this.aoPass);
         this.mirror = new StreetReflections(this.aoPass, this.camera);
-        this.mirror.enabled = false;
+        this.mirror.enabled = true;
         this.composer.addPass(this.mirror);
       } catch {
         this.aoPass = null;
       }
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(window.innerWidth, window.innerHeight),
-        0.34,
+        0.36,
         0.55,
         1.0
       );
@@ -351,7 +352,7 @@ export class CityWorld {
       glow.fragmentShader = capBloomInput(glow.fragmentShader);
       this.rayPass = new ShaderPass(GodRayShader);
       this.composer.addPass(this.rayPass);
-      this.bloomPass.enabled = false;
+      this.bloomPass.enabled = true;
       this.composer.addPass(this.bloomPass);
 
       // Cinematic grade: warm highlights / teal shadows, vignette, subtle lens fringing and film grain
@@ -374,7 +375,7 @@ export class CityWorld {
 
     this.sunLight = new THREE.DirectionalLight('#ffb570', 3.0);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 10;
     this.sunLight.shadow.camera.far = 760;
     const d = 125;
@@ -390,7 +391,7 @@ export class CityWorld {
     {
       const n = (this.sunNear = new THREE.DirectionalLight('#ffffff', 0));
       n.castShadow = true;
-      n.shadow.mapSize.set(1024, 1024);
+      n.shadow.mapSize.set(2048, 2048);
       const c = n.shadow.camera;
       c.near = 10; c.far = 700; c.left = c.bottom = -NEAR_SHADOW; c.right = c.top = NEAR_SHADOW;
       n.shadow.bias = -0.00012;
@@ -595,7 +596,7 @@ export class CityWorld {
       const b = o.geometry.boundingSphere!.clone().applyMatrix4(o.matrixWorld);
       if (b.radius < 700) this.farList.push({ o, x: b.center.x, z: b.center.z, r: b.radius });
     }
-    this.lights = new LightPool(this.scene, 6);
+    this.lights = new LightPool(this.scene, 10);
     this.lights.sources = this.nightLights.map((l) => toSource(l as THREE.PointLight, true));
     for (const l of this.nightLights) l.removeFromParent();
     this.nightLights = [];
@@ -622,10 +623,11 @@ export class CityWorld {
     return this.fps;
   }
 
-  /** Quietly trades a little sharpness for speed when the frame rate dips, and gives it back when there is room. */
+  /** Tracks frame rate for the FPS readout; keeps full crisp Retina resolution locked on High/Max graphics. */
   public tuneResolution(frameSec: number): void {
     if (frameSec <= 0 || frameSec > 0.5) return;
     this.fps += (1 / frameSec - this.fps) * 0.06;
+    if (this.quality === 'High') return;
     this.resT += frameSec;
     if (this.resT < 1.6) return;
     this.resT = 0;
@@ -637,8 +639,8 @@ export class CityWorld {
   }
 
   private applyResolution(): void {
-    const base = this.quality === 'High' ? Math.min(window.devicePixelRatio, 1.5) : this.quality === 'Med' ? Math.min(window.devicePixelRatio, 1.35) : 0.9;
-    const r = base * this.resScale;
+    const base = this.quality === 'High' ? Math.min(window.devicePixelRatio, 2) : this.quality === 'Med' ? Math.min(window.devicePixelRatio, 1.5) : 1;
+    const r = this.quality === 'High' ? base : base * this.resScale;
     this.renderer.setPixelRatio(r);
     this.composer?.setPixelRatio(r);
   }
@@ -4167,15 +4169,18 @@ export class CityWorld {
     }
     if (this.aoPass) this.aoPass.enabled = q === 'High';
     if (this.mirror) this.mirror.enabled = q === 'High';
-    this.sunLight.shadow.mapSize.set(q === 'High' ? 2048 : 1024, q === 'High' ? 2048 : 1024);
-    if (this.sunLight.shadow.map) {
-      this.sunLight.shadow.map.dispose();
-      (this.sunLight.shadow as THREE.LightShadow).map = null;
+    const sm = q === 'High' ? 2048 : 1024;
+    for (const l of [this.sunLight, this.sunNear]) {
+      l.shadow.mapSize.set(sm, sm);
+      if (l.shadow.map) {
+        l.shadow.map.dispose();
+        (l.shadow as THREE.LightShadow).map = null;
+      }
     }
     this.resScale = 1;
     this.resT = -2;
     this.applyResolution();
-    this.lights.setCount(q === 'High' ? 6 : q === 'Med' ? 4 : 2);
+    this.lights.setCount(q === 'High' ? 10 : q === 'Med' ? 6 : 2);
   }
 
   public cycleReferenceShot(): CameraShot | null {
