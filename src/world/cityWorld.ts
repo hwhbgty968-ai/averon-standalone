@@ -2965,7 +2965,8 @@ export class CityWorld {
       const f = this.finder = this.crime.stranger(at.x + 1.15, at.z + 0.7, who);
       f.yaw = Math.atan2(-1.15, 0.3); f.h.group.rotation.y = f.yaw;
       this.snapCam = true;
-      this.jailCam = { at: new THREE.Vector3(at.x - 2.3, y + 1.5, at.z - 1.6), look: new THREE.Vector3(at.x + 0.5, y + 0.05, at.z + 0.8) };
+      const far = this.camera.aspect < 0.8 ? 1.55 : 1; // a phone held upright sees very little sideways
+      this.jailCam = { at: new THREE.Vector3(at.x - 2.3 * far, y + 1.5 * far, at.z - 1.6 * far), look: new THREE.Vector3(at.x + 0.5, y + 0.05, at.z + 0.8) };
     } });
   }
   private finder: Fighter | null = null;

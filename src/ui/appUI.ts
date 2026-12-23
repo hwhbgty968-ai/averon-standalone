@@ -1745,8 +1745,7 @@ export class AppUI {
         const res = this.store.policeComply();
         this.closeDialogue();
         if (res.arrested) {
-          this.store.arrest('drink driving');
-          this.world.sendToJail();
+          this.world.cuff(() => { this.store.arrest('drink driving'); this.world.sendToJail(); });
         }
         return;
       }
