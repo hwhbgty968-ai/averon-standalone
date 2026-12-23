@@ -297,7 +297,7 @@ export class HeistUI {
       this.sec = 0;
       st.tickHeist();
       const next = HEISTS.find((h) => st.crime.rep >= h.rep && !st.heist.told.includes(h.id));
-      if (next && !this.active && !this.ui.busy() && !w.isBusy()) {
+      if (next && st.crime.contact && !this.active && !this.ui.busy() && !w.isBusy()) {
         st.heist.told.push(next.id);
         st.save();
         st.toast('A message from Vesper', `"I have the plans for ${next.name}. Interested?" Press U, then Heists.`, 'success');
