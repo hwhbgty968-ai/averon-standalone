@@ -1,3 +1,4 @@
+import { soul } from '../systems/bonds';
 import { playSfx } from '../systems/audio';
 import type { GameStore } from '../systems/gameStore';
 import { CupGame, PLATE_PRICE, SHADY, STUFF, TREATMENT, alleyAt, isDark, muggerWants, type ShadyPerson, type StuffId } from '../systems/shady';
@@ -31,15 +32,20 @@ export class ShadyUI {
   private bye(label = 'Leave.'): Choice { return { label, pick: () => this.ui.showScene(null) }; }
   private say(speaker: string, text: string, choices: Choice[], html = ''): void { this.ui.showScene({ speaker, text, choices, html }); }
 
+  /** A real conversation, if they have one in them. */
+  chat: (id: string, also?: () => Choice[]) => void = () => {};
+
   talk(id: string): void {
     const p = SHADY.find((q) => q.id === id);
     if (!p) return;
     const hello = p.lines[this.line++ % p.lines.length];
-    if (p.role === 'lurker') return this.say(p.name, hello, [this.bye('Walk on.')]);
+    if (p.role === 'lurker') return soul(p.id) ? this.chat(p.id) : this.say(p.name, hello, [this.bye('Walk on.')]);
     if (p.role === 'dealer') return this.dealer(p, hello);
     if (p.role === 'cups') return this.cups(hello);
     this.plates(hello);
   }
+
+  private linger(id: string): Choice { return { label: 'Talk for a while.', pick: () => this.chat(id, () => [{ label: 'About business.', pick: () => this.talk(id) }]) }; }
 
   // ---------- Dealers ----------
   private dealer(p: ShadyPerson, text: string): void {
@@ -55,6 +61,7 @@ export class ShadyUI {
         if (!st.startDrop(p.id)) return this.ui.showScene(null);
         this.say(p.name, 'One package. Two alleys. Walk, do not run, and if anybody asks, it is your grandmother\'s cake.', [this.bye('I will be back.')]);
       } },
+      this.linger(p.id),
       { label: 'Tell the police about them ($150 reward).', pick: () => {
         st.tipOff(p.id);
         this.say('Police tip line', st.shady.tips > 1 ? 'Thank you. Again. People notice who keeps calling, you know. Look after yourself.' : 'Thank you. We will send a car round. You did not give a name, and we did not ask.', [this.bye()]);
@@ -127,6 +134,7 @@ export class ShadyUI {
         this.world.replate(true);
         this.say('Lou the Plate', `Ninety seconds, four screws. That ${name} has never met you before in its life. If it was on a list, it is not now.`, [this.bye('Pleasure.')]);
       } },
+      this.linger('lou'),
       { label: 'How do I lose the police?', pick: () => this.plates('They do not chase you. They chase a colour and a shape. Get round a corner, get out, get into something else before anyone looks. Then drive like your aunt. The ones who get caught are the ones who wave.') },
       { label: 'Is my car on a list?', pick: () => this.plates(look.hot(this.world.nearCarRide()) ? 'Oh, very much. They have it on a poster. I would do something about that.' : 'Clean as a plate. That is a joke. I tell it a lot.') },
       this.bye(),

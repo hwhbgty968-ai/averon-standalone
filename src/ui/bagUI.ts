@@ -1,4 +1,4 @@
-import { GUNS, undercroftOpen, type GunId } from '../systems/crime';
+import { GUNS, type GunId } from '../systems/crime';
 import type { GameStore } from '../systems/gameStore';
 import { FITTINGS, ITEMS, MAX_KG, carried, careWord, magOf, roomFor, weight, type Fitting, type ItemDef, type ItemId, type Slot } from '../systems/inventory';
 import type { CityWorld } from '../world/cityWorld';
@@ -34,7 +34,7 @@ export class BagUI {
   }
   private get shop(): ItemDef['from'][number] | null {
     const k = this.world.getInteriorInfo()?.kind;
-    return k === 'store' ? 'store' : k === 'clinic' ? 'clinic' : k === 'underworld' && undercroftOpen(this.store.crime) ? 'silas' : null;
+    return k === 'store' ? 'store' : k === 'clinic' ? 'clinic' : k === 'underworld' ? 'silas' : null;
   }
 
   render(body: HTMLElement): void {

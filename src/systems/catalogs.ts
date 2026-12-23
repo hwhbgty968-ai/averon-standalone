@@ -20,12 +20,22 @@ export const RANKS = [
   { id: 'tycoon', name: 'Global Tycoon', minNetWorth: 10_000_000 },
 ];
 
+/** A type of business in one line, for the ones that follow the usual curve. */
+function quick(id: string, name: string, industry: string, description: string, cost: number, price: number, cogs: number, demand: number, rent: number, team: [string, number, number, number][]): BusinessDef {
+  return {
+    id, name, industry, description, foundCost: cost, baseValuation: Math.round(cost * 1.25), maxLevel: 10, upgradeCostBase: Math.round(cost * 0.6), upgradeCostMult: 1.77, revPerLevelMult: 1.25,
+    unitPrice: price, cogsRate: cogs, baseDemandPerMin: demand, rentPerMin: rent, utilitiesPerMin: Math.round(rent * 0.35), maintenancePerMin: Math.round(rent * 0.25),
+    roleSlots: team.map(([roleId, min, max, cap]) => ({ roleId, required: true, minCount: min, maxCount: max, capacityProvided: cap })),
+  };
+}
+
+/** The kinds of business you can open. You name each one yourself, and can have as many as you like. */
 export const BUSINESSES: BusinessDef[] = [
   {
     id: 'corner_coffee_kiosk',
-    name: 'Corner Coffee Kiosk',
+    name: 'Coffee shop',
     industry: 'Retail & Cafe',
-    description: 'Compact espresso & pastry kiosk requiring a Cashier and Chef/Barista to serve customers.',
+    description: 'Espresso, pastries and the same twelve regulars every morning.',
     foundCost: 750,
     baseValuation: 900,
     maxLevel: 10,
@@ -46,9 +56,9 @@ export const BUSINESSES: BusinessDef[] = [
   },
   {
     id: 'neighborhood_minimart',
-    name: 'Metro Mini-Mart',
+    name: 'Corner shop',
     industry: 'Retail',
-    description: 'Neighbourhood convenience market needing Cashiers, Stock Assistant, and Cleaner.',
+    description: 'Milk, bread and everything people forgot.',
     foundCost: 3_600,
     baseValuation: 4_500,
     maxLevel: 10,
@@ -70,9 +80,9 @@ export const BUSINESSES: BusinessDef[] = [
   },
   {
     id: 'averon_bistro',
-    name: 'Skyline Bistro & Grill',
+    name: 'Restaurant',
     industry: 'Food & Restaurants',
-    description: 'Upscale downtown dining room requiring Chefs, Cashiers, and Cleaners.',
+    description: 'A dining room, a kitchen, and a chef with opinions.',
     foundCost: 11_500,
     baseValuation: 14_500,
     maxLevel: 10,
@@ -94,9 +104,9 @@ export const BUSINESSES: BusinessDef[] = [
   },
   {
     id: 'tech_repair_studio',
-    name: 'Quantum Tech Studio',
+    name: 'Tech studio',
     industry: 'Technology',
-    description: 'High-margin electronics & cloud workstation studio powered by Engineers & Assistants.',
+    description: 'Engineers who fix, build and invoice.',
     foundCost: 28_000,
     baseValuation: 36_000,
     maxLevel: 10,
@@ -117,9 +127,9 @@ export const BUSINESSES: BusinessDef[] = [
   },
   {
     id: 'boutique_hotel',
-    name: 'Emerald Grand Hotel',
+    name: 'Hotel',
     industry: 'Hospitality',
-    description: 'Luxury downtown hotel needing Reception Assistants, Cleaners, Chefs, and Security.',
+    description: 'Rooms, a front desk, and guests at all hours.',
     foundCost: 75_000,
     baseValuation: 96_000,
     maxLevel: 10,
@@ -141,9 +151,9 @@ export const BUSINESSES: BusinessDef[] = [
   },
   {
     id: 'averon_logistics',
-    name: 'AVERON Express Logistics',
+    name: 'Delivery company',
     industry: 'Transport & Warehouse',
-    description: 'Automated citywide freight hub staffed by Delivery Workers, Engineers, and Assistants.',
+    description: 'Vans, parcels and a very large map on the wall.',
     foundCost: 185_000,
     baseValuation: 240_000,
     maxLevel: 10,
@@ -163,7 +173,27 @@ export const BUSINESSES: BusinessDef[] = [
       { roleId: 'security', required: false, minCount: 0, maxCount: 2, capacityProvided: 14 },
     ],
   },
+  quick('bakery', 'Bakery', 'Food & Restaurants', 'Up at four, sold out by noon.', 2_200, 24, 0.36, 58, 78, [['chef', 1, 2, 34], ['cashier', 1, 2, 34]]),
+  quick('salon', 'Hair salon', 'Services', 'Cuts, colours and everybody\'s secrets.', 5_200, 48, 0.2, 40, 130, [['assistant', 2, 4, 17], ['cashier', 1, 1, 12]]),
+  quick('garage', 'Car workshop', 'Services', 'Somebody has to look under the bonnet and breathe in sharply.', 9_000, 96, 0.38, 38, 240, [['engineer', 1, 3, 26], ['assistant', 1, 2, 20]]),
+  quick('clothes', 'Clothes shop', 'Retail', 'Two rails, good lighting, kind mirrors.', 8_000, 58, 0.44, 62, 260, [['cashier', 1, 3, 30], ['assistant', 1, 3, 28]]),
+  quick('gym', 'Gym', 'Leisure', 'Full in January. Paid for in January too.', 18_000, 64, 0.12, 60, 420, [['assistant', 2, 4, 26], ['cleaner', 1, 2, 12]]),
+  quick('nightclub', 'Nightclub', 'Nightlife', 'Loud, dark and very good for the bar.', 42_000, 88, 0.3, 96, 900, [['cashier', 2, 4, 30], ['security', 2, 4, 22], ['cleaner', 1, 2, 10]]),
+  quick('cinema', 'Cinema', 'Leisure', 'The film is free. The popcorn pays the rent.', 60_000, 72, 0.24, 130, 1_050, [['cashier', 2, 4, 42], ['assistant', 2, 4, 30], ['cleaner', 1, 2, 14]]),
+  quick('builder', 'Construction firm', 'Industry', 'Cranes, concrete and a site office with one good kettle.', 130_000, 520, 0.46, 58, 1_500, [['engineer', 2, 5, 16], ['delivery_worker', 2, 5, 14], ['assistant', 1, 2, 8]]),
 ];
+/** Businesses from before you could name them. */
+export const OLD_NAMES: Record<string, string> = { corner_coffee_kiosk: 'Corner Coffee Kiosk', neighborhood_minimart: 'Metro Mini-Mart', averon_bistro: 'Skyline Bistro & Grill', tech_repair_studio: 'Quantum Tech Studio', boutique_hotel: 'Emerald Grand Hotel', averon_logistics: 'AVERON Express Logistics' };
+/** What kind of business an id belongs to: the second hotel is 'boutique_hotel#2'. */
+export const typeOf = (id: string): string => id.split('#')[0];
+/** For anything not on the list: you say what it is, and pick which of these it works like. */
+export const OWN_IDEAS: BusinessDef[] = [
+  quick('own_stall', 'Small and simple', 'Your own idea', 'One room and one or two people. Cheap to try.', 1_800, 18, 0.34, 48, 60, [['cashier', 1, 2, 40]]),
+  quick('own_service', 'A service', 'Your own idea', 'People come to you because you know how to do something.', 12_000, 110, 0.2, 36, 280, [['engineer', 1, 3, 24], ['assistant', 1, 2, 22]]),
+  quick('own_venue', 'A place to go', 'Your own idea', 'Doors, lights, a till and somewhere to sit.', 34_000, 78, 0.28, 84, 760, [['cashier', 1, 3, 48], ['assistant', 2, 4, 30], ['cleaner', 1, 2, 12]]),
+  quick('own_works', 'Something big', 'Your own idea', 'A yard, machines and a great many keys.', 110_000, 460, 0.42, 56, 1_300, [['engineer', 2, 5, 16], ['delivery_worker', 2, 5, 14], ['assistant', 1, 2, 8]]),
+];
+export const defOf = (id: string): BusinessDef | undefined => BUSINESSES.find((b) => b.id === typeOf(id)) ?? OWN_IDEAS.find((b) => b.id === typeOf(id));
 
 export const EMPLOYEE_ROLES: EmployeeRoleDef[] = [
   { id: 'cashier', title: 'Cashier', description: 'Handles checkout & retail customer throughput.', hireCost: 300, salaryPerSec: 1.5, satisfactionBonus: 4, maxSkill: 5, trainCostBase: 250 },
@@ -207,7 +237,7 @@ export const HOUSING: HousingDef[] = [
   { id: 'family_house', name: 'Maple Family House', tier: 'House', description: 'Detached family home with a garage, porch and a proper garden.', rentPerCycle: 1_700, buyPrice: 42_000, canBuy: true, valuation: 42_000 },
   { id: 'hillside_villa', name: 'AVERON Sovereign Villa', tier: 'Villa', description: 'Architectural hillside estate with private terrace & skyline panorama.', rentPerCycle: 3_200, buyPrice: 95_000, canBuy: true, valuation: 95_000 },
   { id: 'beach_villa', name: 'Coral Bay Beach Villa', tier: 'Villa', description: 'White modern villa with a sun deck, palms and room for a pool.', rentPerCycle: 5_200, buyPrice: 160_000, canBuy: true, valuation: 160_000 },
-  { id: 'grand_estate', name: 'Ashworth Grand Estate', tier: 'Estate', description: 'A manor with columns, two wings, gates and grounds. The top address in AVERON.', rentPerCycle: 11_000, buyPrice: 450_000, canBuy: true, valuation: 450_000 },
+  { id: 'grand_estate', name: 'Ashworth Grand Estate', tier: 'Estate', description: 'A manor with columns, two wings, gates and grounds. The top address in AVERON. Old Mr Ashworth is selling, but keeps his rooms in the east wing.', rentPerCycle: 11_000, buyPrice: 450_000, canBuy: true, valuation: 450_000 },
 ];
 
 export const CAREERS: CareerDef[] = [

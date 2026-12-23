@@ -1,6 +1,7 @@
 // Everything either side of the trial: bail, the conditions that come with it, parole, and going out over the wall. Rules only.
 import type { GunId } from './crime';
 import type { GunCare, ItemId } from './inventory';
+import { DAY } from './prison';
 import { isKilling, weightOf, type CaseFile, type Interview } from './justice';
 
 export interface Seized { guns: Partial<Record<GunId, number>>; care: Partial<Record<GunId, GunCare>>; items: Partial<Record<ItemId, number>>; dirty: number }
@@ -108,8 +109,9 @@ export function tickLaw(l: LawSave, now: { inside: boolean; armed: boolean; mask
 }
 
 // ---------- Parole ----------
-/** The board sits once, half way through anything longer than a minute. */
-export const boardDue = (l: LawSave, left: number): boolean => !l.heard && l.full >= 60 && left <= l.full / 2 && left > 5;
+export const BOARD_MIN = DAY * 3;
+/** The board sits once, half way through anything of three days or more. */
+export const boardDue = (l: LawSave, left: number): boolean => !l.heard && l.full >= BOARD_MIN && left <= l.full / 2 && left > 5;
 export type BoardAnswer = 'sorry' | 'plan' | 'system';
 export const boardScore = (l: LawSave, busts: number, a: BoardAnswer[]): number => 46 + (l.worked ? 18 : 0) - Math.min(20, busts * 3) - l.escapes * 25 - l.missed * 10 + a.reduce((n, q) => n + (q === 'sorry' ? 8 : q === 'plan' ? 11 : -14), 0);
 export const PAROLE_PASS = 55;
@@ -125,6 +127,6 @@ export const BREAKS: BreakDef[] = [
 ];
 export const NEW_NAME = 8000;
 /** Extra time for being caught on the way out. */
-export const CAUGHT_EXTRA = 60;
+export const CAUGHT_EXTRA = DAY * 2;
 /** Quietly out: how long before anybody counts. */
 export const COUNT_IN = 80;

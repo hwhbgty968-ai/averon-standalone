@@ -3,6 +3,7 @@ import { BREACH_MAX, COURT_IN, DOORS, PAROLE_PASS, boardDue, boardScore, newLaw,
 import { GameStore } from '../src/systems/gameStore';
 import { HeistSim, LEVELS, newPlan, type Plan } from '../src/systems/heist';
 import { newCase, newInterview, type CaseFile } from '../src/systems/justice';
+import { DAY } from '../src/systems/prison';
 import { seeded, sneak } from './sneaker';
 
 const file = (o: Partial<CaseFile> = {}): CaseFile => ({ ...newCase(), charges: { robbery: 1 }, proof: { witness: 0.8, prints: 0.5 }, ...o });
@@ -80,20 +81,23 @@ describe('in and out', () => {
     expect(s.law.bail).toBeNull();
   });
   it('lets the convicted out early only for good reasons', () => {
-    s.convict(120, 0, 'Convicted');
+    s.convict(120, 0, 'Convicted'); // six days
     const l = s.law;
+    expect(s.life.jailSec).toBe(6 * DAY);
     expect(s.payBail()).toBe(false); // sentenced is sentenced
-    expect(boardDue(l, 100)).toBe(false);
-    expect(boardDue(l, 60)).toBe(true);
-    s.prisonWork();
-    expect(s.life.jailSec).toBe(108);
+    expect(boardDue(l, 4 * DAY)).toBe(false);
+    expect(boardDue(l, 3 * DAY)).toBe(true);
+    s.under.work({ hits: 6, of: 6 }); // a shift in the workshop
+    expect(l.worked).toBe(true);
+    expect(s.life.jailSec).toBeLessThan(6 * DAY);
+    const left = s.life.jailSec!;
     expect(boardScore(l, 1, ['sorry', 'plan'])).toBeGreaterThanOrEqual(PAROLE_PASS);
     expect(boardScore({ ...l, worked: false }, 6, ['system', 'plan'])).toBeLessThan(PAROLE_PASS);
     s.grantParole();
     expect(s.life.jailSec).toBe(0);
     s.crime.case = file();
     s.convict(40, 0, 'Convicted');
-    expect(s.life.jailSec).toBe(148); // and the rest of the last one
+    expect(s.life.jailSec).toBe(2 * DAY + left); // and the rest of the last one
   });
   it('gets your things back if you stop for them, and makes you a fugitive until you buy a name', () => {
     s.crime.dirty = 3000;
@@ -114,7 +118,7 @@ describe('in and out', () => {
     s.convict(90, 0, 'Convicted');
     s.startBreak(false);
     s.recaught();
-    expect(s.life.jailSec).toBe(150);
+    expect(s.life.jailSec).toBe(7 * DAY); // five days, and two more
     expect(s.law.breaking).toBe(false);
   });
   it('is fine with saves from before any of this', () => {

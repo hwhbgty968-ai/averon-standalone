@@ -1,3 +1,4 @@
+import { punchMult } from '../systems/prison';
 import { COUNTY_Z } from '../systems/outlands';
 import * as THREE from 'three';
 import { WORLD_FX } from './cinematic';
@@ -420,6 +421,8 @@ export class CrimeWorld {
   }
 
   /** Throw a punch. Every third one in a row lands heavy. Returns the yaw to face, or null if on cooldown. */
+  /** How strong you are, 0 to 100. */
+  strength = 0;
   punch(): number | null {
     const p = this.host.player();
     if (p.driving || p.indoors !== 'none' || this.punchCd > 0) return null;
@@ -433,7 +436,7 @@ export class CrimeWorld {
     if (!f) return p.yaw;
     const yaw = Math.atan2(f.x - p.x, f.z - p.z);
     const caught = f.loot > 0;
-    this.hit(f, heavy ? 22 : 12, yaw, heavy ? 5.5 : 2);
+    this.hit(f, (heavy ? 22 : 12) * punchMult(this.strength), yaw, heavy ? 5.5 : 2);
     if (f.role === 'cop') this.commit('hit_officer', true);
     else if (f.role === 'civ' && !caught) this.commit(f.hp <= 0 ? 'knockout' : 'assault');
     return yaw;

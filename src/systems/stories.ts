@@ -4,36 +4,21 @@ import { GULL, WRECK } from './port';
 import { homeEntrance } from './places';
 import { undercroftDoor } from './crime';
 
-export type OriginId = 'dock' | 'heir' | 'medic' | 'runaway';
-
-export interface Origin { id: OriginId; name: string; line: string; past: string; perk: string }
-
-/** Your mother, Jo Carrow, was the engineer on the Marigold. These are the four ways life went after that. */
-export const ORIGINS: Origin[] = [
-  {
-    id: 'dock', name: 'Dock kid', line: 'Rosa from the fish market took you in.',
-    past: 'You were six. Rosa found you on the quay the morning after, still holding a flask of tea for your mother. You grew up above the fish market, gutting mackerel before school, and you can still tie a bowline in the dark.',
-    perk: 'Your catch sells for 20% more, boat hire is 25% off, and you already own a rod.',
-  },
-  {
-    id: 'heir', name: 'Fallen heir', line: 'Edmund Ashworth raised you, then cut you off.',
-    past: 'A black car came for you a week after the funeral. The richest man in Averon made you his ward and never said why. Good schools, cold dinners. On your twenty-first birthday you asked him one question about the Marigold, and by evening your bags were on the drive.',
-    perk: 'You kept $1,500 and good manners: everyone you befriend warms to you faster.',
-  },
-  {
-    id: 'medic', name: 'Ex-medic', line: 'Dr. Reyes fostered you. You drove an ambulance for five years.',
-    past: 'Dr. Reyes signed the papers the same day she signed the last of the death certificates. You learned to stitch at her kitchen table. You were good at the job, until the night you were four minutes late, and handed in your badge.',
-    perk: 'You heal twice as fast and hospital bills are halved.',
-  },
-  {
-    id: 'runaway', name: 'Runaway', line: 'Three care homes, then the street.',
-    past: 'They split you from everyone who knew your name. At fifteen you went out of a window with a coat and a tin of coins. A steel door by the docks opened that winter, a woman gave you soup, and nobody asked for papers.',
-    perk: 'You know how to move goods: jobs paid in dirty cash pay 15% more.',
-  },
-];
+/**
+ * Everybody plays the same person with the same past. The game never says so up front: it comes out as the story does,
+ * and the journal stays blank until PAST_AFTER has been played.
+ */
+export const PAST = {
+  name: 'The child on the quay',
+  text: 'You were six. Rosa found you on the quay the morning after, still holding a flask of tea for your mother. You grew up above the fish market, gutting mackerel before school, and you can still tie a bowline in the dark.',
+  perk: 'The harbour looks after its own: your catch sells for 20% more, boat hire is 25% off, and Rosa has kept your old rod.',
+  before: 'People ask where you are from. You say "around". Nobody has ever asked twice.',
+};
+const PAST_AFTER = 'ines';
 
 export interface StorySave {
-  origin?: OriginId;
+  /** You have been told that Marco is keeping something for you. */
+  told?: boolean;
   /** Which step of the main story you are on. */
   step: number;
   /** How many parts of each person's story you have heard, and when you last heard one. */
@@ -49,7 +34,7 @@ export const newStory = (): StorySave => ({ step: 0, heard: {}, at: {}, items: [
 
 export interface Line {
   who: string;
-  text: string | ((o: OriginId) => string);
+  text: string;
   /** What you can answer. A reply is spoken back before the story moves on. */
   say?: { label: string; reply?: string; end?: Ending }[];
 }
@@ -78,18 +63,18 @@ export const STEPS: StoryStep[] = [
   {
     id: 'umbrella', chapter: 0, who: 'bartender', at: PUB,
     goal: 'Ask Marco about the umbrella', hint: 'He tends bar at The Gilded Lion. Somebody left something there with your name on it.',
-    gives: 'Ferry ticket, seat 14',
+    gives: 'Crew pass, seat 14',
     lines: [
       { who: 'Marco', text: 'That expensive umbrella nobody claimed? I finally read the tag. It has your name on it. Not a guest name. Yours, full and spelled right.', say: [{ label: 'Who left it?', reply: 'Never saw a face. Wet coat, paid in coins, sat where you can see the door. Gone before I turned round.' }, { label: 'Is this a joke?', reply: 'I joke about the weather and about Dave. Not about this. Look at it.' }] },
-      { who: 'Marco', text: 'There was a paper rolled up in the handle. An old ferry ticket. The Marigold, seat fourteen. Dated the night she went down.', say: [{ label: 'My mother was on that ferry.', reply: 'I know. Everyone on this street over forty knows. Nobody says it, that is all.' }] },
-      { who: 'The ticket', text: 'On the back, in handwriting you last saw on a lunch box: "Ask who turned off the light."', say: [{ label: 'Keep the ticket.' }] },
+      { who: 'Marco', text: 'There was a card rolled up in the handle. An old crew pass. The ferry Marigold, seat fourteen. Dated the night she went down.', say: [{ label: 'My mother was on that ferry.', reply: 'I know. Everyone on this street over forty knows. Nobody says it, that is all.' }] },
+      { who: 'The crew pass', text: 'On the back, in handwriting you last saw on a lunch box: "Ask who turned off the light."', say: [{ label: 'Keep the pass.' }] },
       { who: 'Marco', text: 'Tom was on the quay that night. Fifty years on that stool and it is the one story he will not tell. Maybe he will tell you.' },
     ],
-    recap: 'Someone left an umbrella for you at The Gilded Lion. In the handle was a ticket for the Marigold, seat fourteen, with your mother\'s writing on it: "Ask who turned off the light."',
+    recap: 'Someone left an umbrella for you at The Gilded Lion. In the handle was a crew pass for the Marigold, seat fourteen, with your mother\'s writing on it: "Ask who turned off the light."',
   },
   {
     id: 'tom', chapter: 0, who: 'tom', at: PUB,
-    goal: 'Show Old Tom the ticket', hint: 'He is in his usual seat at The Gilded Lion.',
+    goal: 'Show Old Tom the pass', hint: 'He is in his usual seat at The Gilded Lion.',
     lines: [
       { who: 'Old Tom', text: 'Put that away. No. Give it here. Oh, Jo.', say: [{ label: 'You knew her.', reply: 'She fixed my outboard for a bag of plums. Best engineer this port ever had, and she sang while she worked. Terribly.' }] },
       { who: 'Old Tom', text: 'They told the inquiry she struck a rock. I told them what I heard. I heard a bang first. Then the lights on her went out, and then the rock.', say: [{ label: 'What did the inquiry say?', reply: 'That I had been drinking. I had not. I started that night.' }, { label: 'Why keep quiet for so long?', reply: 'A man in a good coat bought my mortgage the next morning. I never asked him to. I never gave it back, either.' }] },
@@ -102,10 +87,10 @@ export const STEPS: StoryStep[] = [
     goal: 'Speak to Captain Varga at the port', hint: 'She stands outside the harbour office on the quay.',
     lines: [
       { who: 'Captain Varga', text: 'You have her way of standing. I wondered if you would ever walk onto this quay and ask me.', say: [{ label: 'What happened to the log?', reply: 'You are direct. So was she. The log for that night has one page missing, cut with a blade. I reported it. I was moved to night shifts for two years.' }] },
-      { who: 'Captain Varga', text: (o) => o === 'dock' ? 'I used to see you on Rosa\'s step, counting boats back in. You always counted one too many. I never knew what to say to you.' : 'I signed her out myself. Forty-one aboard, calm sea, good engine. I have gone over it every night since.', say: [{ label: 'Who could have put out the light?', reply: 'Only the keeper. Bram Tolley. He never came ashore again. Not once in nineteen years.' }] },
+      { who: 'Captain Varga', text: 'I signed her out myself. Forty-one aboard, calm sea, good engine. And afterwards I used to see you on Rosa\'s step, counting the boats back in. You always counted one too many. I never knew what to say to you.', say: [{ label: 'Who could have put out the light?', reply: 'Only the keeper. Bram Tolley. He never came ashore again. Not once in nineteen years.' }] },
       { who: 'Captain Varga', text: 'Sol runs the ferry out to him. Tell Sol it is on my account today.' },
     ],
-    recap: 'Captain Varga was the junior officer that night. The page in the harbour log was cut out. Only the lighthouse keeper could have put out the light.',
+    recap: 'Captain Varga was the junior officer that night. The page in the harbour log was cut out. Only the lighthouse keeper could have put out the light. She remembers you, counting boats from Rosa\'s step.',
   },
   {
     id: 'bram', chapter: 1, who: 'bram', at: { x: -371, z: 609 },
@@ -113,7 +98,7 @@ export const STEPS: StoryStep[] = [
     gives: 'A page from the light log',
     lines: [
       { who: 'Bram Tolley', text: 'Nobody comes up this path but the post and the gulls. You are neither. You are Jo Carrow\'s child.', say: [{ label: 'You turned off the light.', reply: 'Yes. Eleven minutes. I have counted them every night since. I count them out loud, so the lamp can hear.' }, { label: 'I only want to understand.', reply: 'Then you are kinder than I have been. Sit down. I turned it off. Eleven minutes.' }] },
-      { who: 'Bram Tolley', text: 'The telephone rang. A voice I knew said a launch was bringing something ashore that must not be seen, and that my boy\'s hospital bill was paid. I thought: eleven minutes. What harm is there in eleven minutes?', say: [{ label: 'Whose voice?', reply: 'Ashworth. The old man himself. He does not send people for the worst things. I will give him that.' }] },
+      { who: 'Bram Tolley', text: 'The telephone rang. A voice I knew said a launch would meet the ferry off the point and take some crates off her, that nobody must see it done, and that my boy\'s hospital bill was paid. I thought: eleven minutes. What harm is there in eleven minutes?', say: [{ label: 'Whose voice?', reply: 'Ashworth. The old man himself. He does not send people for the worst things. I will give him that.' }] },
       { who: 'Bram Tolley', text: 'I cut nothing out of my own log. Take the page. Time dark, time lit, who called. And if you want to know what was worth it, look in the wreck. She broke her back on the reef south of here, and she has never quite gone under.' },
     ],
     recap: 'Bram darkened the lighthouse for eleven minutes because Edmund Ashworth asked him to. He kept the page that proves it.',
@@ -155,10 +140,10 @@ export const STEPS: StoryStep[] = [
   },
   {
     id: 'vesper', chapter: 3, at: { x: door.x, z: door.z + 3, r: 5 }, act: 'Knock, and say "nine for soup"',
-    goal: 'Go to the steel door and say "nine for soup"', hint: 'The Undercroft, in the harbour district. You do not need to be known there for this.',
+    goal: 'Go to the steel door and say "nine for soup"', hint: 'In the harbour district, on the back of a warehouse. Whoever is behind it, they are expecting nobody.',
     lines: [
       { who: 'Vesper, through the slot', text: 'Nobody has said that to me in a long time. Step into the light.', say: [{ label: 'Nine for soup.', reply: 'I heard you. Give me a moment. I am older than I sound.' }] },
-      { who: 'Vesper', text: (o) => o === 'runaway' ? 'You were a thin little thing with a tin of coins. I knew who you were the moment you gave your name. I fed you and I told her you were fed. That was all I was allowed to do.' : 'I kept nine names in my head for nineteen years. Eight of them are buried now, under names their children do not know. One is not.', say: [{ label: 'Where is she?', reply: 'Closer than you would like. She left you an umbrella.' }] },
+      { who: 'Vesper', text: 'I kept nine names in my head for nineteen years. Eight of them are buried now, under names their children do not know. One is not.', say: [{ label: 'Where is she?', reply: 'Closer than you would like. She left you an umbrella.' }] },
       { who: 'Vesper', text: 'She will not come in while Edmund Ashworth can still hurt you. So that is the last job. You have the log page, the key and the tape. Take them up to the big house and decide what they are worth.' },
     ],
     recap: 'Vesper has kept the secret all this time. Your mother left you the umbrella herself, but she will not come home while Ashworth can still hurt you.',
@@ -167,8 +152,8 @@ export const STEPS: StoryStep[] = [
     id: 'ashworth', chapter: 4, at: { x: estate.x, z: estate.z + 1.5, r: 5 }, act: 'Ring for Edmund Ashworth',
     goal: 'Confront Edmund Ashworth', hint: 'The Ashworth Estate stands in Willow Heights, in the north of the city.',
     lines: [
-      { who: 'Edmund Ashworth', text: (o) => o === 'heir' ? 'You came back. I had them keep your room. I know how that sounds. Sit, if you can bear to.' : 'I have been expecting somebody for nineteen years. I thought it would be a policeman. Sit, if you can bear to.', say: [{ label: 'Put the log page on the table.', reply: 'Bram kept it. Good. I always hoped one of us would be braver than I was.' }, { label: 'Play him the tape.', reply: 'Turn it off. Please. No. Leave it on.' }] },
-      { who: 'Edmund Ashworth', text: 'It was blasting powder, for the new harbour. Old stock and no permits, and six weeks saved. Six weeks. Thirty-two people. I built a hospital wing with the same hands. It does not come off.', say: [{ label: 'You told my mother I would die.', reply: 'I told her you would be safe. She heard it properly.' }] },
+      { who: 'Edmund Ashworth', text: 'I have been expecting somebody for nineteen years. I thought it would be a policeman. Sit, if you can bear to.', say: [{ label: 'Put the log page on the table.', reply: 'Bram kept it. Good. I always hoped one of us would be braver than I was.' }, { label: 'Play him the tape.', reply: 'Turn it off. Please. No. Leave it on.' }] },
+      { who: 'Edmund Ashworth', text: 'It was blasting powder, for the new harbour. Old stock and no permits, and six weeks saved. The launch was late. The powder was not. Six weeks. Thirty-two people. I built a hospital wing with the same hands. It does not come off.', say: [{ label: 'You told my mother I would die.', reply: 'I told her you would be safe. She heard it properly.' }] },
       { who: 'Edmund Ashworth', text: 'You have the page, the key and the tape. There is nothing I can do now that you do not allow. So tell me what happens.', say: [
         { label: 'Everyone hears the truth. All of it.', end: 'truth', reply: 'Yes. I will read it out myself. I would like to say it once in my own voice.' },
         { label: 'You are going to say this to a judge.', end: 'law', reply: 'Then ring them. I will get my coat. I have had it by the door since you were six.' },
@@ -182,12 +167,7 @@ export const STEPS: StoryStep[] = [
     goal: 'Go to the bench on Gull Island', hint: 'A note under your door: "The bench by the lighthouse. Bring the umbrella, it always rains there."',
     lines: [
       { who: 'A woman on the bench', text: 'Forty boats out, forty boats in. I still count. I sat here every Sunday, you know. You can see the whole quay from here. I could see you.', say: [{ label: 'Mum.', reply: 'You got so tall. I knew that. I watched it happen from four hundred metres away.' }, { label: 'Say nothing. Sit down.', reply: 'That is all right. We have never been in a hurry on this bench.' }] },
-      { who: 'Jo Carrow', text: (o) => ({
-        dock: 'Rosa sent me a photograph every birthday, wrapped in fish paper. She never told you, because I begged her not to. Be cross with me, not with her.',
-        heir: 'When I heard he had taken you in, I thought it was a threat. Perhaps it was the only decent thing he knew how to do. I could never decide.',
-        medic: 'You were in the paper once, carrying a boy out of the river. I read it until it fell apart. You were never late, love. You were the one who came.',
-        runaway: 'Vesper told me the winter you turned up at her door. I had my coat on before she finished. She took my hands and said: if you go to that child, you kill that child. I took my coat off. It was the hardest thing I have ever done.',
-      })[o], say: [{ label: 'Come home.', reply: 'I would like that. I have no idea where I put my keys.' }] },
+      { who: 'Jo Carrow', text: 'Every birthday a photograph of you came to Vesper\'s door, wrapped in fish paper. No name, no note. Rosa never asked who it was for. I think she always knew. Be cross with me if you like, but never with her.', say: [{ label: 'Come home.', reply: 'I would like that. I have no idea where I put my keys.' }] },
       { who: 'Jo Carrow', text: 'There is a boat I have been mending. Slowly, my hands are not what they were. I painted a flower on the stern. I think you should have her. And I think you should let me ride along.' },
     ],
     recap: 'You found her. She had been counting boats from the bench on Gull Island all along.',
@@ -200,11 +180,16 @@ export const ENDING_TEXT: Record<Ending, string> = {
   money: 'You took the money. Nobody was told. Somewhere in the city a phone rang, and a woman was told it was finally safe. She did not ask what it had cost.',
 };
 
-export const currentStep = (s: StorySave): StoryStep | null => (s.origin ? STEPS[s.step] ?? null : null);
+export const currentStep = (s: StorySave): StoryStep | null => STEPS[s.step] ?? null;
+/** True once that step of the main story has been played. */
+export const played = (s: StorySave, id: string): boolean => s.step > STEPS.findIndex((q) => q.id === id);
+export const pastKnown = (s: StorySave): boolean => played(s, PAST_AFTER);
 
 // ---------------------------------------------------------------- Everybody else
 
-export interface Bio { name: string; role: string; where: string; ask: [string, string, string]; parts: [string, string, string]; thanks: string }
+export interface Bio { name: string; role: string; where: string; ask: [string, string, string]; parts: [string, string, string]; thanks: string;
+  /** Parts they keep to themselves until a step of the main story has been played, so nobody gives it away early. */
+  after?: Partial<Record<0 | 1 | 2, string>> }
 
 /** Three parts each. The next part comes a little later, once they have got used to you. */
 export const BIOS: Record<string, Bio> = {
@@ -223,7 +208,7 @@ export const BIOS: Record<string, Bio> = {
     ask: ['What did you do before the pub?', 'Were you ever married, Tom?', 'Why do you always sit in that seat?'],
     parts: [
       'I drove a rivet gun. The big bridge on the river road, I put in every rivet on the east side. When the wind is right I can hear it humming. Nobody believes me. My knees believe me.',
-      'Forty-one years, to Peg. She ran the ticket office at the ferry. Sold every ticket with a joke, and the same joke, mind. She sold thirty-two tickets one evening in October and never told a joke again. She went two winters after. The doctor said heart.',
+      'Forty-one years, to Peg. She ran the ticket office at the ferry. Sold every ticket with a joke, and the same joke, mind. She sold every ticket for the Marigold one evening in October and never told a joke again. She went two winters after. The doctor said heart.',
       'Because from here you can see the door and the clock and nobody can see your face. Peg used to finish at six. At six I look at the door. I know. I know she won\'t. But it would be rude not to look.',
     ],
     thanks: 'He gives you one bridge rivet, polished smooth from years in a pocket.',
@@ -269,7 +254,7 @@ export const BIOS: Record<string, Bio> = {
     thanks: 'She gives you a cutting in a yoghurt pot. "Water it when you remember to look after yourself."',
   },
   ines: {
-    name: 'Captain Ines Varga', role: 'Harbour master', where: 'Port of Averon',
+    after: { 2: 'ines' }, name: 'Captain Ines Varga', role: 'Harbour master', where: 'Port of Averon',
     ask: ['How long have you run this harbour?', 'Did you ever have your own ship?', 'What would you do differently?'],
     parts: [
       'Eleven years in charge. Thirty in all. I started by painting that yellow line you are standing on. If you look closely, it bends near the third bollard. A gull landed on my brush. I have never let anyone straighten it.',
@@ -289,12 +274,12 @@ export const BIOS: Record<string, Bio> = {
     thanks: 'He tears out a page for you. You are in it. You are carrying something heavy, and you are doing fine.',
   },
   rosa: {
-    name: 'Rosa Quintero', role: 'Fishmonger', where: 'Port of Averon',
+    after: { 2: 'ines' }, name: 'Rosa Quintero', role: 'Fishmonger', where: 'Port of Averon',
     ask: ['How long have you had the stall?', 'Is it a family business?', 'Do you still have the letters?'],
     parts: [
       'Since the roof was a sheet. My hands have smelled of mackerel for thirty years. I met my husband because of it. He was a cat person, and he said it was fate.',
-      'It was going to be. Mateo wanted the sea, not the stall. He went off on a container ship at nineteen with my good knife. He writes from everywhere. He never writes when he is ill, so I count the weeks between, and then I know.',
-      'All in the ice box, the dry one. Two hundred and six. Last month one came with no stamp. I turned round and he was standing at the counter with a beard, holding my knife. He had sharpened it. He asked if I had any mackerel. I threw one at him.',
+      'It was going to be. Two children I brought up over this counter, one mine and one the sea gave me. Mateo wanted the boats, not the stall. He went off on a container ship at nineteen with my good knife. He writes from everywhere. He never writes when he is ill, so I count the weeks between, and then I know.',
+      'All in the ice box, the dry one. Two hundred and six. Last month one came with no stamp. I turned round and he was standing at the counter with a beard, holding my knife. He had sharpened it. He asked if I had any mackerel. I threw one at him. Then I cried, and he asked where you were. So come to supper. Both of you.',
     ],
     thanks: 'She gives you the good corner of the ice box. "For your catch. Nobody else touches that corner."',
   },
@@ -303,7 +288,7 @@ export const BIOS: Record<string, Bio> = {
     ask: ['Do you ever get bored of the same crossing?', 'Why do you sound the horn halfway?', 'What do you tell them?'],
     parts: [
       'Nine thousand crossings, and no two the same colour. My brother went off and saw forty countries. He came home and asked me what I had seen. I said: the same water, nine thousand times. He is the one who went quiet.',
-      'That is where she turned, the Marigold, before the light went out. I took over her route the year after. Nobody else would. People said it was bad luck. I thought: thirty-two people are on that route already. Somebody ought to say good morning.',
+      'That is where she turned, the Marigold, before the light went out. I took over her route the year after. Nobody else would. People said it was bad luck. I thought: forty-one people are on that route already. Somebody ought to say good morning.',
       'Weather, mostly. Football. Whose baby was born. I read them the crossword on Sundays. I asked the vicar once if that was mad. She asked if she could come along. She does the down clues.',
     ],
     thanks: 'He lets you pull the horn next time. It is louder than you expect, and then it is exactly right.',
@@ -319,7 +304,7 @@ export const BIOS: Record<string, Bio> = {
     thanks: 'Wren gives you a compass that points a little west of north. "Toward home. Well, toward my home."',
   },
   bram: {
-    name: 'Bram Tolley', role: 'Lighthouse keeper', where: 'Gull Island',
+    after: { 1: 'bram' }, name: 'Bram Tolley', role: 'Lighthouse keeper', where: 'Gull Island',
     ask: ['What do you do out here all day?', 'What happened to your son?', 'Would you ever come ashore?'],
     parts: [
       'The lamp has been automatic for ten years. I still get up at four to light it. I stand beside the machine while it does my job, and I say "well done". One of us needs to hear it.',
@@ -329,7 +314,7 @@ export const BIOS: Record<string, Bio> = {
     thanks: 'He gives you the spare key to the lamp room. "So that somebody can always put it on."',
   },
   kestrel: {
-    name: 'Kestrel', role: 'Keeper of the cove', where: 'Smugglers Cove',
+    after: { 1: 'kestrel', 2: 'kestrel' }, name: 'Kestrel', role: 'Keeper of the cove', where: 'Smugglers Cove',
     ask: ['Is Kestrel your real name?', 'Why stay out here?', 'Do you sleep all right?'],
     parts: [
       'No. My real one is Dorothy. If you repeat that, I will sink your boat. I will do it politely, because I was raised well, but I will do it.',
@@ -356,6 +341,8 @@ export const PART_WAIT_MS = 75_000;
 export function nextPart(s: StorySave, key: string, now: number): number | null {
   const b = BIOS[key], n = s.heard[key] ?? 0;
   if (!b || n >= 3) return null;
+  const wait = b.after?.[n as 0 | 1 | 2];
+  if (wait && !played(s, wait)) return null;
   return n > 0 && now - (s.at[key] ?? 0) < PART_WAIT_MS ? null : n;
 }
 

@@ -254,7 +254,7 @@ describe('sneaking', () => {
 
 describe('getting home', () => {
   const hot = { id: 'bank' as const, net: 20000, cut: 5000, bonus: 0, ghost: false, drop: { x: 1, z: 2, label: 'the lock-up' } };
-  const fresh = (): GameStore => { const s = new GameStore(); s.resetSave(); s.story.origin = 'dock'; return s; };
+  const fresh = (): GameStore => { const s = new GameStore(); s.resetSave(); return s; };
   it('keeps the bags through closing the game, and pays once', () => {
     const disk = new Map<string, string>();
     vi.stubGlobal('localStorage', { getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => disk.set(k, v), removeItem: (k: string) => disk.delete(k) });

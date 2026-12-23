@@ -45,8 +45,12 @@ export class Solids {
     }
   }
 
-  box(x: number, z: number, w: number, d: number, y0: number, y1: number, yaw = 0): void {
-    this.add({ x, z, hw: w / 2, hd: d / 2, y0, y1, c: Math.cos(yaw), s: Math.sin(yaw), round: false });
+  box(x: number, z: number, w: number, d: number, y0: number, y1: number, yaw = 0): void { this.shed(x, z, w, d, y0, y1, yaw); }
+  /** The same, but it returns a way to take it down again. */
+  shed(x: number, z: number, w: number, d: number, y0: number, y1: number, yaw = 0): () => void {
+    const q = { x, z, hw: w / 2, hd: d / 2, y0, y1, c: Math.cos(yaw), s: Math.sin(yaw), round: false };
+    this.add(q);
+    return () => { q.y0 = q.y1 = -1e3; };
   }
 
   cyl(x: number, z: number, r: number, y0: number, y1: number, rz = r): void {

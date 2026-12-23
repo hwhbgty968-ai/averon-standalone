@@ -1,4 +1,4 @@
-import { BIOS, currentStep, nextPart, type StorySave } from './stories';
+import { BIOS, currentStep, nextPart, pastKnown, played, type StorySave } from './stories';
 
 export interface DialogueCtx {
   story?: StorySave;
@@ -240,7 +240,7 @@ const TALKS: Record<string, Talk> = {
 export function getTalkTree(key: string, ctx: DialogueCtx): DialogueTree | null {
   if (key === 'officer') return officerTree(ctx);
   if (key === 'sergeant') return sergeantTree(ctx);
-  if (key === 'guard') return guardTree(ctx);
+  if (key === 'guard') return guardTree();
   if (key === 'paramedic') return paramedicTree(ctx);
   if (key === 'firefighter') return firefighterTree(ctx);
   if (key === 'lawyer') return lawyerTree(ctx);
@@ -272,7 +272,15 @@ export function getTalkTree(key: string, ctx: DialogueCtx): DialogueTree | null 
   for (const c of t.extra ?? []) startChoices.push(c);
   if (key === 'doctor' && (ctx.habit ?? 0) > 5) startChoices.push({ label: 'I want to stop using. ($300)', action: 'detox' });
   startChoices.push(bye);
-  tree['start'] = { speaker: t.name, text: drunk ? t.introDrunk! : t.intro, choices: startChoices };
+  let intro = drunk ? t.introDrunk! : t.intro;
+  if (key === 'rosa' && ctx.story && pastKnown(ctx.story)) {
+    intro = 'There you are. You are thin. Wash your hands and tell me what you have caught.';
+    if (played(ctx.story, 'vesper')) {
+      startChoices.splice(-1, 0, { label: 'You sent her photographs.', next: 'rosaKnew' });
+      tree['rosaKnew'] = { speaker: t.name, text: 'I sent photographs to a steel door, once a year. I never asked who opened them. If I had asked, somebody might have told me, and then I would have had to lie to you. I am a terrible liar, love. So I gutted fish.', choices: [{ label: 'Come here, Rosa.', next: 'start' }, bye] };
+    }
+  }
+  tree['start'] = { speaker: t.name, text: intro, choices: startChoices };
   return tree;
 }
 
@@ -301,7 +309,7 @@ function sergeantTree(ctx: DialogueCtx): DialogueTree {
   return {
     start: {
       speaker: 'Sgt. Brooks',
-      text: ctx.points > 0 ? `You have ${ctx.points} license point${ctx.points > 1 ? 's' : ''} on file. I can enrol you in a safe driving course.` : 'Your record is clean. Keep it that way.',
+      text: ctx.points > 0 ? `You have ${ctx.points} license point${ctx.points > 1 ? 's' : ''} on file. I can enrol you in a safe driving course.` : 'Your driving record is clean. Keep it that way.',
       choices: [
         { label: 'Enrol in the course ($350, -1 point)', action: 'clearpoint' },
         { label: 'What happens if I drink and drive?', next: 'info' },
@@ -408,30 +416,8 @@ function dispatchTree(ctx: DialogueCtx): DialogueTree {
   };
 }
 
-function guardTree(ctx: DialogueCtx): DialogueTree {
-  const inCell = ctx.jailSec > 0;
-  if (!inCell) {
-    return {
-      start: { speaker: 'Officer Hale', text: 'Keep out of the cell block, citizen.', choices: [bye] },
-    };
-  }
-  return {
-    start: {
-      speaker: 'Officer Hale',
-      text: `You've got ${ctx.jailSec} seconds left on your sentence. Behave and nothing else will be added.`,
-      choices: [
-        ...(ctx.bail > 0 ? [{ label: `Pay bail ($${ctx.bail})`, action: 'bail' as const }] : []),
-        { label: 'Call my lawyer ($900, halves the sentence)', action: 'lawyer_arrest', next: 'start' },
-        { label: 'Can I get something to eat?', action: 'meal', next: 'meal' },
-        { label: "I'll serve my time.", action: 'close' },
-      ],
-    },
-    meal: {
-      speaker: 'Officer Hale',
-      text: "Prison stew. It's not gourmet but it's food.",
-      choices: [bye],
-    },
-  };
+function guardTree(): DialogueTree {
+  return { start: { speaker: 'Officer Dunn', text: 'Keep out of the cell block, please. If you are here to visit somebody, they have gone to Greywater. The van leaves at six.', choices: [bye] } };
 }
 
 export const GOSSIP: string[] = [

@@ -1,7 +1,8 @@
+import { courtTime, inDays } from '../systems/prison';
 import { playSfx } from '../systems/audio';
 import type { GameStore } from '../systems/gameStore';
 import {
-  PROOFS, REPLIES, answer, chargeList, close, defend, evidence, interviewTopics, newInterview, openTrial, sentence, verdictOf, vote,
+  PROOFS, REPLIES, answer, chargeList, close, defend, evidence, interviewTopics, isKilling, newInterview, openTrial, sentence, verdictOf, vote,
   type Closing, type Interview, type Proof, type Reply, type Trial,
 } from '../systems/justice';
 import { PROMISES, WORRIES, bondFee, openHearing, promise, rule, type Hearing, type Promise_ } from '../systems/custody';
@@ -117,7 +118,7 @@ export class JusticeFlow {
   private plea(): void {
     this.world.stageShot('wide');
     const deal = sentence(this.file, this.iv.trust, true);
-    this.say(DET, `The prosecutor has an offer. Plead guilty today and it is ${deal.sec} seconds inside and a $${deal.fine.toLocaleString()} fine. Or roll the dice with twelve strangers.`, [
+    this.say(DET, `The prosecutor has an offer. Plead guilty today and it is ${inDays(courtTime(deal.sec))} inside and a $${deal.fine.toLocaleString()} fine. Or roll the dice with twelve strangers.`, [
       { label: 'Take the deal.', pick: () => this.convict(deal.sec, deal.fine, 'Plea accepted') },
       { label: 'I will see you in court.', pick: () => this.hearing() },
     ], this.meter());
@@ -245,7 +246,7 @@ export class JusticeFlow {
       this.world.stageShot('judge');
       if (r === 'guilty') {
         const s = sentence(this.file, t.trust, false);
-        this.say(JUDGE, `Guilty, by ${g} votes to ${12 - g}. I sentence you to ${s.sec} seconds in custody and a fine of $${s.fine.toLocaleString()}.`, [{ label: 'Face it.', danger: true, pick: () => this.convict(s.sec, s.fine, 'Convicted') }], row());
+        this.say(JUDGE, `Guilty, by ${g} votes to ${12 - g}. I sentence you to ${inDays(courtTime(s.sec))} in Greywater and a fine of $${s.fine.toLocaleString()}.${isKilling(this.file) ? ' Bail is denied.' : ''}`, [{ label: 'Face it.', danger: true, pick: () => this.convict(s.sec, s.fine, 'Convicted') }], row());
       } else if (r === 'acquitted') {
         this.say(JUDGE, `Not guilty, by ${12 - g} votes to ${g}. You are free to go. I would rather not see you in this room again.`, [{ label: 'Walk out.', pick: () => this.free(true) }], row());
       } else {

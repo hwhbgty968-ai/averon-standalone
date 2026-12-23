@@ -15,6 +15,7 @@ interface RoadSpec { id: string; name: string; w: number; pts: [number, number, 
 const ROAD_SPECS: RoadSpec[] = [
   { id: 'north', name: 'Highway 9', w: 12, pts: [[-338, -1945, 0.03], [-338, -2060, 0.03], [-345, -2250, 0.03], [-372, -2440, 6], [-318, -2640, 13], [-340, -2820, 7], [-338, -2960, 0.03]] },
   { id: 'air', name: 'Airfield Road', w: 10, pts: [[-345, -2250, 0.03], [-240, -2236, 2], [-120, -2228, 1], [-10, -2224, 0.03], [420, -2224, 0.03], [760, -2224, 0.03]] },
+  { id: 'grey', name: 'Greywater Lane', w: 9, pts: [[-345, -2250, 0.03], [-385, -2252, 0.03], [-430, -2252, 0.03], [-462, -2252, 0.03]] },
   { id: 'west', name: 'Mesa Road', w: 11, pts: [[-338, -2960, 0.03], [-420, -3080, 3], [-560, -3190, 9], [-600, -3330, 6], [-680, -3450, 1], [-770, -3480, 0.03], [-1000, -3480, 0.03], [-1330, -3480, 0.03]] },
   { id: 'east', name: 'Snowline Pass', w: 11, pts: [[-338, -2960, 0.03], [-200, -3060, 6], [-30, -3110, 16], [120, -3230, 27], [280, -3290, 22], [400, -3420, 10], [540, -3500, 0.6], [640, -3500, 0.03], [900, -3500, 0.03], [1190, -3500, 0.03]] },
 ];
@@ -22,6 +23,7 @@ const ROAD_SPECS: RoadSpec[] = [
 /** Ground that has been levelled: towns, the airfield and the strips. */
 export const FLATS = [
   { id: 'airfield', x0: -60, x1: 1260, z0: -2520, z1: -2196 },
+  { id: 'greywater', x0: -640, x1: -424, z0: -2345, z1: -2168 },
   { id: 'halfway', x0: -420, x1: -250, z0: -3010, z1: -2925 },
   { id: 'mesa', x0: -1400, x1: -740, z0: -3700, z1: -3400 },
   { id: 'moor', x0: 560, x1: 1260, z0: -3720, z1: -3420 },
@@ -47,6 +49,9 @@ function smooth(pts: [number, number, number][]): RoadPt[] {
   }
   return out;
 }
+
+/** Greywater Prison: the middle of the compound, and where the gate lets you out. */
+export const GREYWATER = { x: -545, z: -2252, w: 150, d: 130, gate: { x: -458, z: -2246 } };
 
 export const ROADS = ROAD_SPECS.map((r) => ({ id: r.id, name: r.name, w: r.w, path: smooth(r.pts) }));
 

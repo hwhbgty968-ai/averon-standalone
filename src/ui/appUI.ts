@@ -1,6 +1,7 @@
-import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, RIVALS, fenceCut, payFor, rankFor, undercroftDoor, undercroftOpen, undercroftTasks } from '../systems/crime';
+import type { UnderTab, UnderUI } from './underUI';
 import { chargeList, evidence } from '../systems/justice';
 import type { SceneNode } from './justiceFlow';
+import type { CompanyUI } from './companyUI';
 import type { CivicUI } from './civicUI';
 import type { PortUI } from './portUI';
 import type { ShadyUI } from './shadyUI';
@@ -11,7 +12,7 @@ import type { CustodyUI } from './custodyUI';
 import { NEW_NAME } from '../systems/custody';
 import { LAND_Z, ROADS, STRIPS, climate } from '../systems/outlands';
 import {
-  BUSINESSES,
+  defOf,
   CAREERS,
   computeBuyTotal,
   computeMaxSharesForBudget,
@@ -68,6 +69,13 @@ export class AppUI {
   private jobKey = '';
   private hurtFlash = 0;
 
+  public onContracts?: () => void;
+  public onDealership?: () => void;
+  public onModShop?: () => void;
+  public onRaces?: () => void;
+  public onRadio?: () => void;
+  public onToggleTouch?: () => void;
+
   /** Job tracker: what to do next, distance, timer, hold progress and a compass arrow. */
   public updateJobHud(info: { dist: number; arrowRad: number; holdP: number; near: boolean } | null): void {
     const j = this.store.job;
@@ -116,14 +124,7 @@ export class AppUI {
   private savedBudgetText = '500';
   private lastBudgetMsg = '';
   private photoMode = false;
-  private qualityIdx = 1;
-  /** Phones and Safari stay on Med (stability); other desktop browsers start on High. */
-  private static wantsHighByDefault(): boolean {
-    const ua = navigator.userAgent;
-    const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
-    const safari = /Safari/i.test(ua) && !/Chrome|Chromium|Edg|OPR|Firefox/i.test(ua);
-    return !mobile && !safari;
-  }
+  private qualityIdx = 0;
   private readonly qualityLevels: QualityPreset[] = ['High', 'Med', 'Low'];
 
   private hudCash!: HTMLElement;
@@ -142,15 +143,10 @@ export class AppUI {
   private speedBadge!: HTMLElement;
   private interactPromptEl!: HTMLButtonElement;
 
-  private gfxPicked = false;
-  private slowSec = 0;
-  /** Steps graphics down one level when the frame rate stays low, unless the player chose a level themselves. */
-  public autoTuneGraphics(frameSec: number): void {
-    if (this.gfxPicked || document.hidden || frameSec > 1) return;
-    this.slowSec = frameSec > 1 / 27 ? this.slowSec + frameSec : Math.max(0, this.slowSec - frameSec * 2);
-    if (this.slowSec < 5 || this.qualityIdx >= 2) return;
-    this.slowSec = 0;
-    this.cycleQuality();
+  private gfxPicked = true;
+  /** Always keeps Max graphics active automatically unless the player manually steps down. */
+  public autoTuneGraphics(_frameSec: number): void {
+    // No automatic downgrade
   }
 
   constructor(root: HTMLElement, store: GameStore, world: CityWorld) {
@@ -262,12 +258,9 @@ export class AppUI {
     this.shotBtn.onclick = () => this.cycleShot();
     this.gfxBtn = document.createElement('button');
     this.gfxBtn.className = 'mini-btn';
-    this.gfxBtn.textContent = 'GFX: Med';
-    if (AppUI.wantsHighByDefault()) {
-      this.qualityIdx = 0;
-      this.gfxBtn.textContent = 'GFX: High';
-      this.world.setQuality('High');
-    }
+    this.gfxBtn.textContent = 'GFX: High';
+    this.qualityIdx = 0;
+    this.world.setQuality('High');
     this.gfxBtn.onclick = () => {
       this.gfxPicked = true;
       this.cycleQuality();
@@ -305,7 +298,42 @@ export class AppUI {
     this.hurtEl = document.createElement('div');
     this.hurtEl.className = 'hurt-overlay';
     document.body.appendChild(this.hurtEl);
-    br.append(this.shotBtn, this.gfxBtn, wxBtn, sndBtn, emBtn);
+    const contractsBtn = document.createElement('button');
+    contractsBtn.className = 'dock-btn';
+    contractsBtn.textContent = 'Contracts & XP';
+    contractsBtn.onclick = () => this.onContracts?.();
+    const dealerBtn = document.createElement('button');
+    dealerBtn.className = 'dock-btn';
+    dealerBtn.textContent = 'Dealership & Cars';
+    dealerBtn.onclick = () => this.onDealership?.();
+    const modBtn = document.createElement('button');
+    modBtn.className = 'dock-btn';
+    modBtn.textContent = 'Mod Shop';
+    modBtn.onclick = () => this.onModShop?.();
+    const raceBtn = document.createElement('button');
+    raceBtn.className = 'dock-btn';
+    raceBtn.textContent = 'Street Races';
+    raceBtn.onclick = () => this.onRaces?.();
+    dock.append(contractsBtn, dealerBtn, modBtn, raceBtn);
+
+    const camModeBtn = document.createElement('button');
+    camModeBtn.className = 'mini-btn';
+    camModeBtn.textContent = 'View: Chase (V)';
+    camModeBtn.onclick = () => {
+      const m = this.world.cycleCameraMode();
+      camModeBtn.textContent = `View: ${m} (V)`;
+      this.store.toast('Camera View', `Switched to ${m} camera.`, 'info');
+    };
+    const radioBtn = document.createElement('button');
+    radioBtn.className = 'mini-btn';
+    radioBtn.textContent = 'Radio (R)';
+    radioBtn.onclick = () => this.onRadio?.();
+    const touchBtn = document.createElement('button');
+    touchBtn.className = 'mini-btn';
+    touchBtn.textContent = 'Touch HUD';
+    touchBtn.onclick = () => this.onToggleTouch?.();
+
+    br.append(this.shotBtn, camModeBtn, radioBtn, touchBtn, this.gfxBtn, wxBtn, sndBtn, emBtn);
     // Everything that is not needed while playing lives behind one button, so the city fills the screen
     this.menuEl = document.createElement('div');
     this.menuEl.className = 'quick-menu interactive';
@@ -319,11 +347,16 @@ export class AppUI {
     this.hudWrapper.append(this.menuEl, this.menuBtn);
     window.addEventListener('pointerdown', (e) => { if (this.menuOpen && !(e.target as HTMLElement).closest?.('.quick-menu, .menu-btn')) this.toggleMenu(false); });
 
-    // Top-left Controls Hint
+    // Auto-fading Controls Hint (clears itself once you start exploring so the screen stays pure)
     const hint = document.createElement('div');
     hint.className = 'controls-hint';
-    hint.textContent = 'Press E to use things or take a car, Q to punch, B for the menu, and Esc for all controls.';
+    hint.textContent = 'E interact / car · V camera · R radio · B menu · Esc controls';
     this.hudWrapper.appendChild(hint);
+    const fadeHint = () => hint.classList.add('faded');
+    window.setTimeout(fadeHint, 12000);
+    window.addEventListener('keydown', (e) => {
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyB'].includes(e.code)) window.setTimeout(fadeHint, 3500);
+    }, { once: true });
 
     // Bottom-left Live GTA-style City Minimap + Speedometer
     const mapBox = document.createElement('div');
@@ -407,6 +440,7 @@ export class AppUI {
     const prompt = this.world.getNearestPrompt();
     if (!prompt) return;
     if (prompt.id === 'port_talk' && prompt.target) return this.openDialogue(prompt.target);
+    if (prompt.id !== 'talk' && this.under?.interact(prompt.id, prompt.target)) return;
     if (prompt.id === 'shady' && prompt.target) return this.shady?.talk(prompt.target);
     if (this.heist?.interact(prompt.id, prompt.target) || this.custody?.interact(prompt.id)) return;
     if (prompt.id === 'pothole') return this.store.reportHole(Number(prompt.target));
@@ -441,28 +475,11 @@ export class AppUI {
     } else if (prompt.id === 'cityhall') {
       playSfx('door');
       this.world.beginEnterCityHall();
-    } else if (prompt.id === 'undercroft') {
-      if (undercroftOpen(this.store.crime)) {
-        playSfx('door');
-        this.world.beginEnterUndercroft();
-      } else {
-        playSfx('clang');
-        this.store.toast('A slot slides open', '"Never heard of you." It slams shut. Make a name for yourself first.', 'warning');
-        this.uwTab = 'door';
-        this.togglePanel('Underworld');
-      }
     } else if (prompt.id === 'talk' && prompt.target) {
       const info = this.world.getNpcDialogueKey(prompt.target);
       if (info?.key === 'ch_clerk') this.openCity('city');
-      else if (info?.key.startsWith('uw_')) {
-        if (info.key === 'uw_bar') {
-          this.store.socialAction({ mood: 8, label: 'Juno' });
-          this.store.toast('Juno', 'One on the house. Keep your voice down and your phone away.', 'info');
-          return;
-        }
-        this.uwTab = info.key.slice(3) as 'jobs' | 'fence' | 'arms' | 'crew';
-        this.togglePanel('Underworld');
-      } else if (info) this.openDialogue(info.key);
+      else if (info && this.under?.interact('talk', info.key)) return;
+      else if (info) this.openDialogue(info.key);
     } else if (prompt.id === 'spot' && prompt.target) {
       this.handleSpot(prompt.target);
     }
@@ -671,7 +688,7 @@ export class AppUI {
       } else if (e.code === 'KeyC') {
         this.togglePanel('City');
       } else if (e.code === 'KeyU') {
-        this.togglePanel('Underworld');
+        if (this.store.crime.contact) this.togglePanel('Underworld');
       } else if (e.code === 'KeyI') {
         this.togglePanel('Bag');
       } else if (e.code === 'KeyL') {
@@ -684,11 +701,24 @@ export class AppUI {
         this.triggerWorldInteract();
       } else if (e.code === 'KeyP') {
         this.togglePhotoMode();
+      } else if (e.code === 'KeyV') {
+        const m = this.world.cycleCameraMode();
+        this.store.toast('Camera View', `Switched to ${m} camera.`, 'info');
+      } else if (e.code === 'KeyR' && this.world.isDrivingCar()) {
+        this.onRadio?.();
       } else if (e.code === 'F8') {
         e.preventDefault();
         this.cycleShot();
       }
     });
+  }
+
+  public triggerInteract(): void {
+    this.triggerWorldInteract();
+  }
+
+  public openQuickMenu(): void {
+    this.toggleMenu();
   }
 
   private cycleQuality(): void {
@@ -719,13 +749,17 @@ export class AppUI {
   public civic: CivicUI | null = null;
   public port: PortUI | null = null;
   public shady: ShadyUI | null = null;
+  under: UnderUI | null = null;
   public fly: FlyUI | null = null;
   heist: HeistUI | null = null;
   bag: BagUI | null = null;
   custody: CustodyUI | null = null;
   /** Open the planning board. */
-  public openHeists(): void { this.uwTab = 'heists'; if (this.activePanel === 'Underworld') this.renderPanel(); else this.togglePanel('Underworld'); }
-  public open(tab: 'Port' | 'Journal'): void { if (this.activePanel !== tab) this.togglePanel(tab); }
+  public openHeists(): void { this.openUnder('heists'); }
+  public company: CompanyUI | null = null;
+  public get showing(): PanelTab { return this.activePanel; }
+  public open(tab: 'Port' | 'Journal' | 'Businesses' | 'Employees' | 'Bag' | 'Law'): void { if (this.activePanel !== tab) this.togglePanel(tab); }
+  public openUnder(tab: UnderTab): void { if (this.under) this.under.tab = tab; if (this.activePanel !== 'Underworld') this.togglePanel('Underworld'); else this.renderPanel(); }
   public close(): void { if (this.activePanel && !this.scene) this.togglePanel(null); }
   public redraw(): void { if (this.activePanel && !this.scene) this.renderPanel(); }
   public openCity(tab: 'city' | 'election' | 'office'): void {
@@ -815,6 +849,8 @@ export class AppUI {
     if (this.wxBtn) this.wxBtn.textContent = `Weather: ${this.wxLabel()}`;
 
     // Never wipe/rebuild open modals on 1-second economy ticks (stops dropdown snap-shut & scroll reset glitches!)
+    const uw = this.dockBtns.get('Underworld');
+    if (uw) uw.style.display = this.store.crime.contact ? '' : 'none'; // nobody has told you about it yet
     if (reason === 'tick') return;
     if (reason === 'market') {
       if (this.activePanel === 'Stocks' && document.activeElement?.id !== 'asx-budget-input') {
@@ -823,7 +859,7 @@ export class AppUI {
       return;
     }
 
-    const focusedBudget = document.activeElement?.id === 'asx-budget-input' || document.activeElement?.id === 'gps-search';
+    const focusedBudget = document.activeElement?.id === 'asx-budget-input' || document.activeElement?.id === 'gps-search' || document.activeElement?.id === 'co-name' || document.activeElement?.id === 'co-trade';
     if (this.activePanel && !focusedBudget) {
       this.renderPanel();
     }
@@ -850,7 +886,7 @@ export class AppUI {
       Phone: 'Messages',
       GPS: 'GPS Navigation',
       Stocks: 'AVERON Stock Exchange (ASX)',
-      Businesses: 'AVERON Enterprises & Operations',
+      Businesses: 'Your companies',
       Employees: 'Workforce & Operational Staffing',
       Careers: 'Careers & Side Hustles',
       City: 'The Republic of AVERON',
@@ -885,12 +921,12 @@ export class AppUI {
     if (this.activePanel === 'Phone') this.renderPhone(body);
     else if (this.activePanel === 'GPS') this.renderGps(body);
     else if (this.activePanel === 'Stocks') this.renderStocks(body);
-    else if (this.activePanel === 'Businesses') this.renderBusinesses(body);
+    else if (this.activePanel === 'Businesses') this.company?.render(body);
     else if (this.activePanel === 'Employees') this.renderEmployees(body);
     else if (this.activePanel === 'Careers') this.renderCareers(body);
     else if (this.activePanel === 'City') this.civic?.render(body);
     else if (this.activePanel === 'Metro') this.civic?.renderMetro(body);
-    else if (this.activePanel === 'Underworld') this.renderUnderworld(body);
+    else if (this.activePanel === 'Underworld') this.under?.render(body);
     else if (this.activePanel === 'Bag') this.bag?.render(body);
     else if (this.activePanel === 'Law') this.custody?.render(body);
     else if (this.activePanel === 'Port') this.port?.render(body);
@@ -1301,70 +1337,6 @@ export class AppUI {
     }
   }
 
-  private renderBusinesses(body: HTMLElement): void {
-    const metrics = this.store.getMetrics();
-    for (const def of BUSINESSES) {
-      const owned = this.store.state.businesses[def.id];
-      const ev = metrics.businessEvals[def.id];
-      const card = document.createElement('div');
-      card.className = 'card';
-
-      const reqText = def.roleSlots
-        .filter((s) => s.required)
-        .map((s) => `${s.minCount}x ${s.roleId.replace('_', ' ')}`)
-        .join(', ');
-
-      if (!owned) {
-        card.innerHTML = `
-          <div class="card-row">
-            <div>
-              <div style="font-size:14px;font-weight:800">${def.name} <span style="font-size:11px;color:#38bdf8">(${def.industry})</span></div>
-              <div style="font-size:11px;color:#94a3b8;margin-top:2px">${def.description}</div>
-              <div style="font-size:11px;color:#f5b942;margin-top:4px">Required Staff: ${reqText}</div>
-            </div>
-          </div>
-        `;
-        const b = document.createElement('button');
-        b.className = 'btn emerald';
-        b.textContent = `Found ($${def.foundCost.toLocaleString()})`;
-        b.onclick = () => this.store.foundBusiness(def.id);
-        card.firstElementChild!.appendChild(b);
-      } else {
-        const upCost = getUpgradeCost(def, owned.level);
-        const missing = ev?.missingRequiredRoles ?? [];
-        card.innerHTML = `
-          <div class="card-row">
-            <div>
-              <div style="font-size:14px;font-weight:800">${def.name} <span style="color:#f5b942">Lv.${owned.level}</span></div>
-              <div style="font-size:11px;color:#94a3b8">
-                Net: <strong style="color:${(ev?.netProfitPerSec ?? 0) >= 0 ? '#10b981' : '#ef4444'}">${formatRate(ev?.netProfitPerSec ?? 0)}</strong>
-                · Sales: ${(ev?.salesPerMin ?? 0).toFixed(1)}/m · Supply: ${owned.supplyPct.toFixed(0)}% · Morale: ${owned.staffMorale}%
-              </div>
-              ${missing.length > 0 ? `<div style="font-size:11px;color:#ef4444;margin-top:3px">Missing required staff: ${missing.join(', ')} (Assign in Staff tab!)</div>` : `<div style="font-size:11px;color:#10b981;margin-top:3px">Operational staff filled${ev?.managerBonusActive ? ' · Manager +12% active!' : ''}</div>`}
-            </div>
-          </div>
-        `;
-        const actions = document.createElement('div');
-        actions.style.cssText = 'display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;';
-        const upBtn = document.createElement('button');
-        upBtn.className = 'btn';
-        upBtn.textContent = owned.level >= def.maxLevel ? 'Max Level' : `Upgrade ($${upCost.toLocaleString()})`;
-        upBtn.onclick = () => this.store.upgradeBusiness(def.id);
-        const restockBtn = document.createElement('button');
-        restockBtn.className = 'btn emerald';
-        restockBtn.textContent = `Restock (${owned.supplyPct.toFixed(0)}%)`;
-        restockBtn.onclick = () => this.store.restockBusiness(def.id);
-        const autoBtn = document.createElement('button');
-        autoBtn.className = 'btn dark';
-        autoBtn.textContent = `Auto-Restock: ${owned.autoRestock ? 'ON' : 'OFF'}`;
-        autoBtn.onclick = () => this.store.toggleAutoRestock(def.id);
-        actions.append(upBtn, restockBtn, autoBtn);
-        card.appendChild(actions);
-      }
-      body.appendChild(card);
-    }
-  }
-
   private renderEmployees(body: HTMLElement): void {
     const info = document.createElement('div');
     info.className = 'card';
@@ -1378,7 +1350,7 @@ export class AppUI {
         const sal = getEffectiveSalary(emp.roleId, emp.skillLevel);
         const row = document.createElement('div');
         row.className = 'card card-row';
-        row.innerHTML = `<div><div style="font-size:13px;font-weight:700">${emp.name}</div><div style="font-size:11px;color:#94a3b8">Wage: $${sal.toFixed(1)}/s · Assigned: <strong style="color:#38bdf8">${emp.businessId ?? 'Unassigned'}</strong></div></div>`;
+        row.innerHTML = `<div><div style="font-size:13px;font-weight:700">${emp.name}</div><div style="font-size:11px;color:#94a3b8">Wage: $${sal.toFixed(1)}/s · Assigned: <strong style="color:#38bdf8">${emp.businessId ? this.store.bizName(emp.businessId) : 'Unassigned'}</strong></div></div>`;
         const ctrl = document.createElement('div');
         ctrl.style.cssText = 'display:flex;gap:6px;align-items:center;';
         const sel = document.createElement('select');
@@ -1388,10 +1360,10 @@ export class AppUI {
         optNone.textContent = 'Unassigned';
         sel.appendChild(optNone);
         for (const bId of ownedList) {
-          const bDef = BUSINESSES.find((b) => b.id === bId);
+          const bDef = defOf(bId);
           const opt = document.createElement('option');
           opt.value = bId;
-          opt.textContent = bDef?.name ?? bId;
+          opt.textContent = this.store.bizName(bId);
           if (emp.businessId === bId) opt.selected = true;
           sel.appendChild(opt);
         }
@@ -1467,99 +1439,6 @@ export class AppUI {
       ${rob ? `<div class="chint">Hold R: rob ${rob.name}${rob.progress > 0 ? `<div class="job-bar"><i style="width:${Math.round(rob.progress * 100)}%"></i></div>` : ''}</div>` : mug && !gun ? '<div class="chint">R mug · Q punch</div>' : ''}`;
   }
 
-  private uwTab: 'jobs' | 'heists' | 'fence' | 'arms' | 'crew' | 'door' = 'jobs';
-
-  private renderUnderworld(body: HTMLElement): void {
-    const st = this.store;
-    const c = st.crime;
-    const cr = this.world.crime;
-    const inside = this.world.getInteriorInfo()?.kind === 'underworld';
-    const open = undercroftOpen(c);
-    const row = (html: string, label?: string, on?: () => void, off = false, cls = 'btn'): void => {
-      const d = document.createElement('div');
-      d.className = 'card card-row';
-      d.innerHTML = `<div style="flex:1;min-width:230px">${html}</div>`;
-      if (label) {
-        const b = document.createElement('button');
-        b.className = cls;
-        b.textContent = label;
-        b.disabled = off;
-        b.onclick = () => { on?.(); if (this.activePanel === 'Underworld') this.renderPanel(); };
-        d.appendChild(b);
-      }
-      body.appendChild(d);
-    };
-    const t = (a: string, b: string, k = ''): string => `<div class="uw-t">${a}</div><div class="uw-b">${b}</div>${k ? `<div class="uw-k">${k}</div>` : ''}`;
-
-    const tabs: [typeof this.uwTab, string][] = inside ? [['jobs', 'Vesper: work'], ['heists', 'Heists'], ['arms', 'Silas: guns'], ['crew', 'Kane: hired help'], ['fence', 'Marlow: fence']] : [['jobs', 'Work'], ['heists', 'Heists'], ['fence', 'Fence'], ['door', 'The Undercroft']];
-    if (!tabs.some(([k]) => k === this.uwTab)) this.uwTab = 'jobs';
-    const nav = document.createElement('div');
-    nav.className = 'uw-nav';
-    for (const [k, l] of tabs) {
-      const b = document.createElement('button');
-      b.className = k === this.uwTab ? 'on' : '';
-      b.textContent = l;
-      b.onclick = () => { this.uwTab = k; this.renderPanel(); };
-      nav.appendChild(b);
-    }
-    body.appendChild(nav);
-    const ev = Math.round(evidence(c.case));
-    row(`<div style="font-size:15px;font-weight:800">${rankFor(c.rep)}</div><div class="uw-b">${c.rep} respect · ${c.jobs} jobs · ${c.escapes} escapes · ${c.busts} arrests · <span style="color:#ffd27a">$${c.dirty.toLocaleString()} dirty</span></div>${ev > 0 ? `<div class="uw-k">Police file: ${chargeList(c.case).toLowerCase()} (evidence ${ev}%)</div>` : ''}`);
-
-    if (this.uwTab === 'heists') this.heist?.board(body);
-    else if (this.uwTab === 'jobs') {
-      if (cr.mission) row(t(`On a job: ${cr.mission.title}`, ''), 'Walk away', () => cr.fail('You walked away.'), false, 'btn danger');
-      for (const k of CONTRACTS) {
-        const locked = c.rep < k.rep;
-        row(t(k.title, k.brief, k.risk), locked ? `Needs ${k.rep} respect` : `Take it ($${payFor(k, c.rep).toLocaleString()})`, () => {
-          const go = (): void => {
-            const err = st.job ? 'Finish your shift first.' : st.heistOn ? 'You have a heist on. One thing at a time.' : cr.start(k.id);
-            if (err) st.toast('Not now', err, 'warning');
-          };
-          if (inside) { st.toast('Vesper', 'Step outside and call it in from your phone. Never talk details in here.', 'info'); return; }
-          go();
-          if (cr.mission) this.togglePanel(null);
-        }, locked || !!cr.mission);
-      }
-    } else if (this.uwTab === 'fence') {
-      const cut = Math.max(0.06, fenceCut(c.rep) - (inside ? 0.08 : 0));
-      row(t('Turn dirty cash into clean cash', `${inside ? 'Marlow' : 'His runner'} keeps ${Math.round(cut * 100)}%.${inside ? '' : ' It is cheaper in person at The Undercroft.'}`), 'Fence it', () => st.fenceDirty(inside ? 0.08 : 0), c.dirty <= 0 || cr.wanted.stars > 0, 'btn gold');
-      row(t('How to lose the police', 'Crimes only count if someone sees them. Break line of sight and leave the blue circle, or change cars where no officer can see you: they keep hunting the old one. Speeding past them, getting too close, or taking a car from its driver gives you away. An arrest costs you every dirty dollar.'));
-    } else if (this.uwTab === 'arms') {
-      for (const g of GUNS) {
-        const n = c.guns[g.id];
-        row(t(`${g.name} <small>${g.slot === 'side' ? 'sidearm' : 'long gun'}</small>${n !== undefined ? ` · ${n} spare rounds` : ''}`, g.blurb), n !== undefined ? `${g.pack} rounds ($${g.ammoPrice})` : `Buy ($${g.price.toLocaleString()})`, () => st.buyGun(g.id), n !== undefined && n >= g.pack * 5);
-      }
-      row(t('Body armour', `Soaks most of each hit until it wears out. Yours: ${Math.round(c.armour)}%`), `Fit it ($${ARMOUR_PRICE})`, () => st.buyArmour(), c.armour >= 100);
-      if (this.store.law.fugitive) row(t('A new name', 'Papers, a haircut and a different date of birth. Police stop looking for you.'), `Buy ($${NEW_NAME.toLocaleString()})`, () => { this.store.newName(); this.renderPanel(); });
-      row(t('Fittings and supplies', 'Suppressors, sights, long magazines, plates, masks and things for other people\'s doors.'), 'Open inventory', () => this.togglePanel('Bag'));
-      row(t('Clean my guns', 'New barrels. Wipes the ballistics evidence from your file.'), `Clean ($${CLEAN_PRICE})`, () => st.cleanGuns(), !c.case.proof.ballistics);
-    } else if (this.uwTab === 'crew') {
-      const left = Math.ceil(cr.guardsLeft);
-      row(t('Bodyguards', left > 0 ? `With you for another ${left}s.` : 'Two armed people at your side for 5 minutes. They fight gangs, not police.'), `Hire ($${GUARD_PRICE.toLocaleString()})`, () => {
-        if (st.hireGuards()) { this.guardsWaiting = true; st.toast('Kane', 'They will meet you outside.', 'success'); }
-      }, left > 0 || this.guardsWaiting);
-      for (const r of RIVALS) {
-        const h = c.hits.find((q) => q.id === r.id);
-        row(t(r.name + (c.gone[r.id] ? ' (successor)' : ''), r.blurb, `About ${Math.round(r.chance * 100)}% to succeed. If it fails, they come for you. Leaves phone records.`), h ? `In motion (${h.at}s)` : `Send a hitman ($${st.hitPrice(r.id).toLocaleString()})`, () => st.orderHit(r.id), !!h, 'btn danger');
-      }
-    } else {
-      for (const q of undercroftTasks(c)) row(`<div class="uw-t">${q.done ? '<span style="color:#5ad18a">Done</span>' : '<span style="color:#ff9a8a">Not yet</span>'} &nbsp;${q.label}</div>`);
-      row(t(open ? 'The door is open to you' : 'A steel door by the docks', open ? 'Guns, armour, hired help and a better fence.' : 'Red lamp, no sign. They only open for people they have heard of.'), 'Set GPS', () => {
-        const d = undercroftDoor();
-        this.world.setGps({ x: d.x, z: d.z + 3, label: 'The Undercroft' });
-        this.togglePanel(null);
-      });
-    }
-  }
-  private guardsWaiting = false;
-
-  /** Bodyguards join once you are back on the street. */
-  public meetGuards(): void {
-    if (!this.guardsWaiting || this.world.getInteriorInfo() || this.world.isBusy()) return;
-    this.guardsWaiting = false;
-    this.world.crime.hireGuards(300);
-  }
 
   private renderCareers(body: HTMLElement): void {
     const activeId = this.store.state.activeCareerId;
@@ -1741,6 +1620,7 @@ export class AppUI {
   public openDialogue(key: string): void {
     const tree = getTalkTree(key, this.dialogueCtx());
     if (!tree) return;
+    if (this.under?.knows(key) && !tree.start.choices.some((c) => c.action === 'soul')) tree.start.choices.splice(-1, 0, { label: 'Talk for a while.', action: 'soul' });
     this.dlg = { tree, node: 'start', key, locked: key === 'officer' };
     this.activePanel = 'Dialogue';
     this.world.setFrozen(true);
@@ -1804,6 +1684,10 @@ export class AppUI {
         this.store.hearPart(key);
         this.dlg.tree.start.choices = this.dlg.tree.start.choices.filter((q) => q.action !== 'bio');
         break;
+      case 'soul':
+        this.closeDialogue();
+        this.under?.talk(key);
+        return;
       case 'close':
         this.closeDialogue();
         return;
@@ -1935,6 +1819,7 @@ export class AppUI {
   }
 
   private handleSpot(id: string): void {
+    if (this.under?.spot(id)) return;
     if (id === 'ballot') return this.civic?.ballot();
     if (id === 'office') {
       if (this.store.civics.president === 'you') return this.openCity('office');
@@ -2042,6 +1927,27 @@ export class AppUI {
     intro.innerHTML = `<div style="font-size:12px;color:${v.accent};font-weight:800">${v.tagline}</div><div style="font-size:11px;color:#94a3b8;margin-top:4px">Cash: ${formatCurrency(this.store.state.cash)} · Food ${Math.round(l.hunger)} · Energy ${Math.round(l.energy)} · Health ${Math.round(l.health)}${l.tipsy > 0 ? ` · Tipsy ${Math.round(l.tipsy)}` : ''}</div>${
       v.kind === 'pub' ? '<div style="font-size:11px;color:#f5b942;margin-top:6px">Drink responsibly: being drunk cuts your income, you may black out and lose cash, and drink driving means fines, license points and an impounded car. Eat first to handle it better.</div>' : ''
     }`;
+    const staffMap: Record<string, { key: string; label: string }> = {
+      gilded_lion: { key: 'bartender', label: 'Talk to Marco (Bartender)' },
+      bella_cucina: { key: 'chef', label: 'Talk to Chef Luca' },
+      burger_barn: { key: 'cashier', label: 'Talk to Jess (Cashier)' },
+      mart247: { key: 'cashier', label: 'Talk to Ahmed (Cashier)' },
+      city_clinic: { key: 'doctor', label: 'Talk to Dr. Reyes' },
+      grand_hotel: { key: 'concierge', label: 'Talk to Henri (Concierge)' },
+    };
+    const staffRef = staffMap[v.id];
+    if (staffRef) {
+      const activeWho = this.world.getActiveStoryNpc();
+      const activeGoal = this.world.getActiveStoryGoal();
+      const isQuestHere = activeWho === staffRef.key || (v.id === 'gilded_lion' && activeWho === 'tom');
+      const targetKey = v.id === 'gilded_lion' && activeWho === 'tom' ? 'tom' : staffRef.key;
+      const talkBtn = document.createElement('button');
+      talkBtn.className = isQuestHere ? 'btn gold' : 'btn';
+      talkBtn.style.marginTop = '8px';
+      talkBtn.textContent = isQuestHere && activeGoal ? `★ ${activeGoal}` : staffRef.label;
+      talkBtn.onclick = () => this.openDialogue(targetKey);
+      intro.appendChild(talkBtn);
+    }
     body.appendChild(intro);
     for (const it of v.items) {
       const card = document.createElement('div');

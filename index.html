@@ -2,10 +2,31 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b1328'/><text x='16' y='23' text-anchor='middle' font-size='20' font-family='sans-serif' font-weight='900' fill='%23f472b6'>A</text></svg>" />
     <title>AVERON — Open-World Life, Business &amp; Financial Simulator</title>
+    <style>
+      #boot-loader {
+        position: fixed; inset: 0; z-index: 99999;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+        background: radial-gradient(circle at 50% 38%, #1e2948 0%, #090e1c 75%);
+        color: #f8fafc; font-family: system-ui, -apple-system, sans-serif;
+        transition: opacity 0.45s ease;
+      }
+      #boot-loader.hide { opacity: 0; pointer-events: none; }
+      #boot-loader h1 { margin: 0; font-size: 42px; letter-spacing: 0.22em; background: linear-gradient(90deg, #f472b6, #fb923c, #facc15); -webkit-background-clip: text; color: transparent; }
+      #boot-loader p { margin: 0; font-size: 13px; color: #94a3b8; letter-spacing: 0.08em; text-transform: uppercase; }
+      #boot-bar-wrap { width: 240px; height: 5px; background: rgba(255,255,255,0.12); border-radius: 999px; overflow: hidden; }
+      #boot-bar { width: 42%; height: 100%; background: linear-gradient(90deg, #38bdf8, #f472b6, #f59e0b); border-radius: 999px; animation: bootSlide 1.2s ease-in-out infinite; }
+      @keyframes bootSlide { 0% { transform: translateX(-100%); } 100% { transform: translateX(320%); } }
+    </style>
   </head>
   <body>
+    <div id="boot-loader">
+      <h1>AVERON</h1>
+      <p id="boot-status">Building city, skyline &amp; traffic…</p>
+      <div id="boot-bar-wrap"><div id="boot-bar"></div></div>
+    </div>
     <div id="canvas-root"></div>
     <div id="ui-root"></div>
     <script type="module" src="/src/main.ts"></script>

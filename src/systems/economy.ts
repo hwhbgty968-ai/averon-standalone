@@ -1,5 +1,6 @@
 import { HOME_UPGRADES } from './places';
-import { BUSINESSES, EMPLOYEE_ROLES, HOUSING, RANKS, roundCent } from './catalogs';
+import { defOf, typeOf, EMPLOYEE_ROLES, HOUSING, RANKS, roundCent } from './catalogs';
+import { siteOf, type LegalForm, type SiteId } from './company';
 import type {
   BusinessDef,
   BusinessEvalResult,
@@ -49,7 +50,7 @@ export function evaluateBusiness(
   let managerCount = 0;
 
   for (const emp of allEmployees) {
-    if (emp.businessId === def.id) {
+    if (emp.businessId === biz.id) {
       assignedTotal += 1;
       roleCounts[emp.roleId] = (roleCounts[emp.roleId] ?? 0) + 1;
       roleSkillSum[emp.roleId] = (roleSkillSum[emp.roleId] ?? 0) + emp.skillLevel;
@@ -118,7 +119,10 @@ export function evaluateBusiness(
   const satFactor = 0.65 + (effectiveSat / 100) * 0.55;
   const todFactor = getTimeOfDayFactor(opts.clockTime);
   const demandScale = Math.pow(def.revPerLevelMult, biz.level - 1);
+  const co = biz.co, site = co ? siteOf(co.site, def.id) : null, open = !co || co.stage === 'open';
   const demandPerMin =
+    (open ? 1 : 0) *
+    (site?.demand ?? 1) *
     def.baseDemandPerMin *
     demandScale *
     repFactor *
@@ -130,19 +134,23 @@ export function evaluateBusiness(
 
   const salesPerMin = Math.min(demandPerMin, operatingCapacityPerMin);
   const unitPrice = def.unitPrice * priceMult;
-  const grossRevPerSec = (salesPerMin * unitPrice) / 60;
-  const cogsPerSec = (salesPerMin * def.unitPrice * def.cogsRate) / 60;
+  // Contract work only pays while there is a full team to do it
+  const contractPerSec = open && missingCoreCount === 0 && operationalCount > 0 ? (co?.contracts ?? []).reduce((a, c) => a + c.perSec, 0) : 0;
+  const grossRevPerSec = (salesPerMin * unitPrice) / 60 + contractPerSec;
+  const cogsPerSec = ((salesPerMin * def.unitPrice) / 60 + contractPerSec) * def.cogsRate * (co?.goods ?? 1);
 
   const salesRatio = salesPerMin / Math.max(1, def.baseDemandPerMin * demandScale);
   const supplyBurnPerMin = Math.min(18, Math.max(0, salesRatio * 5.2 * (stockRoleMissing ? 1.4 : 1.0)));
 
   const levelOverhead = 1 + (biz.level - 1) * 0.22;
-  const overheadPerSec = ((def.rentPerMin + def.utilitiesPerMin + def.maintenancePerMin) * levelOverhead) / 60;
+  const overheadPerSec = (open ? 1 : 0) * ((def.rentPerMin * (site?.rent ?? 1) * (co?.rent ?? 1) + def.utilitiesPerMin + def.maintenancePerMin) * levelOverhead) / 60;
   const wagesPerSec = opts.assignedWagesPerSec;
 
   const preTax = grossRevPerSec - (cogsPerSec + overheadPerSec + wagesPerSec);
   const taxPerSec = preTax > 0 ? preTax * CORPORATE_TAX_RATE : 0;
-  const totalExpensesPerSec = cogsPerSec + overheadPerSec + wagesPerSec + taxPerSec;
+  const loanPerSec = co && open && co.loan > 0 ? co.payPerSec : 0;
+  const investorPerSec = Math.max(0, preTax - taxPerSec - loanPerSec) * (co?.share ?? 0);
+  const totalExpensesPerSec = cogsPerSec + overheadPerSec + wagesPerSec + taxPerSec + loanPerSec + investorPerSec;
   const netProfitPerSec = grossRevPerSec - totalExpensesPerSec;
 
   return {
@@ -160,9 +168,22 @@ export function evaluateBusiness(
     overheadPerSec: roundCent(overheadPerSec),
     wagesPerSec: roundCent(wagesPerSec),
     taxPerSec: roundCent(taxPerSec),
+    contractPerSec: roundCent(contractPerSec),
+    loanPerSec: roundCent(loanPerSec),
+    investorPerSec: roundCent(investorPerSec),
     totalExpensesPerSec: roundCent(totalExpensesPerSec),
     netProfitPerSec: roundCent(netProfitPerSec),
   };
+}
+
+/** A normal day with the smallest team that can open, for the business plan. */
+export function forecast(def: BusinessDef, form: LegalForm, site: SiteId, finance = { payPerSec: 0, share: 0 }): BusinessEvalResult {
+  const team: HiredEmployee[] = def.roleSlots.filter((q) => q.required).flatMap((q) => Array.from({ length: q.minCount }, (_, i) => ({ uid: `${q.roleId}${i}`, name: '', roleId: q.roleId, skillLevel: 1, businessId: def.id, unpaidCycles: 0 })));
+  const biz: OwnedBusiness = {
+    id: def.id, level: 1, totalEarned: 0, supplyPct: 100, reputation: 60, pricingTier: 'standard', staffMorale: 80, autoRestock: false,
+    co: { name: '', form, site, stage: 'open', left: 0, loan: finance.payPerSec > 0 ? 1 : 0, payPerSec: finance.payPerSec, share: finance.share, goods: 1, rent: 1, contracts: [] },
+  };
+  return evaluateBusiness(def, biz, team, { clockTime: 9, marketIndex: 1, eventMult: 1, playerSat: 60, assignedWagesPerSec: team.reduce((a, e) => a + getEffectiveSalary(e.roleId, 1), 0) });
 }
 
 export function computeMetrics(
@@ -170,7 +191,8 @@ export function computeMetrics(
   stockPortfolioValue: number,
   clockTime: number,
   marketIndex: number,
-  eventMult: number
+  eventMult: number,
+  custom = 1
 ): EconomyMetrics {
   let payrollPerSec = 0;
   let unassignedPayroll = 0;
@@ -178,7 +200,9 @@ export function computeMetrics(
   const wagesByBiz: Record<string, number> = {};
 
   for (const emp of state.employees) {
-    const sal = getEffectiveSalary(emp.roleId, emp.skillLevel);
+    // Nobody is paid until the doors open
+    const waiting = (state.businesses[emp.businessId ?? '']?.co?.stage ?? 'open') !== 'open';
+    const sal = waiting ? 0 : getEffectiveSalary(emp.roleId, emp.skillLevel);
     payrollPerSec += sal;
     if (emp.businessId && state.businesses[emp.businessId]) {
       wagesByBiz[emp.businessId] = (wagesByBiz[emp.businessId] ?? 0) + sal;
@@ -196,20 +220,25 @@ export function computeMetrics(
   let businessValuation = 0;
   const businessEvals: Record<string, BusinessEvalResult> = {};
 
+  // Two of the same thing in one district share the same customers
+  const crowd: Record<string, number> = {};
+  const patch = (id: string, biz: OwnedBusiness): string => `${typeOf(id)}|${biz.co ? siteOf(biz.co.site).area : ''}`;
+  for (const [id, biz] of Object.entries(state.businesses)) if (biz.co) crowd[patch(id, biz)] = (crowd[patch(id, biz)] ?? 0) + 1;
+
   for (const [id, biz] of Object.entries(state.businesses)) {
-    const def = BUSINESSES.find((b) => b.id === id);
+    const def = defOf(id);
     if (!def) continue;
     const ev = evaluateBusiness(def, biz, state.employees, {
       clockTime,
       marketIndex,
-      eventMult,
+      eventMult: eventMult * custom * Math.pow(0.88, Math.max(0, (crowd[patch(id, biz)] ?? 1) - 1)),
       playerSat: customerSatisfaction,
       assignedWagesPerSec: wagesByBiz[id] ?? 0,
     });
     businessEvals[id] = ev;
     revenuePerSec += ev.grossRevenuePerSec;
     expensePerSec += ev.totalExpensesPerSec;
-    businessValuation += getBusinessValuation(def, biz.level);
+    businessValuation += getBusinessValuation(def, biz.level) - Math.round(biz.co?.loan ?? 0);
   }
 
   expensePerSec += unassignedPayroll;

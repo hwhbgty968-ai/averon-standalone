@@ -174,10 +174,10 @@ export const HEISTS: HeistDef[] = [
     brief: 'The Sunstone, behind lasers, on a plinth that weighs it. Four guards. Nobody has ever got it as far as the door.',
     worth: { case: 2400, art: 7800, jewels: 9000, star: 26000 } },
 ];
-/** Not a job anybody plans: the way out of the cells under police headquarters. */
+/** Not a job anybody plans: the way out of Greywater. */
 export const PRISON: HeistDef = {
-  id: 'prison', name: 'Police headquarters', what: 'Cells', accent: '#8fb6d9', rep: 0, gain: 0, gear: 0, police: 45, cops: 6, tough: 42, hits: 6, pins: 3, drill: 20, stars: 3,
-  brief: 'One cell block, three guards, and a laundry with a door to the street.', worth: { cash: 900 },
+  id: 'prison', name: 'Greywater Prison', what: 'Block C', accent: '#8fb6d9', rep: 0, gain: 0, gear: 0, police: 45, cops: 6, tough: 42, hits: 6, pins: 3, drill: 20, stars: 3,
+  brief: 'One cell block, three guards, and a laundry with a door to the road.', worth: { cash: 900 },
 };
 export const heistDef = (id: HeistId): HeistDef => (id === 'prison' ? PRISON : HEISTS.find((h) => h.id === id)!);
 
@@ -290,8 +290,8 @@ export const planOf = (id: HeistId): string[] => PLANS[id];
 
 // ---------- Outside ----------
 export interface Site { id: HeistId; block: string; front: Pt; side: Pt; car: Pt }
-/** The cells come out at the police station, wherever the city put it: filled in by the world. */
-const STATION: Site = { id: 'prison', block: 'Police headquarters', front: { x: 35, z: 26 }, side: { x: 35, z: 26 }, car: { x: 44, z: 30 } };
+/** Comes out by the prison gate, on the county road: filled in by the world. */
+const STATION: Site = { id: 'prison', block: 'Greywater', front: { x: 35, z: 26 }, side: { x: 35, z: 26 }, car: { x: 44, z: 30 } };
 export const SITES: Record<HeistId, Site> = { prison: STATION, ...Object.fromEntries(HEISTS.map((h, i) => {
   const c = HEIST_CELLS[i], z = c.z1 + 1.2;
   return [h.id, { id: h.id, block: c.name, front: { x: c.cx, z }, side: { x: c.cx + 13, z }, car: { x: c.cx + 19, z: c.z1 + 3.9 } }];

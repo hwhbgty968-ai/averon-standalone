@@ -132,6 +132,7 @@ export interface OwnedBusiness {
   pricingTier: PricingTier;
   staffMorale: number;
   autoRestock: boolean;
+  co?: import('./company').Company;
 }
 
 export interface HiredEmployee {
@@ -196,6 +197,9 @@ export interface LifeState {
   noBail?: boolean; // sentenced for a killing
   fledStop?: boolean; // drove away from a traffic stop: plate is known
   crime?: import('./crime').CrimeSave;
+  bonds?: import('./bonds').BondSave; // what people think of you
+  prison?: import('./prison').PrisonSave; // the sentence you are serving
+  strength?: number; // 0-100, from the gym
   arrests?: number;
   carHealth?: number; // 0-100, default 100
   insured?: boolean; // AVERON Mutual cover
@@ -216,6 +220,7 @@ export interface LifeState {
   lastIncident?: string;
   port?: import('./port').PortSave;
   story?: import('./stories').StorySave;
+  board?: import('./company').Board;
   shady?: import('./shady').ShadySave;
   fly?: import('./outlands').FlySave;
   heist?: import('./heist').HeistSave;
@@ -290,6 +295,9 @@ export interface BusinessEvalResult {
   overheadPerSec: number;
   wagesPerSec: number;
   taxPerSec: number;
+  contractPerSec: number;
+  loanPerSec: number;
+  investorPerSec: number;
   totalExpensesPerSec: number;
   netProfitPerSec: number;
 }

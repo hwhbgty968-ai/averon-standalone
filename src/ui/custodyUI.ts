@@ -1,11 +1,13 @@
 import { playSfx } from '../systems/audio';
 import {
-  BREAKS, CAUGHT_EXTRA, COUNT_IN, DOORS, NEW_NAME, PAROLE_PASS, boardDue, boardScore,
+  BOARD_MIN, BREAKS, COUNT_IN, DOORS, NEW_NAME, PAROLE_PASS, boardDue, boardScore,
   type BoardAnswer, type BreakDef, type LawEvent,
 } from '../systems/custody';
 import type { GameStore } from '../systems/gameStore';
 import { newPlan, type HeistSim, type Plan } from '../systems/heist';
 import { PROOFS, chargeList, evidence, type Proof } from '../systems/justice';
+import { GREYWATER } from '../systems/outlands';
+import { inDays } from '../systems/prison';
 import type { CityWorld } from '../world/cityWorld';
 import type { MissionHud } from '../world/crimeWorld';
 import type { SceneHost, SceneNode } from './justiceFlow';
@@ -43,10 +45,9 @@ export class CustodyUI {
     };
 
     if (this.left > 0) {
-      make('law-top', `<b>${clock(this.left)}</b><span>left to serve</span>`);
-      make('law-note', l.heard ? 'The parole board has seen you.' : l.full >= 60 ? `The parole board sits half way, at ${clock(Math.floor(l.full / 2))} left. They like people who work.` : 'Too short for the parole board to bother with.');
-      row('Work in the laundry', 'A tenth off what is left, and a better word with the board.', l.worked ? 'Done' : 'Take a shift', l.worked ? null : () => st.prisonWork(), true);
-      make('law-head', '<h4>The other way out</h4><p>Get out and you are a fugitive until you buy a new name. Get caught and it is another minute on top. Anything police took from you is on the shelves in the evidence room.</p>');
+      make('law-top', `<b>${inDays(this.left)}</b><span>left to serve in Greywater</span>`);
+      make('law-note', l.heard ? 'The parole board has seen you.' : l.full >= BOARD_MIN ? `The parole board sits half way, with ${inDays(l.full / 2)} left. They like people who ${l.worked ? 'work, and you have' : 'turn up for work when the bell goes'}.` : 'Too short for the parole board to bother with.');
+      make('law-head', '<h4>The other way out</h4><p>Get out and you are a fugitive until you buy a new name. Get caught and it is two more days, in maximum security. Anything police took from you is on the shelves in the evidence room.</p>');
       for (const k of BREAKS) {
         const no = k.id === 'shim' ? (st.bag.items.shim ? '' : 'No shim') : st.crime.rep < k.rep ? `Needs ${k.rep} respect` : '';
         row(`${k.name} <em>${k.who}</em>`, k.text, no || (k.price ? money(k.price) : 'Go'), no ? null : () => this.go(k));
@@ -68,7 +69,7 @@ export class CustodyUI {
     if (l.fugitive) {
       make('law-top', '<b>Wanted</b><span>You walked out of a cell. People will recognise you, less often in a mask</span>');
       strength();
-      make('law-note', `Silas sells new names for ${money(NEW_NAME)}, down in the Undercroft. ${clock(l.owed)} is still waiting for you if they catch you first.`);
+      make('law-note', `Silas sells new names for ${money(NEW_NAME)}, down in the Undercroft. The rest of your sentence (${inDays(l.owed)}) is still waiting for you if they catch you first.`);
       return;
     }
     if (l.parole > 0) make('law-top', `<b>${clock(l.parole)}</b><span>left on licence. Get arrested and you serve the rest</span>`);
@@ -96,7 +97,7 @@ export class CustodyUI {
     else if (e === 'warn') st.toast('Bail conditions', this.law.bail!.unarmed && w.guns.gun ? 'You promised not to carry. Put it away.' : 'You promised to be indoors by now. Get inside.', 'warning');
     else if (e === 'missed') { st.breakBail('You did not turn up.'); w.crime.commit('warrant', true); }
     else if (e === 'breached') { st.breakBail('You broke the conditions.'); w.crime.commit('warrant', true); }
-    else if (e === 'count') { playSfx('siren'); st.toast('One short', 'They have counted heads at the station. Everybody is looking for you now.', 'error'); w.crime.commit('warrant', true); }
+    else if (e === 'count') { playSfx('siren'); st.toast('One short', 'They have counted heads at Greywater. Everybody is looking for you now.', 'error'); w.crime.commit('warrant', true); }
     else if (e === 'spotted') { st.toast('Recognised', 'Somebody knows your face from the news.', 'error'); w.crime.commit('warrant', true); }
     else if (e === 'licence') st.toast('Licence over', 'You have served the last of it. Nobody is waiting for you to slip.', 'success');
   }
@@ -134,7 +135,7 @@ export class CustodyUI {
       { label: 'I start by apologising to some people.', pick: pick('sorry', end) },
       { label: 'Whatever I like.', danger: true, pick: pick('system', end) },
     ]);
-    say(`Sit down. You have served half of your sentence${l.worked ? ', and the laundry speaks well of you' : ''}. Tell us how you ended up here.`, [
+    say(`Sit down. You have served half of your sentence${l.worked ? ', and the workshop speaks well of you' : ''}. Tell us how you ended up here.`, [
       { label: 'I hurt people, and I have thought about it every night.', pick: pick('sorry', second) },
       { label: 'I got lazy and took a short cut. I have a better plan now.', pick: pick('plan', second) },
       { label: 'The police had it in for me.', danger: true, pick: pick('system', second) },
@@ -157,7 +158,7 @@ export class CustodyUI {
   /** Reached a door to the street. */
   out(by: 'front' | 'side', sim: HeistSim): void {
     const st = this.store, w = this.world, loud = sim.alarm, mine = sim.loot.some((l) => l.kind === 'locker' && l.taken), car = !!sim.plan.crew.driver;
-    if (car) w.parkGetaway(w.stationDoor().x + 9, w.stationDoor().z + 3.4, 'Skid\'s car');
+    if (car) w.parkGetaway(GREYWATER.gate.x + 14, GREYWATER.gate.z + 5, 'Skid\'s car');
     w.leaveHeist('prison', by, () => {
       st.escaped(mine, sim.haul, loud ? 0 : COUNT_IN);
       st.toast(loud ? 'Out!' : 'Out, and nobody knows', `${loud ? 'Every car in the city is on its way.' : 'They count heads in about a minute. Be a long way off by then.'}${car ? ' Skid left a car just along the road.' : ''}`, loud ? 'warning' : 'success');
@@ -168,7 +169,7 @@ export class CustodyUI {
   caught(): void {
     this.world.heist.end();
     this.store.recaught();
-    this.store.toast('Back inside', `That is another ${CAUGHT_EXTRA} seconds. The other prisoners were impressed, briefly.`, 'error');
+    this.store.toast('Back inside', 'That is two more days, in maximum security. The other prisoners were impressed, briefly.', 'error');
     this.world.sendToJail();
   }
 }

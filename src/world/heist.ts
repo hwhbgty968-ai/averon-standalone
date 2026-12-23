@@ -10,6 +10,7 @@ import { falloff } from '../systems/inventory';
 import { buildHuman, fist, type Human, type Uniform } from './humans';
 import type { InteriorDef } from './interiors';
 import type { LightSource } from './lightPool';
+import { Solids } from './solids';
 
 const H = 4.2;
 const M = (color: string, rough = 0.7, metal = 0.05, glow?: string, k = 1): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, emissive: glow ?? '#000000', emissiveIntensity: glow ? k : 0 });
@@ -513,11 +514,13 @@ export class HeistWorld {
       h.group.position.set(f.x, 0.02, f.z); h.group.rotation.y = f.yaw; group.add(h.group);
       return { h, staff: f.staff, yaw: f.yaw, phase: i * 1.7 };
     });
+    const solids = new Solids();
+    solids.box(origin.x, origin.z, W + 4, D + 4, -0.2, 0);
     const d: InteriorDef = {
       id: `heist:${id}`, name: def.name, kind: 'heist', group, origin,
       bounds: { minX: origin.x - W / 2 + 1, maxX: origin.x + W / 2 - 1, minZ: origin.z - D / 2 + 1, maxZ: origin.z + D / 2 - 1 },
       spawn: new THREE.Vector3(origin.x + e0.x, 0.02, origin.z + e0.z), exitPos: new THREE.Vector3(origin.x + e0.x, 0.02, origin.z + e0.z),
-      colliders, npcs: [], spots: [], hemi: 0.8, music: null, cast: [],
+      colliders, solids, npcs: [], spots: [], hemi: 0.8, music: null, cast: [],
     };
     return { def: d, level: lv, lights, base: lights.map((l) => l.intensity), loot, doors, cams, lasers, power, guards, cones, folk, marks, panels };
   }
@@ -575,8 +578,10 @@ export class HeistWorld {
   }
 
   private wall(b: THREE.Box3, on: boolean): void {
-    const l = this.host.colliders, i = l.indexOf(b);
-    if (on && i < 0) l.push(b); else if (!on && i >= 0) l.splice(i, 1);
+    for (const l of [this.host.colliders, ...(this.cur ? [this.cur.def.colliders] : [])]) { // the city's list, and the room's own
+      const i = l.indexOf(b);
+      if (on && i < 0) l.push(b); else if (!on && i >= 0) l.splice(i, 1);
+    }
   }
 
   // ---------- What the player can do ----------
