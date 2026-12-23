@@ -25,7 +25,7 @@ export interface CrimeHost {
   police: () => { group: THREE.Group; lights: THREE.MeshBasicMaterial[] };
   key: (code: string) => boolean;
   /** Pull a background pedestrian out of the crowd so they can react. */
-  takePerson: (x: number, z: number, r: number) => { x: number; z: number; ry: number } | null;
+  takePerson: (x: number, z: number, r: number) => { x: number; z: number; ry: number; idx?: number; wear?: Uniform } | null;
   witnesses: (x: number, z: number, r: number) => number;
   panic: (x: number, z: number, r: number) => void;
   marker: (p: { x: number; z: number; label: string } | null) => void;
@@ -69,6 +69,8 @@ export interface Fighter {
   /** Has your wallet: how much was in it. Catching a thief is not a crime. */
   loot: number;
   home: number; // index of the police car they came from
+  /** Somebody in particular, not one of the crowd: never reused for anyone else. */
+  one?: boolean;
 }
 
 interface CopCar {
@@ -361,17 +363,17 @@ export class CrimeWorld {
   }
 
   // ---------- People ----------
-  spawn(role: Role, x: number, z: number, mood: Mood, hp: number, idx = Math.floor(Math.random() * 60)): Fighter {
+  spawn(role: Role, x: number, z: number, mood: Mood, hp: number, idx = Math.floor(Math.random() * 60), wear?: Uniform): Fighter {
     if (role !== 'civ' && idx % 6 === 4) idx++; // that body carries a shopping bag
-    let f = this.pool.find((q) => q.role === role);
+    let f = wear ? undefined : this.pool.find((q) => q.role === role);
     if (f) this.pool.splice(this.pool.indexOf(f), 1);
     else {
-      const uni = role === 'cop' ? COP : role === 'thug' ? { jacket: ['#26262b', '#3b1f1f', '#20302a'][idx % 3], pants: '#1b1d22' } : undefined;
+      const uni = wear ?? (role === 'cop' ? COP : role === 'thug' ? { jacket: ['#26262b', '#3b1f1f', '#20302a'][idx % 3], pants: '#1b1d22' } : undefined);
       const h = buildHuman(idx, false, uni);
       this.host.scene.add(h.group);
       f = { h, role, mood, x, z, yaw: 0, hp, t: 0, swing: 0, stagger: 0, atk: 0, phase: Math.random() * 6, vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, gun: null, loot: 0 };
     }
-    Object.assign(f, { mood, x, z, hp, t: 0, swing: 0, stagger: 0, atk: 0.8 + Math.random(), vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, loot: 0 });
+    Object.assign(f, { mood, x, z, one: !!wear, hp, t: 0, swing: 0, stagger: 0, atk: 0.8 + Math.random(), vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, loot: 0 });
     if (f.gun) f.gun.visible = false;
     f.h.group.visible = true;
     f.h.group.rotation.set(0, f.yaw, 0);
@@ -380,11 +382,15 @@ export class CrimeWorld {
     return f;
   }
 
+  /** An officer on foot within r metres. */
+  officers(x: number, z: number, r: number): boolean { return this.fighters.some((f) => f.role === 'cop' && f.mood !== 'down' && Math.hypot(f.x - x, f.z - z) < r); }
+
   private drop(f: Fighter): void {
     f.h.group.visible = false;
     f.mood = 'gone';
     const i = this.fighters.indexOf(f);
     if (i >= 0) this.fighters.splice(i, 1);
+    if (f.one) { this.host.scene.remove(f.h.group); return; }
     this.pool.push(f);
   }
 
@@ -410,7 +416,7 @@ export class CrimeWorld {
     const p = this.host.player();
     const t = this.host.takePerson(p.x, p.z, r);
     if (!t) return null;
-    const n = this.spawn('civ', t.x, t.z, 'idle', 34);
+    const n = this.spawn('civ', t.x, t.z, 'idle', t.wear ? 55 : 34, t.idx, t.wear);
     n.yaw = t.ry;
     return n;
   }

@@ -634,6 +634,9 @@ export class CityWorld {
     this.solids.collect(this.scene, skip);
     this.shady = new Shady({ // needs to know where the walls are
       scene: this.scene, solids: this.solids,
+      gait: (h, swing) => this.applyGait(h.leftArm, h.rightArm, h.leftLeg, h.rightLeg, swing),
+      say: (who, text) => { if (!this.chatterOut && !this.interiorId) this.chatterOut = { who, text }; },
+      police: (x, z, r) => this.policeNear(x, z, r),
       addLamp: (x, y, z, color, power, range) => { const l = new THREE.PointLight(color, power, range, 1.4); l.position.set(x, y, z); this.scene.add(l); this.nightLights.push(l); },
     });
     skip.add(this.shady.root);
@@ -2152,6 +2155,11 @@ export class CityWorld {
     return best;
   }
 
+  /** A police car or officer close enough to worry people. */
+  private policeNear(x: number, z: number, r: number): boolean {
+    return !!this.crime && (this.crime.cars.some((c) => Math.hypot(c.x - x, c.z - z) < r) || this.crime.officers(x, z, r));
+  }
+
   private crowdNear(x: number, z: number, r: number): number {
     let n = this.street.countPeople(x, z, r);
     for (const w of this.walkers) if (!w.away && Math.hypot(w.pos.x - x, w.pos.z - z) < r) n++;
@@ -2180,6 +2188,8 @@ export class CityWorld {
       police: () => this.makePoliceModel(),
       key: (c) => this.keys.has(c),
       takePerson: (x, z, r) => {
+        const d = this.shady.taken(x, z, r);
+        if (d) { this.onShadyHit?.(d.spec.id); return { x: d.x, z: d.z, ry: d.yaw, idx: d.spec.idx, wear: { jacket: d.spec.jacket, pants: d.spec.pants, hat: d.spec.hat } }; }
         const t = this.street.takePerson(x, z, r);
         if (t) return t;
         let best: WalkerAgent | null = null;
@@ -3278,6 +3288,7 @@ export class CityWorld {
   // ---------- Afloat ----------
   port!: Port;
   shady!: Shady;
+  onShadyHit?: (id: string) => void;
   out!: Outlands;
   air!: Flight;
   /** Where the main story wants you next, if it is a place and not a person. */

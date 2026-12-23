@@ -9,6 +9,7 @@ import { STOCKS } from './catalogs';
 import type { CrimeSave } from './crime';
 import type { GameStore } from './gameStore';
 import { giveMomentum } from './civics';
+import { VOUCHES, deed, isCorner, known, newWord, vouch, type Deed, type Word } from './street';
 import { chance, courtTime, finishGym, finishWork, inDays, newPrison, tickPrison, toMax, winFight, DAY, type Bout, type JailEvent, type PrisonSave, type Way, hours } from './prison';
 import { DEBT, DEBT_SEC, INFLUENCE, POT, POT_REST, TALES, TIERS, WAYS, nextTale, ready, tier, type InfluenceId, type Tale } from './society';
 import { played } from './stories';
@@ -39,21 +40,22 @@ export class Underground {
     return { name: nameOf(p, b), text: q ? q.ask : idleLine(p, b), say: q ? q.say.map((x) => x[0]) : [], v: b.v };
   }
   reply(id: string, pick: number): { text: string; gift: Earned | null } {
-    const text = answer(this.bonds, id, pick, this.now), gift = earn(this.bonds, id);
+    const was = bondOf(this.bonds, id).v, text = answer(this.bonds, id, pick, this.now), gift = earn(this.bonds, id), now = bondOf(this.bonds, id).v;
     if (gift) this.give(id, gift);
+    if (now !== was) this.street(id, now > was ? 'talk' : 'cold');
     this.done();
     return { text, gift };
   }
   private give(id: string, g: Earned): void {
     const c = this.c;
     if (g.gives === 'whisper' && !c.whispers.includes(id)) { c.whispers.push(id); if (c.inside) this.addStanding(3); }
-    if (g.gives === 'phone') this.meetContact();
+    if (g.gives === 'phone') this.vouchFor(id);
     if (g.gives === 'cartel') c.cartel = true;
     if (g.gives === 'guard') this.prison.conduct = Math.min(100, this.prison.conduct + 25);
     if (g.gives === 'recruit') {
       const f = FRIENDS[id];
       if (f && !c.crew.some((m) => m.soul === id)) c.crew.push({ id: `f_${id}`, name: f.name, skill: f.skill, loyalty: 78, perk: f.perk, soul: id });
-      this.meetContact(true);
+      this.vouchFor(id, true);
       this.s.toast(`${f?.name ?? 'They'} would work for you`, 'They are on your books, and in your corner.', 'success');
     }
   }
@@ -62,11 +64,27 @@ export class Underground {
 
   // ---------------------------------------------------------------- First contact
 
+  get word(): Word { return (this.c.word ??= newWord()); }
+  /** Something you did that people on corners will hear about. */
+  street(id: string, what: Deed): void {
+    if (deed(this.word, id, what)) this.vouched(id);
+    this.s.save();
+  }
+  private vouchFor(id: string, quiet = false): void { if (vouch(this.word, id)) this.vouched(id, quiet); }
+  /** Told to you face to face the next time you speak. */
+  vouchLine: string | null = null;
+  private vouched(id: string, quiet = false): void {
+    if (this.c.contact) return;
+    if (isCorner(id)) this.vouchLine = VOUCHES[id];
+    if (known(this.word)) { this.meetContact(quiet && !isCorner(id)); return; }
+    if (!quiet || isCorner(id)) this.s.toast('Somebody vouched for you', 'One name is a rumour. Two is a reference. Someone else out there would have to say the same.', 'success');
+  }
+
   /** The other side of the city notices you. Until then nothing in the menus mentions it. */
   meetContact(quiet = false): void {
     if (this.c.contact) return;
     this.c.contact = true;
-    if (!quiet) this.s.toast('A phone that is not yours', 'It is ringing in your pocket. "I heard about you," says a voice. "I have work, if you have nerve." There is a new entry in your menu.', 'success');
+    if (!quiet) this.s.toast('A phone that is not yours', 'It is ringing in your pocket. "Two people answered for you," says a voice. "Nobody gets two. I have work, if you have nerve." There is a new entry in your menu.', 'success');
     this.done();
   }
 
@@ -287,7 +305,6 @@ export class Underground {
     l.jailSec = sec;
     l.prison = newPrison(max);
     l.lawyerUsed = false;
-    if (!c.contact) { c.contact = true; this.s.toast('People talk in here', 'By the time you get out, some of them will know your name. There is a new entry in your menu.', 'info'); }
     return sec;
   }
   convictFor(sec: number, killing: boolean): number { return this.lockUp(courtTime(sec), killing); }

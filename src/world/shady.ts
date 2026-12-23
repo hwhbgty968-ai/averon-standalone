@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ALLEYS, SHADY, around, type ShadyPerson } from '../systems/shady';
+import { PATTER, PITCH, SCATTER } from '../systems/street';
 import { Kit } from './boats';
 import { buildHuman, fist, type Human } from './humans';
 import type { Solids } from './solids';
@@ -9,16 +10,31 @@ export interface ShadyHost {
   scene: THREE.Scene;
   solids: Solids;
   addLamp: (x: number, y: number, z: number, color: string, power: number, range: number) => void;
+  gait: (h: Human, swing: number) => void;
+  say: (who: string, text: string) => void;
+  /** Is there a police officer or police car within r metres? */
+  police: (x: number, z: number, r: number) => boolean;
 }
-interface Figure { spec: ShadyPerson; h: Human | null; yaw: number; y: number; on: boolean }
+/** post: standing about. walk: stretching their legs. deal: with a customer. run: police. hide: gone for a while. */
+type Doing = 'post' | 'walk' | 'deal' | 'run' | 'hide';
+interface Figure { spec: ShadyPerson; h: Human | null; yaw: number; y: number; on: boolean; x: number; z: number; tx: number; tz: number; doing: Doing; t: number; stuck: number; next: number; pitched: number; habit: number }
+interface Buyer { h: Human; f: Figure; x: number; z: number; yaw: number; y: number; state: 'come' | 'deal' | 'go'; t: number; from: [number, number]; pair: [string, string]; said: number; stuck: number }
 
 const TAGS = ['NO GODS NO RENT', 'THE LION EATS LAST', 'SEAT 14', 'WHO TURNED OFF THE LIGHT', 'KESTREL FLIES', 'EAT THE ASX'];
 const low = (m: THREE.Object3D, r: number): void => { const l = m.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x = r; };
 
+/** Two hands meeting: what changes hands does so between one and three seconds in. */
+function give(h: Human, t: number): void {
+  const k = Math.max(0, Math.min(1, Math.min(t - 1, 3.6 - t) * 2.4));
+  h.rightArm.rotation.x = 0.1 - k * 0.75;
+  low(h.rightArm, -0.6 - k * 0.15);
+  fist(h.rightArm, 0.8 - k * 0.4);
+}
+
 /** Back alleys and the people who prefer them. */
 export class Shady {
   readonly root = new THREE.Group();
-  private folk: Figure[] = SHADY.map((spec) => ({ spec, h: null, yaw: spec.yaw, y: 0, on: false }));
+  private folk: Figure[] = SHADY.map((spec) => ({ spec, h: null, yaw: spec.yaw, y: 0, on: false, x: spec.x, z: spec.z, tx: spec.x, tz: spec.z, doing: 'post' as Doing, t: 0, stuck: 0, next: 5 + (spec.idx % 7), pitched: 0, habit: 0 }));
   private fires: { m: THREE.Mesh; x: number; z: number }[] = [];
   private lamps: { m: THREE.MeshBasicMaterial; seed: number }[] = [];
   private time = 0;
@@ -143,39 +159,161 @@ export class Shady {
 
   person(x: number, z: number, r = 2.6): ShadyPerson | null {
     let best: ShadyPerson | null = null;
-    for (const f of this.folk) if (f.on) { const d = Math.hypot(f.spec.x - x, f.spec.z - z); if (d < r) { r = d; best = f.spec; } }
+    for (const f of this.folk) if (f.on) { const d = Math.hypot(f.x - x, f.z - z); if (d < r && f.doing !== 'run' && f.doing !== 'hide') { r = d; best = f.spec; } }
     return best;
+  }
+
+  private buyers: Buyer[] = [];
+  private spare: Human[] = [];
+  /** Set when a dealer has to run from the police while you are close enough to have warned them. */
+  spooked: string | null = null;
+
+  /** Doing business this second. */
+  busy(id: string): boolean { return this.buyers.some((b) => b.f.spec.id === id && b.state === 'deal'); }
+  /** Is somebody watching this corner whom the dealer has not noticed? */
+  watched(id: string): boolean { const f = this.folk.find((q) => q.spec.id === id); return !!f && f.on && f.doing !== 'run' && this.host.police(f.x, f.z, 55); }
+  /** They leave, fast, and stay away for a bit. */
+  scatter(id: string): void { const f = this.folk.find((q) => q.spec.id === id); if (f) this.bolt(f); }
+  /** Somebody in the way of a fist: takes them off the corner and hands them over. */
+  taken(x: number, z: number, r: number): { spec: ShadyPerson; x: number; z: number; yaw: number } | null {
+    const p = this.person(x, z, r), f = p && this.folk.find((q) => q.spec === p);
+    if (!f?.h) return null;
+    f.h.group.visible = false; f.doing = 'hide'; f.t = 150;
+    for (const b of this.buyers) if (b.f === f) this.leave(b);
+    return { spec: p!, x: f.x, z: f.z, yaw: f.yaw };
+  }
+
+  private bolt(f: Figure): void {
+    if (f.doing === 'run' || f.doing === 'hide') return;
+    f.doing = 'run'; f.t = 0; f.stuck = 0;
+    const a = ALLEYS.find((q) => Math.hypot(q.x - f.spec.x, q.z - f.spec.z) < 14), away = this.host.police(f.x, f.z + 24, 30) ? -1 : 1;
+    f.tx = a ? a.x : f.spec.x - 24; f.tz = a ? a.z + away * 26 : f.spec.z + away * 18;
+    for (const b of this.buyers) if (b.f === f) this.leave(b);
+  }
+  private leave(b: Buyer): void { b.state = 'go'; b.t = 0; b.stuck = 0; }
+
+  /** One step towards somewhere, sliding along whatever is in the way. True once there. */
+  private step(q: { x: number; z: number; yaw: number; stuck: number }, tx: number, tz: number, v: number, dt: number): boolean {
+    const dx = tx - q.x, dz = tz - q.z, d = Math.hypot(dx, dz);
+    if (d < 0.25) return true;
+    const clear = (x: number, z: number): boolean => !this.host.solids.blocked(x, z, 0.28, 0.35, 1.6, 1);
+    const want = Math.atan2(dx, dz), s = Math.min(d, v * dt);
+    for (const off of [0, 0.7, -0.7, 1.35, -1.35]) {
+      const x = q.x + Math.sin(want + off) * s, z = q.z + Math.cos(want + off) * s;
+      if (!clear(x, z) && clear(q.x, q.z)) continue;
+      q.x = x; q.z = z;
+      q.stuck = off ? q.stuck + dt : Math.max(0, q.stuck - dt);
+      const y = want + off * 0.6;
+      q.yaw += Math.atan2(Math.sin(y - q.yaw), Math.cos(y - q.yaw)) * Math.min(1, dt * 7);
+      return false;
+    }
+    q.stuck += dt;
+    return false;
+  }
+
+  private customer(f: Figure): void {
+    const a = ALLEYS.find((q) => Math.hypot(q.x - f.spec.x, q.z - f.spec.z) < 14), s = Math.random() < 0.5 ? -1 : 1;
+    const from: [number, number] = a ? [a.x + (Math.random() - 0.5) * 2, a.z + s * 17] : [f.x + 16 * s, f.z + 6];
+    if (this.host.solids.blocked(from[0], from[1], 0.35, 0.35, 1.6, 1)) { f.next = 4; return; }
+    const h = this.spare.pop() ?? buildHuman(3 + Math.floor(Math.random() * 50), false);
+    if (!h.group.parent) this.root.add(h.group);
+    h.group.visible = true;
+    this.buyers.push({ h, f, x: from[0], z: from[1], yaw: 0, y: this.host.solids.floorAt(from[0], from[1], 0.8) ?? 0, state: 'come', t: 0, from, pair: PATTER[Math.floor(Math.random() * PATTER.length)], said: 0, stuck: 0 });
+  }
+
+  private stepBuyer(b: Buyer, dt: number, near: number): void {
+    const f = b.f, h = b.h;
+    b.t += dt;
+    if (b.state === 'deal') {
+      const want = Math.atan2(f.x - b.x, f.z - b.z);
+      b.yaw += Math.atan2(Math.sin(want - b.yaw), Math.cos(want - b.yaw)) * Math.min(1, dt * 6);
+      if (near < 11 && b.said === 0 && b.t > 0.4) { b.said = 1; this.host.say('Customer', b.pair[0]); }
+      if (near < 11 && b.said === 1 && b.t > 2.8) { b.said = 2; this.host.say(f.spec.name, b.pair[1]); }
+      this.host.gait(h, 0);
+      give(h, b.t); // both hands meet in the middle, below the belt, quickly
+      if (b.t > 5.4) { this.leave(b); f.doing = 'post'; f.t = 0; }
+    } else {
+      const to: [number, number] = b.state === 'come' ? [f.x + Math.sin(f.yaw) * 0.95, f.z + Math.cos(f.yaw) * 0.95] : b.from;
+      const there = this.step(b, to[0], to[1], b.state === 'go' ? 2 : 1.5, dt);
+      this.host.gait(h, Math.sin(this.time * 7 + b.from[0]) * 0.36);
+      if (b.state === 'come' && (there || Math.hypot(f.x - b.x, f.z - b.z) < 1.15)) { b.state = 'deal'; b.t = 0; f.doing = 'deal'; f.t = 0; }
+      else if ((b.state === 'go' && there) || b.stuck > 4 || b.t > 45) {
+        if (b.state === 'come') { this.leave(b); return; }
+        h.group.visible = false; this.spare.push(h); this.buyers.splice(this.buyers.indexOf(b), 1);
+        if (f.doing === 'deal') f.doing = 'post';
+        return;
+      }
+    }
+    h.group.position.set(b.x, b.y, b.z);
+    h.group.rotation.y = b.yaw;
   }
 
   /** `hot` means the police are after you: nobody here wants to be near that. */
   update(dt: number, cam: THREE.Vector3, px: number, pz: number, hour: number, night: number, hot: boolean): void {
     this.time += dt;
     for (const f of this.folk) {
-      const p = f.spec, d = Math.hypot(p.x - cam.x, p.z - cam.z);
-      f.on = !hot && around(p, hour) && !this.away(p.id);
+      const p = f.spec, d = Math.hypot(f.x - cam.x, f.z - cam.z), near = Math.hypot(px - f.x, pz - f.z), sells = p.role === 'dealer';
+      f.on = around(p, hour) && !this.away(p.id);
+      if (f.doing === 'hide') { f.t -= dt; if (f.t <= 0 && !hot) { f.doing = 'post'; f.t = 0; f.x = p.x; f.z = p.z; f.yaw = p.yaw; } f.on = false; if (f.h) f.h.group.visible = false; continue; }
       if (d > 85) { if (f.h) f.h.group.visible = false; continue; }
       if (!f.on) {
         if (f.h && d > 30) f.h.group.visible = false; // do not blink out while somebody is looking
         if (!f.h?.group.visible) continue;
       } else if (!f.h) {
         f.h = buildHuman(p.idx, false, { jacket: p.jacket, pants: p.pants, hat: p.hat });
-        f.y = this.host.solids.floorAt(p.x, p.z, 0.8) ?? 0;
-        f.h.group.position.set(p.x, f.y, p.z);
         this.root.add(f.h.group);
       } else f.h.group.visible = true;
-      const h = f.h!, dx = px - p.x, dz = pz - p.z, near = Math.hypot(dx, dz);
+      const h = f.h!, dx = px - f.x, dz = pz - f.z;
+      f.t += dt;
+      f.pitched = Math.max(0, f.pitched - dt);
+      // Police, or you with the police behind you
+      if (f.doing !== 'run' && p.role !== 'cups' && ((hot && near < 40) || this.host.police(f.x, f.z, 17))) {
+        if (near < 30) { this.host.say(p.name, SCATTER[p.idx % SCATTER.length]); if (!hot && sells) this.spooked = p.id; }
+        this.bolt(f);
+      }
+      let swing = 0;
+      if (f.doing === 'run') {
+        const there = this.step(f, f.tx, f.tz, 4.6, dt);
+        swing = Math.sin(this.time * 11 + p.idx) * 0.75;
+        if (there || f.stuck > 1.5 || f.t > 9) { if (near > 9 || f.t > 12) { f.doing = 'hide'; f.t = 45 + (p.idx % 30); h.group.visible = false; } }
+      } else if (f.doing === 'walk') {
+        if (near < 3.4) f.doing = 'post';
+        else {
+          swing = Math.sin(this.time * 5.4 + p.idx) * 0.3;
+          if (this.step(f, f.tx, f.tz, 1.05, dt) || f.stuck > 1.2) { f.doing = 'post'; f.t = 0; f.stuck = 0; }
+        }
+      }
+      if (f.doing === 'post' && f.on) {
+        f.next -= dt;
+        if (sells && f.next <= 0 && near > 3.2 && d < 60 && !this.buyers.some((b) => b.f === f)) { f.next = 16 + Math.random() * 22; this.customer(f); }
+        else if ((sells || p.role === 'lurker') && f.t > 9 + (p.idx % 6) && near > 5 && p.id !== 'l2' && !this.buyers.some((b) => b.f === f && b.state === 'come')) {
+          const a = ALLEYS.find((q) => Math.hypot(q.x - p.x, q.z - p.z) < 14), far = Math.hypot(f.x - p.x, f.z - p.z) > 1;
+          f.tx = far ? p.x : p.x + (a ? 0 : (Math.random() - 0.5) * 7); f.tz = far ? p.z : p.z + (Math.random() < 0.5 ? -1 : 1) * (2.5 + Math.random() * 3.5);
+          f.doing = 'walk'; f.t = 0; f.stuck = 0;
+        }
+        const pitch = PITCH[p.id];
+        if (pitch && near < 6 && near > 2 && !f.pitched) { f.pitched = 70; this.host.say(p.name, pitch[Math.floor(Math.random() * pitch.length)]); }
+      }
+      f.y = this.host.solids.floorAt(f.x, f.z, 0.8) ?? f.y;
+      h.group.position.set(f.x, f.y, f.z);
+      if (swing) { this.host.gait(h, swing); h.group.rotation.y = f.yaw; continue; }
       // They notice you before you notice them
+      const buyer = this.buyers.find((b) => b.f === f && b.state === 'deal');
       const glance = Math.sin(this.time * 0.35 + p.idx) > 0.55 ? Math.sin(this.time * 0.9 + p.idx) * 0.9 : 0;
-      const want = near < 7 ? Math.atan2(dx, dz) : p.yaw + glance;
+      const want = buyer ? Math.atan2(buyer.x - f.x, buyer.z - f.z) : near < 7 ? Math.atan2(dx, dz) : p.yaw + glance;
       f.yaw += Math.atan2(Math.sin(want - f.yaw), Math.cos(want - f.yaw)) * Math.min(1, dt * 2.6);
       h.group.rotation.y = f.yaw;
-      const b = Math.sin(this.time * 1.2 + p.idx) * 0.03;
+      this.host.gait(h, 0);
+      const b = Math.sin(this.time * 1.2 + p.idx) * 0.03, phone = sells && !buyer && near > 4 && Math.sin(this.time * 0.21 + p.idx * 2) > 0.35;
       if (p.id === 'l2' && near > 4) for (const a of [h.leftArm, h.rightArm]) { a.rotation.x = -0.95 + b; low(a, -0.35); } // warming their hands
       else if (p.role === 'cups') { h.leftArm.rotation.x = -0.6 + Math.sin(this.time * 3) * 0.13; h.rightArm.rotation.x = -0.6 - Math.sin(this.time * 3) * 0.13; low(h.leftArm, -0.7); low(h.rightArm, -0.7); }
       else for (const a of [h.leftArm, h.rightArm]) { a.rotation.x = 0.12 + b; low(a, -0.75); fist(a, 0.7); } // hands in pockets
+      if (phone) { h.rightArm.rotation.x = -0.55 + b; low(h.rightArm, -1.7); }
+      if (buyer) give(h, buyer.t);
       h.leftLeg.rotation.x = -0.06;
       h.rightLeg.rotation.x = 0.05;
     }
+    for (const b of [...this.buyers]) this.stepBuyer(b, dt, Math.hypot(px - b.x, pz - b.z));
     for (const [i, f] of this.fires.entries()) {
       f.m.visible = night > 0.08 && Math.hypot(f.x - cam.x, f.z - cam.z) < 160;
       f.m.scale.set(0.85 + Math.sin(this.time * 11 + i) * 0.12, 0.85 + Math.sin(this.time * 17 + i * 2) * 0.22, 0.85 + Math.cos(this.time * 13) * 0.12);
@@ -187,5 +325,5 @@ export class Shady {
     }
   }
 
-  crew(): THREE.Object3D[] { return [...this.folk.flatMap((f) => (f.h ? [f.h.group] : [])), ...this.fires.map((f) => f.m)]; }
+  crew(): THREE.Object3D[] { return [...this.buyers.map((b) => b.h.group), ...this.folk.flatMap((f) => (f.h ? [f.h.group] : [])), ...this.fires.map((f) => f.m)]; }
 }

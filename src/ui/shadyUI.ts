@@ -2,6 +2,7 @@ import { soul } from '../systems/bonds';
 import { playSfx } from '../systems/audio';
 import type { GameStore } from '../systems/gameStore';
 import { CupGame, PLATE_PRICE, SHADY, STUFF, TREATMENT, alleyAt, isDark, muggerWants, type ShadyPerson, type StuffId } from '../systems/shady';
+import { NEED, sent, standing, trustOf } from '../systems/street';
 import type { CityWorld } from '../world/cityWorld';
 import type { SceneNode } from './justiceFlow';
 
@@ -20,6 +21,7 @@ export class ShadyUI {
   constructor(private ui: Host, private store: GameStore, private world: CityWorld) {
     const c = world.crime;
     world.shady.away = (id) => (store.shady.gone[id] ?? 0) > 0;
+    world.onShadyHit = (id) => { store.under.street(id, 'hit'); if (['mouse', 'tick', 'grey', 'lou'].includes(id)) store.toast('Word travels', 'You put your hands on somebody people rely on. Nobody on that street will say your name now.', 'warning'); };
     c.onPickpocket = () => {
       const n = store.pickpocketed();
       if (n) { store.toast('Hey!', `Someone just lifted ${money(n)} from your pocket. Chase them down and knock them over to get it back.`, 'error'); playSfx('whoosh'); }
@@ -38,7 +40,9 @@ export class ShadyUI {
   talk(id: string): void {
     const p = SHADY.find((q) => q.id === id);
     if (!p) return;
-    const hello = p.lines[this.line++ % p.lines.length];
+    if (p.role === 'dealer' && this.world.shady.busy(id)) { this.world.say(p.name, 'Wait your turn. I am with someone.'); return; }
+    const hello = p.lines[this.line++ % p.lines.length], told = this.store.under.vouchLine;
+    if (told && (p.role === 'dealer' || p.role === 'plates')) { this.store.under.vouchLine = null; return this.say(p.name, told, [{ label: 'Thank you.', pick: () => this.talk(id) }, this.bye('Say nothing. Nod.')], '<div class="un-gift">They have put your name forward</div>'); }
     if (p.role === 'lurker') return soul(p.id) ? this.chat(p.id) : this.say(p.name, hello, [this.bye('Walk on.')]);
     if (p.role === 'dealer') return this.dealer(p, hello);
     if (p.role === 'cups') return this.cups(hello);
@@ -48,10 +52,21 @@ export class ShadyUI {
   private linger(id: string): Choice { return { label: 'Talk for a while.', pick: () => this.chat(id, () => [{ label: 'About business.', pick: () => this.talk(id) }]) }; }
 
   // ---------- Dealers ----------
+  /** What they make of you, and how many names you still need. */
+  private word(id: string): string {
+    const c = this.store.crime, w = this.store.under.word, v = trustOf(w, id);
+    return `<div class="un-mood">${standing(v)}</div>${c.contact ? '' : `<div class="street-word"><i style="width:${Math.max(3, Math.min(100, (v / 45) * 100))}%"></i></div><div class="un-mood">${w.vouched.length} of ${NEED} people have spoken up for you</div>`}`;
+  }
   private dealer(p: ShadyPerson, text: string): void {
     const st = this.store;
+    // Grey does no business with people nobody has sent
+    if (p.id === 'grey' && !st.crime.contact && !sent(st.under.word) && !st.under.word.vouched.includes('grey')) {
+      this.say('Grey', 'Who sent you? Nobody? Then nobody is who I sell to. There is a kid called Mouse by the park, and a nervous one in Tanner Passage. If one of them will say your name out loud, come back.', [this.linger('grey'), this.bye('Fair enough.')], this.word('grey'));
+      return;
+    }
     const buy = (id: StuffId): Choice => ({ label: `${STUFF[id].name}, ${money(STUFF[id].price)}. ${STUFF[id].blurb}`, pick: () => {
       if (!st.buyStuff(id)) return this.dealer(p, 'Come back with money. Real money, clean or dirty, I do not mind.');
+      st.under.street(p.id, 'bag');
       this.ui.showScene(null);
       this.world.crime.risk(0.22);
     } });
@@ -61,13 +76,18 @@ export class ShadyUI {
         if (!st.startDrop(p.id)) return this.ui.showScene(null);
         this.say(p.name, 'One package. Two alleys. Walk, do not run, and if anybody asks, it is your grandmother\'s cake.', [this.bye('I will be back.')]);
       } },
+      ...(this.world.shady.watched(p.id) ? [{ label: 'Do not look round. There is a police car up the road.', pick: () => {
+        st.under.street(p.id, 'warn');
+        this.say(p.name, 'They do not look round. They thank you without moving their face, and leave in the direction of being somewhere else.', [{ label: 'Go.', pick: () => { this.ui.showScene(null); this.world.shady.scatter(p.id); } }]);
+      } }] : []),
       this.linger(p.id),
       { label: 'Tell the police about them ($150 reward).', pick: () => {
         st.tipOff(p.id);
+        this.world.shady.scatter(p.id);
         this.say('Police tip line', st.shady.tips > 1 ? 'Thank you. Again. People notice who keeps calling, you know. Look after yourself.' : 'Thank you. We will send a car round. You did not give a name, and we did not ask.', [this.bye()]);
       } },
       this.bye('Not interested.'),
-    ]);
+    ], this.word(p.id));
   }
 
   // ---------- The cup game ----------
@@ -132,6 +152,7 @@ export class ShadyUI {
         if (!name) return this.plates('What car? I see no car. Park it on this street and we can talk.');
         if (!this.store.payFor(PLATE_PRICE, 'Number plates')) return this.plates('For free I give you advice: earn some money.');
         this.world.replate(true);
+        this.store.under.street('lou', 'plates');
         this.say('Lou the Plate', `Ninety seconds, four screws. That ${name} has never met you before in its life. If it was on a list, it is not now.`, [this.bye('Pleasure.')]);
       } },
       this.linger('lou'),
