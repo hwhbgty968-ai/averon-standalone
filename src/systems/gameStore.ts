@@ -106,6 +106,8 @@ export interface ActiveJob {
   dirty?: boolean;
   /** Somebody already told the police. */
   hot?: boolean;
+  /** Which dealer asked. */
+  from?: string;
   /** All or nothing: no part pay for half a job. */
   whole?: boolean;
   /** Potholes being filled, one a leg. */
@@ -1995,10 +1997,10 @@ export class GameStore {
     }
     const run = RUNS.find((r) => r.id === j.id);
     if (run || j.dirty || j.whole) {
-      if (frac < 1) { this.toast(j.title, 'Out of time. No delivery, no pay.', 'warning'); this.emit(); return; }
+      if (frac < 1) { if (j.from) this.under.street(j.from, 'late'); this.toast(j.title, 'Out of time. No delivery, no pay.', 'warning'); this.emit(); return; }
       if (run) this.port.runs++;
       if (j.whole) this.fly.runs++;
-      if (j.dirty) { this.life.hustleTimes = [...(this.life.hustleTimes ?? []), Date.now()]; this.addDirty(j.base, j.title); if (j.id === 'drop') this.under.meetContact(); return; }
+      if (j.dirty) { this.life.hustleTimes = [...(this.life.hustleTimes ?? []), Date.now()]; this.addDirty(j.base, j.title); if (j.id === 'drop' && j.from) this.under.street(j.from, 'drop'); return; }
     }
     let gross = j.base * frac * j.fatigue;
     if (j.kind === 'hustle' && j.id === 'express_delivery') gross += 20;
@@ -2251,7 +2253,7 @@ export class GameStore {
     const why = this.canWork();
     if (why) { this.toast('Not now', why, 'warning'); return false; }
     const d = dropRun(dealer === 'grey' ? 'cut' : dealer === 'tick' ? 'west' : ''), tired = Math.max(0.4, 1 - 0.15 * this.getJobCooldownInfo().hustlesRecent);
-    this.job = { kind: 'hustle', id: 'drop', title: 'A favour', site: 'The alleys', legs: d.legs, legIdx: 0, doneLegs: 0, timeLeft: 240, timeTotal: 240, base: Math.round(d.pay * tired), fatigue: tired, holdProg: 0, energy: 5, hunger: 3, dirty: true, hot: d.hot };
+    this.job = { kind: 'hustle', id: 'drop', title: 'A favour', site: 'The alleys', legs: d.legs, legIdx: 0, doneLegs: 0, timeLeft: 240, timeTotal: 240, base: Math.round(d.pay * tired), fatigue: tired, holdProg: 0, energy: 5, hunger: 3, dirty: true, from: dealer, hot: d.hot };
     this.emit();
     return true;
   }
@@ -2259,6 +2261,7 @@ export class GameStore {
   public tipOff(dealer: string): void {
     const s = this.shady;
     s.gone[dealer] = 480;
+    this.under.street(dealer, 'snitch');
     nudge((this.life.bonds ??= {}), dealer, -45);
     if (++s.tips > 1) s.ambushIn = 60 + Math.floor(Math.random() * 120);
     this.gain(150);

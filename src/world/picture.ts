@@ -25,7 +25,8 @@ const VIEW = `
 
 const DEPTH = `
   uniform highp sampler2D tDepth; uniform vec2 uNearFar; varying vec2 vUv;
-  void main(){ float d = texture2D(tDepth, vUv).x; float z = uNearFar.x * uNearFar.y / (uNearFar.y - d * (uNearFar.y - uNearFar.x)); gl_FragColor = vec4(d >= .999999 ? ${FAR}. : z, 0., 0., 1.); }`;
+  // One exact pixel of each four: the middle falls between them, and rounding either way draws stripes on flat ground
+  void main(){ float d = texelFetch(tDepth, min(ivec2(gl_FragCoord.xy) * 2, textureSize(tDepth, 0) - 1), 0).x; float z = uNearFar.x * uNearFar.y / (uNearFar.y - d * (uNearFar.y - uNearFar.x)); gl_FragColor = vec4(d >= .999999 ? ${FAR}. : z, 0., 0., 1.); }`;
 
 const CONTACT = `
   ${VIEW} uniform float uPix; varying vec2 vUv;
@@ -34,7 +35,8 @@ const CONTACT = `
     ivec2 q = ivec2(gl_FragCoord.xy); vec3 p = fetchP(q); float z = -p.z;
     if (z > 95.) { gl_FragColor = vec4(1.); return; }
     vec3 n = normalAt(q, p);
-    float spin = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) * 6.2831853;
+    // Sixteen turns laid out in a 4x4 tile, so averaging one tile afterwards leaves no grain at all
+    int bx = q.x & 3, by = q.y & 3, bz = bx ^ by; float spin = float((bz & 1) * 8 + (by & 1) * 4 + (bz >> 1) * 2 + (by >> 1)) / 16. * 6.2831853;
     float reach = clamp(R * uPix / z, 3., 90.), sum = 0.;
     for (int i = 0; i < 11; i++) {
       float a = (float(i) + .5) / 11., t = a * 6.2831853 * 3. + spin;
@@ -50,8 +52,8 @@ const SOFTEN = `
   uniform sampler2D tAo, tZ; varying vec2 vUv;
   void main(){
     ivec2 q = ivec2(gl_FragCoord.xy), s = textureSize(tZ, 0) - 1; float z = texelFetch(tZ, q, 0).x, sum = 0., w = 0.;
-    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
-      ivec2 k = clamp(q + ivec2(x, y), ivec2(0), s); float g = exp(-float(x * x + y * y) * .16) * max(0., 1. - abs(texelFetch(tZ, k, 0).x - z) / (.12 + z * .02));
+    for (int y = -2; y < 2; y++) for (int x = -2; x < 2; x++) {
+      ivec2 k = clamp(q + ivec2(x, y), ivec2(0), s); float g = max(0., 1. - abs(texelFetch(tZ, k, 0).x - z) / (.12 + z * .02));
       sum += texelFetch(tAo, k, 0).x * g; w += g;
     }
     gl_FragColor = vec4(sum / max(w, .0001), 0., 0., 1.);
