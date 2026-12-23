@@ -420,7 +420,7 @@ function guardTree(ctx: DialogueCtx): DialogueTree {
       speaker: 'Officer Hale',
       text: `You've got ${ctx.jailSec} seconds left on your sentence. Behave and nothing else will be added.`,
       choices: [
-        { label: `Pay bail ($${ctx.bail})`, action: 'bail' },
+        ...(ctx.bail > 0 ? [{ label: `Pay bail ($${ctx.bail})`, action: 'bail' as const }] : []),
         { label: 'Call my lawyer ($900, halves the sentence)', action: 'lawyer_arrest', next: 'start' },
         { label: 'Can I get something to eat?', action: 'meal', next: 'meal' },
         { label: "I'll serve my time.", action: 'close' },

@@ -1,7 +1,10 @@
-import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, HIT_SECONDS, QUIET_PRICE, RIVALS, fenceCut, newCrimeSave, payFor, rankFor, undercroftDoor, undercroftOpen, type ContractId, type CrimeSave, type GunId } from './crime';
+import { CAUGHT_EXTRA, COURT_IN, NEW_NAME, PAROLE_SEC, bondFee, newLaw, tickLaw, type Hearing, type LawEvent, type LawSave, type Ruling, type Seized } from './custody';
+import { FITTINGS, carried, itemDef, newBag, newCare, put, roomFor, searched, settleBag, type BagSave, type Fitting, type ItemId, type Slot } from './inventory';
+import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, HIT_SECONDS, RIVALS, fenceCut, newCrimeSave, payFor, rankFor, undercroftDoor, undercroftOpen, type ContractId, type CrimeSave, type GunId } from './crime';
 import { CANDIDATES, DEPOSIT, HEALTH_COST, TAX_RATES, dailyBill, dailyDrift, giveMomentum, newCivics, presidentName, recordPenalty, tickCivics, type CivicEvent, type Civics, type Decision, type Lever } from './civics';
 import { FUEL, METRO, cityHallDoor } from './services';
-import { coolCase, evidence, newCase, recordCrime } from './justice';
+import { COOL, heistDef, newHeistSave, type HeistId, type HeistSave, type HotGoods, type NoteId } from './heist';
+import { MAX_SENTENCE, PROOFS, coolCase, evidence, newCase, recordCrime, type Interview } from './justice';
 import { CONTACTS, has, isNo, isYes, matchHome, matchUpgradeLevel, wantsBuy, wantsInsuranceTalk, wantsList, wantsRent, wantsRepair, wantsUpgrade, greeting } from './phone';
 import { CITY_CELLS, DISTRICT_NAME } from './cityPlan';
 import { HOME_SITES, HOME_UPGRADES, STATIC_PLACES, findPlaceByText, homeDoor, type Place } from './places';
@@ -25,6 +28,7 @@ import {
 } from './catalogs';
 import { computeMetrics, getUpgradeCost } from './economy';
 import { playSfx } from './audio';
+import { PER_FILL, TYRE_FEE, claim, fill, newRoads, report, shift, shiftSec, tickRoads, type Hole, type RoadSave } from './roads';
 import { WORKSITES, HUSTLE_ROUTES, incomeTax, type JobLegSpec } from './jobs';
 import { BOATS, FERRY_FARE, FISH, HIRE_SEC, ROD_PRICE, RUNS, catchValue, isNight, newPort, type Fish, type OwnBoat, type PortSave } from './port';
 import { AIR_RUNS, COURSE_PRICE, FAKE_PRICE, FAR_PLACES, PLANE_HIRE_SEC, newFly, planeSpec, runLegs, type FlySave, type PlaneId, type StripId } from './outlands';
@@ -99,6 +103,8 @@ export interface ActiveJob {
   hot?: boolean;
   /** All or nothing: no part pay for half a job. */
   whole?: boolean;
+  /** Potholes being filled, one a leg. */
+  holes?: number[];
 }
 
 export interface CrashImpact {
@@ -812,9 +818,88 @@ export class GameStore {
     const own = c.guns[id] !== undefined;
     if (!this.payDirty(own ? g.ammoPrice : g.price)) return;
     c.guns[id] = Math.min(g.pack * 5, (c.guns[id] ?? 0) + g.pack);
-    this.toast(own ? 'Rounds bought' : `${g.name} is yours`, own ? `+${g.pack} rounds.` : `Press ${GUNS.indexOf(g) + 2} to draw it, right mouse to aim, click to fire.`, 'success');
+    const b = this.life.bag ?? newBag(), had = b[g.slot];
+    if (!own) this.bag.care[id] = newCare();
+    const held = this.bag[g.slot] === id;
+    this.toast(own ? 'Rounds bought' : `${g.name} is yours`, own ? `+${g.pack} rounds.` : held ? `Press ${g.slot === 'side' ? 2 : 3} to draw it, right mouse to aim, click to fire.` : `You already carry the ${GUNS.find((q) => q.id === had)?.name}, so Silas has put this one away for you. Press I to swap.`, 'success');
     this.save();
     this.emit();
+  }
+
+  // ------------- What you carry -------------
+
+  public get bag(): BagSave {
+    const b = (this.life.bag ??= newBag());
+    settleBag(b, this.crime);
+    return b;
+  }
+
+  /** Is the gun you are using a quiet one? */
+  public hushed(id: GunId | null | undefined): boolean { return !!id && !!this.bag.care[id]?.quiet; }
+  public wearing(id: ItemId): boolean { return this.bag.worn.includes(id); }
+
+  public holster(slot: Slot, id: GunId | null): void {
+    this.bag[slot] = id;
+    this.save();
+    this.emit();
+  }
+
+  public fitGun(id: GunId, f: Fitting): void {
+    const care = this.bag.care[id];
+    if (!care || care[f] || !this.payDirty(FITTINGS[f].price)) return;
+    care[f] = true;
+    this.save();
+    this.emit();
+  }
+
+  public giveItem(id: ItemId, n = 1): boolean {
+    if (roomFor(this.bag, this.crime, id) < n) return false;
+    put(this.bag.items, id, n);
+    this.save();
+    this.emit();
+    return true;
+  }
+  public takeItem(id: ItemId): boolean {
+    const b = this.bag;
+    if (!b.items[id]) return false;
+    put(b.items, id, -1);
+    if (!b.items[id]) b.worn = b.worn.filter((q) => q !== id);
+    this.save();
+    this.emit();
+    return true;
+  }
+  public buyItem(id: ItemId, dirty: boolean): void {
+    const d = itemDef(id);
+    if (roomFor(this.bag, this.crime, id) < 1) { this.toast(d.name, 'No room for it.', 'warning'); return; }
+    if (dirty ? !this.payDirty(d.price) : !this.payFor(d.price, d.name)) return;
+    this.giveItem(id);
+  }
+  public moveItem(id: ItemId, to: 'bag' | 'stash'): void {
+    const b = this.bag;
+    if (to === 'stash') { if (this.takeItem(id)) put(b.stash, id, 1); } else if (b.stash[id] && this.giveItem(id)) put(b.stash, id, -1);
+    this.save();
+    this.emit();
+  }
+  public wearItem(id: ItemId): void {
+    const b = this.bag;
+    b.worn = b.worn.includes(id) ? b.worn.filter((q) => q !== id) : [...b.worn, id];
+    this.save();
+    this.emit();
+  }
+
+  /** Things you do to yourself. Anything to do with a car is up to the world. Returns false if there was no point. */
+  public useOnSelf(id: ItemId): boolean {
+    const l = this.life, c = this.crime, b = this.bag, no = (why: string): boolean => { this.toast(itemDef(id).name, why, 'info'); return false; };
+    if (!b.items[id]) return false;
+    if (id === 'bandage' || id === 'medkit') { if (l.health >= 100) return no('You are fine.'); l.health = clamp(l.health + (id === 'medkit' ? 60 : 22)); }
+    else if (id === 'plate') { if (c.armour >= 100) return no('Your vest is already full.'); c.armour = Math.min(100, c.armour + 50); }
+    else if (id === 'bar') { l.hunger = clamp(l.hunger + 22); l.energy = clamp(l.energy + 6); }
+    else if (id === 'water') { l.hunger = clamp(l.hunger + 4); l.energy = clamp(l.energy + 6); l.tipsy = clamp(l.tipsy - 10); }
+    else if (id === 'oil') { const g = [b.side, b.long].filter((q): q is GunId => !!q); if (!g.some((q) => b.care[q]!.wear > 0.02)) return no(g.length ? 'They are clean already.' : 'You have no guns on you.'); for (const q of g) b.care[q]!.wear = 0; }
+    else return false;
+    this.takeItem(id);
+    playSfx(id === 'plate' || id === 'oil' ? 'rack' : id === 'water' ? 'clink' : 'buy');
+    return true;
   }
 
   public takeAmmo(id: GunId, n: number): number {
@@ -827,13 +912,6 @@ export class GameStore {
   public buyArmour(): void {
     if (this.crime.armour >= 100 || !this.payDirty(ARMOUR_PRICE)) return;
     this.crime.armour = 100;
-    this.save();
-    this.emit();
-  }
-
-  public buyQuiet(): void {
-    if (this.crime.quiet || !this.payDirty(QUIET_PRICE)) return;
-    this.crime.quiet = true;
     this.save();
     this.emit();
   }
@@ -887,30 +965,214 @@ export class GameStore {
         ambush = true;
       }
     }
-    return { summons: coolCase(c.case, 1) === 'summons', ambush };
+    return { summons: !this.law.bail && coolCase(c.case, 1) === 'summons', ambush }; // nothing goes cold with a date in court
+  }
+
+  // ------------- Bail, parole and going over the wall -------------
+
+  public get law(): LawSave {
+    if (this.life.law?.count === undefined) this.life.law = { ...newLaw(), ...this.life.law };
+    return this.life.law!;
+  }
+
+  public get roads(): RoadSave { return (this.life.roads ??= newRoads()); }
+
+  /** One second for the roads. */
+  public tickRoads(rain: number, at: { x: number; z: number }): void {
+    const { done } = tickRoads(this.roads, { spend: this.civics.policy.transit, rain, at, keep: this.job?.holes });
+    if (done.some((q) => Math.hypot(q.x - at.x, q.z - at.z) < 160)) this.toast('Road open', 'The crew have packed up and the lane is clear.', 'success');
+  }
+  /** Your wheel found one. Damage, a burst tyre, and a cheque from the council if they already knew. */
+  public hitHole(h: Hole, kmh: number, burst: boolean, own: boolean): void {
+    if (own && kmh > 0) this.life.carHealth = clamp(this.getCarHealth() - kmh * 0.16);
+    if (burst) this.toast('Tyre gone', `The car will drag until you change it. Use a repair kit from your bag, or hold F at a petrol station for $${TYRE_FEE}.`, 'warning');
+    if (!own || (kmh < 8 && !burst)) return;
+    const paid = claim(h);
+    if (paid) { this.earn(paid); this.toast('Council claim', `They already knew about that pothole. They have paid you $${paid} for the damage.`, 'success'); }
+  }
+  public reportHole(id: number): void {
+    const r = report(this.roads, id);
+    if (r === 'ok') this.toast('Reported', 'The council has it on the list. If it wrecks your car after this, they pay.', 'success');
+    else this.toast('Pothole', r === 'already' ? 'The council already knows. A crew will get to it.' : 'Somebody has already mended this one.', 'info');
+    this.save();
+  }
+  /** A shift with the road crew: real holes, paid by the hole. */
+  public startRoadShift(at: { x: number; z: number }): boolean {
+    const why = this.canWork(), holes = why ? [] : shift(this.roads, at);
+    if (!holes.length) { this.toast('Road crew', why ?? 'Not a hole left in the city. Come back after some rain.', 'warning'); return false; }
+    const sec = shiftSec(holes, at);
+    this.job = { kind: 'hustle', id: 'road_crew', title: 'Road crew', site: 'City', legs: holes.map((h) => ({ label: 'Fill the pothole', x: h.x, z: h.z, hold: 4 + h.depth })), holes: holes.map((h) => h.id), legIdx: 0, doneLegs: 0, timeLeft: sec, timeTotal: sec, base: PER_FILL * holes.length, fatigue: 1, holdProg: 0, energy: 14, hunger: 10 };
+    this.toast('Road crew', `${holes.length} holes to fill, $${PER_FILL} each. Drive to the marker, get out and hold F. Mind the traffic.`, 'info');
+    this.emit();
+    return true;
+  }
+
+  /** Leave court on bail. False if you could not find the money. */
+  public grantBail(r: Ruling, h: Hearing, iv: Interview, bond: boolean): boolean {
+    if (r.kind === 'refused') return false;
+    const amount = r.kind === 'bail' ? r.amount : 0;
+    if (amount && !this.payFor(bond ? bondFee(amount) : amount, bond ? 'Dusty Bonds' : 'Bail')) return false;
+    this.law.bail = { amount, bond, due: COURT_IN, curfew: h.curfew, unarmed: h.unarmed, breach: 0, iv: { ...iv }, investigator: false, motion: false, leaned: false };
+    this.crime.custody = false;
+    this.toast('Out on bail', 'Press L to see your case and get ready for it.', 'success');
+    this.save();
+    this.emit();
+    return true;
+  }
+  /** Turning up is all it takes to get the money back, whatever the jury says. */
+  private endBail(): void {
+    const b = this.law.bail;
+    if (!b) return;
+    if (b.amount && !b.bond) { this.state.cash += b.amount; this.toast('Bail returned', `$${b.amount.toLocaleString()} is back in your account.`, 'success'); }
+    this.law.bail = null;
+  }
+  /** Did not turn up, broke the rules, or got arrested again. */
+  public breakBail(why: string): void {
+    const l = this.law, b = l.bail;
+    if (!b) return;
+    l.bail = null;
+    l.missed++;
+    this.crime.case.charges.evading = Math.min(4, (this.crime.case.charges.evading ?? 0) + 1);
+    const took = b.bond ? this.chargeUpTo(b.amount) : b.amount;
+    this.toast('Bail revoked', `${why}${took ? ` ${b.bond ? 'Dusty Bonds came to collect' : 'The court keeps'} $${Math.round(took).toLocaleString()}.` : ''}`, 'error');
+    this.save();
+    this.emit();
+  }
+
+  public prepareCase(what: 'investigator' | 'motion' | 'witness', rnd: () => number = Math.random): 'ok' | 'no' | 'caught' {
+    const b = this.law.bail, p = this.crime.case.proof;
+    if (!b) return 'no';
+    let got: 'ok' | 'no' | 'caught' = 'ok';
+    const thin = (n: number): void => { b.iv.evidence = Math.max(0, b.iv.evidence - n); };
+    if (what === 'investigator') {
+      if (b.investigator || !this.payFor(1200, 'Investigator')) return 'no';
+      b.investigator = true;
+      this.toast('Investigator', 'She will have something on every exhibit by the time you get there.', 'success');
+    } else if (what === 'motion') {
+      if (b.motion || !this.payFor(800, 'Legal fees')) return 'no';
+      b.motion = true;
+      const k = (['prints', 'cctv', 'ballistics', 'phone'] as const).filter((q) => p[q]).sort((x, y) => PROOFS[y].power * p[y]! - PROOFS[x].power * p[x]!)[0];
+      if (k && rnd() < 0.6) { thin(PROOFS[k].power * p[k]!); delete p[k]; this.toast('Thrown out', `The jury will never hear about the ${PROOFS[k].label.toLowerCase()}.`, 'success'); }
+      else { got = 'no'; this.toast('Motion denied', k ? 'The judge was not having it.' : 'There was nothing in the file worth fighting over.', 'warning'); }
+    } else {
+      if (b.leaned || !p.witness || !this.payDirty(1500)) return 'no';
+      b.leaned = true;
+      if (rnd() < 0.62) { thin(PROOFS.witness.power * p.witness * 0.75); p.witness *= 0.25; this.toast('A change of heart', 'The witness is suddenly not sure what they saw.', 'success'); }
+      else { this.breakBail('The witness went straight to the police.'); return 'caught'; }
+    }
+    this.save();
+    this.emit();
+    return got;
+  }
+
+  public tickLaw(now: Parameters<typeof tickLaw>[1]): LawEvent[] {
+    return tickLaw(this.law, now);
+  }
+
+  public prisonWork(): void {
+    const l = this.law;
+    if (l.worked || !this.life.jailSec) return;
+    l.worked = true;
+    this.life.jailSec = Math.max(1, Math.round(this.life.jailSec * 0.9));
+    this.toast('Laundry', 'Four hundred sheets. The guards noticed.', 'success');
+    this.save();
+    this.emit();
+  }
+  public grantParole(): void {
+    const l = this.law;
+    l.owed = this.life.jailSec ?? 0;
+    l.parole = PAROLE_SEC;
+    this.life.jailSec = 0;
+    this.life.noBail = false;
+    this.toast('Out on licence', 'Five minutes without getting arrested and it is over.', 'success');
+    this.save();
+    this.emit();
+  }
+
+  /** The cell door is about to open, one way or another. */
+  public startBreak(gun: boolean): void {
+    const l = this.law;
+    l.owed = this.life.jailSec ?? 0;
+    l.breaking = true;
+    this.life.jailSec = 0;
+    if (gun) { this.crime.guns.sidewinder = Math.max(36, this.crime.guns.sidewinder ?? 0); this.bag.care.sidewinder ??= newCare(); this.bag.side = 'sidewinder'; }
+    this.save();
+  }
+  public escaped(things: boolean, cash: number, count: number): void {
+    const l = this.law, c = this.crime, s = l.seized;
+    l.breaking = false;
+    l.fugitive = true;
+    l.escapes++;
+    l.count = count;
+    c.case.charges.escape = Math.min(4, (c.case.charges.escape ?? 0) + 1);
+    c.case.proof.officer = Math.min(1.6, (c.case.proof.officer ?? 0) + 1);
+    c.rep += 8;
+    if (things && s) {
+      const b = this.bag;
+      for (const id of Object.keys(s.guns) as GunId[]) { c.guns[id] = Math.max(c.guns[id] ?? 0, s.guns[id]!); b.care[id] = s.care[id] ?? newCare(); const slot = GUNS.find((q) => q.id === id)!.slot; b[slot] = b[slot] ?? id; }
+      for (const id of Object.keys(s.items) as ItemId[]) put(b.items, id, s.items[id]!);
+      c.dirty += s.dirty;
+      l.seized = null;
+      this.toast('Yours again', 'Everything they took from you, still in the bag with your name on it.', 'success');
+    }
+    if (cash) c.dirty += cash;
+    this.pushNews('Crime', 'Prisoner missing from police headquarters', 'Police have released a picture and asked the public to keep their distance.');
+    this.save();
+    this.emit();
+  }
+  public recaught(): void {
+    const l = this.law;
+    l.breaking = false;
+    this.life.jailSec = Math.min(MAX_SENTENCE, l.owed + CAUGHT_EXTRA);
+    l.full = this.life.jailSec;
+    l.heard = true; // no parole after that
+    l.owed = 0;
+    this.life.noBail = true;
+    this.life.health = Math.max(this.life.health, 40);
+    searched(this.bag, this.crime);
+    this.save();
+    this.emit();
+  }
+  /** Silas takes the photo himself. */
+  public newName(): boolean {
+    const l = this.law;
+    if (!l.fugitive || !this.payDirty(NEW_NAME)) return false;
+    l.fugitive = false;
+    l.owed = l.count = 0;
+    this.crime.case = newCase();
+    this.toast('Somebody else', 'New name, new papers. Police are still looking for a person who no longer exists.', 'success');
+    this.save();
+    this.emit();
+    return true;
   }
 
   public convict(sec: number, fine: number, title: string): void {
     const l = this.life;
     const c = this.crime;
-    const killing = !!(c.case.charges.murder || c.case.charges.gang_kill || c.case.charges.conspiracy);
+    const law = this.law, seized: Seized = { guns: {}, care: {}, items: {}, dirty: c.dirty };
+    this.endBail();
+    sec = Math.min(MAX_SENTENCE, sec + (law.fugitive || law.parole > 0 ? law.owed : 0)); // the rest of the last one comes back
+    Object.assign(law, { fugitive: false, parole: 0, owed: 0, count: 0, full: sec, heard: false, worked: false });
+    for (const id of carried(this.bag)) { seized.guns[id] = c.guns[id] ?? 0; seized.care[id] = this.bag.care[id]; }
+    const before = { ...this.bag.items };
     l.jailSec = sec;
-    l.noBail = killing;
+    l.noBail = true;
+
     l.fledStop = false;
     l.arrests = (l.arrests ?? 0) + 1;
     const paid = this.chargeUpTo(fine);
     l.totalFines += paid;
-    const guns = Object.keys(c.guns).length;
-    if (c.dirty > 0 || guns) this.toast('Seized', `Police kept ${[c.dirty > 0 ? `$${c.dirty.toLocaleString()} dirty cash` : '', guns ? 'your guns' : ''].filter(Boolean).join(' and ')}.`, 'error');
+    const got = searched(this.bag, c), kept = [...got.guns.map((q) => `your ${GUNS.find((w) => w.id === q)!.name}`), ...got.items.map((q) => `the ${itemDef(q).name.toLowerCase()}`)];
+    if (c.dirty > 0 || kept.length) this.toast('Seized', `Police kept ${[c.dirty > 0 ? `$${c.dirty.toLocaleString()} dirty cash` : '', ...kept].filter(Boolean).join(', ')}.`, 'error');
+    for (const q of got.items) seized.items[q] = before[q];
+    law.seized = seized;
     c.dirty = 0;
-    c.guns = {};
     c.armour = 0;
-    c.quiet = false;
     c.case = newCase();
     c.custody = false;
     c.busts++;
     if (this.civics.president === 'you') this.removeFromOffice('Impeached');
-    this.toast(title, `${sec}s inside, fined $${paid.toLocaleString()}.`, 'error');
+    this.toast(title, `${sec}s inside, fined $${paid.toLocaleString()}. Press L in your cell to see what you can do about it.`, 'error');
     this.pushNews('Courts', `Tycoon ${title.toLowerCase()}`, `An AVERON business owner was sentenced to ${sec} seconds after a day in court.`);
     this.save();
     this.emit();
@@ -919,6 +1181,7 @@ export class GameStore {
   /** Walked out of court. Cleared wipes the file; a hung jury leaves most of it on the detectives' desk. */
   public release(cleared: boolean): void {
     const c = this.crime;
+    this.endBail();
     c.custody = false;
     if (cleared) c.case = newCase();
     else {
@@ -1598,6 +1861,7 @@ export class GameStore {
   private canWork(): string | null {
     const l = this.life;
     if (this.job) return 'You are already on a job. Finish or abandon it first.';
+    if (this.heistOn) return 'You are in the middle of a heist. One career at a time.';
     if ((l.jailSec ?? 0) > 0) return 'You are in custody.';
     if (l.tipsy >= 35) return 'You are too drunk to work. Sober up first.';
     if (l.energy < 25) return 'You are too tired to work. Eat, sleep or rest first.';
@@ -1699,6 +1963,7 @@ export class GameStore {
   public jobLegDone(): void {
     const j = this.job;
     if (!j) return;
+    if (j.holes) fill(this.roads, j.holes[j.legIdx]);
     j.holdProg = 0;
     j.doneLegs += 1;
     j.legIdx += 1;
@@ -2012,6 +2277,61 @@ export class GameStore {
 
   // ------------- Out of town, and up in the air -------------
 
+  // ------------- Heists -------------
+
+  /** Set while a heist is planned or running: no day jobs in the middle of one. */
+  public heistOn = false;
+  public get heist(): HeistSave { return (this.life.heist ??= newHeistSave()); }
+
+  public learnNote(id: HeistId, note: NoteId): void {
+    const l = (this.heist.notes[id] ??= []);
+    if (!l.includes(note)) l.push(note);
+    this.save(); this.emit();
+  }
+
+  /** Out of the door with the bags. Nothing is yours until they are somewhere safe. */
+  public heistOut(hot: HotGoods | null, id: HeistId): void {
+    const s = this.heist;
+    s.cool[id] = COOL;
+    if (hot) s.hot = hot;
+    this.save(); this.emit();
+  }
+
+  public heistDone(): (HotGoods & { got: number }) | null {
+    const s = this.heist, hot = s.hot, c = this.crime;
+    if (!hot) return null;
+    const def = heistDef(hot.id), before = rankFor(c.rep), wasOpen = undercroftOpen(c), gain = def.gain + (hot.ghost ? Math.round(def.gain * 0.4) : 0);
+    delete s.hot;
+    s.done[hot.id] = (s.done[hot.id] ?? 0) + 1;
+    s.best[hot.id] = Math.max(s.best[hot.id] ?? 0, hot.net);
+    if (hot.ghost) s.ghosts++;
+    c.rep += gain;
+    c.jobs++;
+    this.checkUndercroft(wasOpen);
+    this.life.mood = clamp(this.life.mood + 12);
+    this.pushNews('Crime', hot.ghost ? `${def.name} opens to find empty shelves` : `Armed crew robs ${def.name}`, hot.ghost ? 'No alarm, no broken lock, no witnesses. Detectives say they have never seen anything like it.' : 'Police are asking for anybody who saw the getaway car to come forward.');
+    const had = c.dirty;
+    this.addDirty(hot.net, `${def.name}: done, +${gain} respect`);
+    if (rankFor(c.rep) !== before) this.toast('New reputation', rankFor(c.rep), 'success');
+    playSfx('cheer');
+    return { ...hot, got: c.dirty - had };
+  }
+
+  /** The police have the bags. */
+  public heistLost(): void {
+    if (!this.heist.hot) return;
+    delete this.heist.hot;
+    this.toast('Everything back in its case', 'The police took the bags. There will be other nights.', 'error');
+    this.save(); this.emit();
+  }
+
+  /** Once a second: places reopen. */
+  public tickHeist(): void {
+    const s = this.life.heist;
+    if (!s) return;
+    for (const k of Object.keys(s.cool) as HeistId[]) if ((s.cool[k]! -= 1) <= 0) delete s.cool[k];
+  }
+
   public get fly(): FlySave { return (this.life.fly ??= newFly()); }
 
   /** A meal, a bed, a bandage. */
@@ -2111,7 +2431,7 @@ export class GameStore {
   }
 
   public getBailCost(): number {
-    return 150 + (this.life.jailSec ?? 0) * 4;
+    return this.life.noBail ? 0 : 150 + (this.life.jailSec ?? 0) * 4; // once sentenced, there is nothing to pay
   }
 
   public payBail(): boolean {

@@ -11,8 +11,13 @@ import { CivicUI } from './ui/civicUI';
 import { PortUI } from './ui/portUI';
 import { ShadyUI } from './ui/shadyUI';
 import { FlyUI } from './ui/flyUI';
+import { HeistUI } from './ui/heistUI';
+import { BagUI } from './ui/bagUI';
+import { CustodyUI } from './ui/custodyUI';
+import { carried, pace, weight } from './systems/inventory';
 import { COUNTY_Z, FAR_PLACES, LAND_Z } from './systems/outlands';
 import { MANHUNT } from './systems/civics';
+import { TYRE_FEE } from './systems/roads';
 import { FUEL_PRICE } from './systems/services';
 import { playSfx, setEngine, unlockAudio } from './systems/audio';
 
@@ -48,6 +53,13 @@ const shady = new ShadyUI(ui, store, world);
 ui.shady = shady;
 const flying = new FlyUI(ui, store, world, ui.hud);
 ui.fly = flying;
+const heist = new HeistUI(ui, store, world, ui.hud);
+ui.heist = heist;
+const custody = new CustodyUI(ui, store, world, court);
+ui.custody = custody;
+heist.cells = custody;
+world.courtSits = () => custody.doors && !court.active;
+ui.bag = new BagUI(store, world, { redraw: () => ui.redraw() });
 let askedOrigin = false;
 world.setOwnFuel(store.life.fuel ?? 100);
 let pendingCivic: 'debate' | 'result' | null = null;
@@ -60,24 +72,35 @@ world.onRedLight = () => {
 };
 world.undercroftUnlocked = () => undercroftOpen(store.crime);
 world.guns.ammo = {
-  owned: (id) => store.crime.guns[id] !== undefined,
+  owned: (id) => carried(store.bag).includes(id),
   spare: (id) => store.crime.guns[id] ?? 0,
   take: (id, n) => store.takeAmmo(id, n),
-  quiet: () => store.crime.quiet,
+  quiet: () => store.hushed(world.guns.gun?.id),
+  care: (id) => store.bag.care[id],
 };
+world.slots = () => ({ side: store.bag.side, long: store.bag.long });
+world.load = () => pace(weight(store.bag, store.crime));
+world.onItem = (id) => store.useOnSelf(id);
+world.takeItem = (id) => store.takeItem(id);
+world.onTip = (t, s) => store.toast(t, s, 'info');
+world.setRoads(() => store.roads);
+world.busyJob = () => !!store.job;
+world.onHole = (h, kmh, burst, own) => store.hitHole(h, kmh, burst, own);
 const CHARGE: Partial<Record<CrimeKind, Charge>> = { murder: 'murder', gang_kill: 'gang_kill', shot_officer: 'shot_officer', robbery: 'robbery', carjack: 'carjack', theft: 'theft', assault: 'assault', knockout: 'assault', mugging: 'assault', hit_ped: 'assault', hit_officer: 'assault', fled_stop: 'evading', ram_police: 'evading' };
 crime.onCrime = (r) => {
   const c = CHARGE[r.kind];
   if (r.kind === 'robbery') r.witnesses = Math.max(1, r.witnesses); // the staff saw your face
   if (!c || (!r.cop && !r.witnesses && !r.gun)) return; // nobody knows it was you
-  recordCrime(store.crime.case, c, { witnesses: r.witnesses, cop: r.cop, gun: r.gun, quiet: store.crime.quiet, car: r.car, phone: false });
+  // A mask hides who it was, though not from an officer who catches you. Gloves leave nothing on the door handle
+  recordCrime(store.crime.case, c, { witnesses: store.wearing('mask') ? Math.floor(r.witnesses * 0.3) : r.witnesses, cop: r.cop, gun: r.gun, quiet: store.hushed(world.guns.gun?.id), car: r.car && !store.wearing('gloves'), phone: false });
 };
 let topStars = 0;
 crime.onToast = (t, m, k) => store.toast(t, m, k);
 crime.onBusted = (stars) => {
   if (store.life.jailSec && store.life.jailSec > 0) return;
+  heist.caught();
   topStars = 0;
-  if (isSerious(store.crime.case)) return court.arrest();
+  if (isSerious(store.crime.case) || store.law.bail || store.law.fugitive) return court.arrest();
   store.arrest('chase', stars);
   world.sendToJail();
 };
@@ -137,6 +160,7 @@ function handleCrash(kmh: number, preset?: { severity: 'none' | 'minor' | 'major
     lawsuitShown = false;
   } else world.haltCar(false);
 }
+if (store.law.breaking) store.recaught(); // closed the game half way over the wall
 if ((store.life.jailSec ?? 0) > 0) world.sendToJail();
 
 store.hooks.gps = (x, z, label) => world.setGps({ x, z, label });
@@ -216,7 +240,7 @@ function animate(now: number): void {
       if (ev === 'result') pendingCivic = 'result';
       if (ev === 'campaign') store.toast('Election called', 'The race for president has begun. Press C to see the candidates, or stand yourself.', 'info');
       if (ev === 'vote') store.toast('Polls are open', 'Vote at City Hall before they close. It is on your GPS.', 'info');
-      if (pendingCivic && !ui.busy() && !world.isBusy() && !world.isJailed() && crime.wanted.stars === 0 && !crime.mission && !store.job && !ms.driving) {
+      if (pendingCivic && !ui.busy() && !world.isBusy() && !world.isJailed() && crime.wanted.stars === 0 && !crime.mission && !store.job && !heist.active && !ms.driving) {
         if (pendingCivic === 'debate') { if (store.civics.phase === 'campaign') civic.debate(); }
         else civic.results();
         pendingCivic = null;
@@ -229,11 +253,13 @@ function animate(now: number): void {
       const r = store.tickCrime();
       if (r.summons) {
         // Not in the middle of something else: the detectives try again shortly
-        if (ui.busy() || world.isBusy() || ms.driving || crime.wanted.stars > 0 || crime.mission) store.crime.case.probe = 8;
+        if (store.law.fugitive || store.law.bail || ui.busy() || world.isBusy() || ms.driving || crime.wanted.stars > 0 || crime.mission || heist.active) store.crime.case.probe = 8;
         else court.summons();
       }
       if (r.ambush || store.tipRevenge()) crime.ambush();
     }
+    custody.second({ hour: store.clockTime });
+    store.tickRoads(world.rain, world.playerAt());
     const evs = store.tickLife({ driving: ms.driving, speedKmh: ms.speedKmh });
     world.setJailed((store.life.jailSec ?? 0) > 0);
     for (const e of evs) {
@@ -276,6 +302,7 @@ function animate(now: number): void {
         if (dist < (leg.r ?? 7) && (!store.job?.whole || (ms.flying && !world.air.up && (world.air.mine?.f.v ?? 9) < 4))) store.jobLegDone(); // air freight has to be set down
       } else {
         near = dist < 3.4 && !ms.driving && !ms.afloat && !ms.flying;
+        world.digging = near && !!j.holes && world.isKeyDown('KeyF') && !ui.isPanelOpen();
         if (near && world.isKeyDown('KeyF') && !ui.isPanelOpen()) store.jobHold(dt);
         else store.jobDecay(dt);
       }
@@ -286,6 +313,7 @@ function animate(now: number): void {
       const arrow = -(Math.atan2(dx, dz) - Math.atan2(v.x, v.z)) - Math.PI / 2;
       ui.updateJobHud(cur ? { dist, arrowRad: arrow, holdP, near } : null);
     } else {
+      world.digging = false;
       if (jobObjectiveOn) {
         world.setObjective(null);
         jobObjectiveOn = false;
@@ -294,6 +322,7 @@ function animate(now: number): void {
     }
   }
 
+  if (world.isKeyDown('KeyF') && world.fuelStop() && world.flatTyre && store.payFor(TYRE_FEE, 'New tyre')) world.fixTyre();
   if (world.isKeyDown('KeyF') && world.fuelStop()) {
     const want = Math.min(100 - world.fuel, dt * 16);
     if (want > 0.001) { if (store.payFuel(want * FUEL_PRICE)) world.pump(dt); else store.toast('Declined', 'You cannot afford more fuel.', 'warning'); }
@@ -314,6 +343,7 @@ function animate(now: number): void {
   port.tick(dt);
   shady.tick(dt);
   flying.tick(dt);
+  heist.tick(dt);
   world.update(smoothDt, store.clockTime);
   ui.updateGpsHud();
   ui.updateCrimeHud();
@@ -328,5 +358,8 @@ function animate(now: number): void {
 }
 
 if (store.crime.custody && (store.life.jailSec ?? 0) <= 0) court.arrest(); // closed the game mid-trial: the court waits
+
+// For testing while developing. Left out of the real build.
+if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) Object.assign(window, { averon: { store, world, ui, heist } });
 
 requestAnimationFrame(animate);

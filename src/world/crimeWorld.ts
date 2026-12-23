@@ -1,11 +1,13 @@
 import { COUNTY_Z } from '../systems/outlands';
 import * as THREE from 'three';
+import { WORLD_FX } from './cinematic';
 import { playSfx, startSiren, stopSiren } from '../systems/audio';
 import {
   CONTRACTS, CRIMES, RESPONSE, WantedLevel, Trail, MAX_HEAT, kerb, nearestRoad, pickCell, roadRoute, roadSpotsAround,
   type ContractId, type CrimeKind, type Pt,
 } from '../systems/crime';
-import { ShotFx, aimPose, buildGun } from './gunplay';
+import { ShotFx, aimPose, buildGun, gunArm, letGo } from './gunplay';
+import { falloff } from '../systems/inventory';
 import type { CarRig } from './carFx';
 import { buildHuman, fist, type Human, type Uniform } from './humans';
 
@@ -123,6 +125,7 @@ export class CrimeWorld {
   private sirenOn = false;
   private time = 0;
   private heli: THREE.Group | null = null;
+  private spot!: THREE.Mesh;
   private rotor!: THREE.Mesh;
   private beam!: THREE.Mesh;
   private heliPos = new THREE.Vector3(0, -99, 0);
@@ -175,7 +178,7 @@ export class CrimeWorld {
 
   onCrime: (r: CrimeReport) => void = () => {};
   /** Knocked down by police while wanted: that is an arrest, not a hospital visit. */
-  private fx: ShotFx;
+  readonly fx: ShotFx;
   private shotCd = 0;
   private guardT = 0;
 
@@ -187,7 +190,7 @@ export class CrimeWorld {
     f.armed = true;
     if (!f.gun) {
       f.gun = buildGun('sidewinder');
-      ((f.h.rightArm.userData.lower as THREE.Object3D | undefined) ?? f.h.rightArm).add(f.gun);
+      gunArm(f.h).add(f.gun);
     }
     f.gun.visible = true;
     f.atk = 0.8 + Math.random() * 1.2;
@@ -207,11 +210,11 @@ export class CrimeWorld {
    * One bullet from the player. Aimed along the camera, but it has to have a clear line from the player too.
    * Returns where it ended up, for the tracer.
    */
-  shoot(o: THREE.Vector3, d: THREE.Vector3, minT: number, range: number, dmg: number, muzzle: THREE.Vector3): void {
+  shoot(o: THREE.Vector3, d: THREE.Vector3, minT: number, range: number, dmg: number, muzzle: THREE.Vector3, tip?: THREE.Object3D, quiet = false): void {
     const wall = this.host.wallAt(o, d, range + minT);
     const flat = d.x * d.x + d.z * d.z || 1e-6;
     let best: Fighter | null = null;
-    let bt = wall;
+    let bt = wall, by_ = 0;
     for (const f of this.fighters) {
       if (f.mood === 'down' || f.role === 'ally' || f.role === 'crew' || f.role === 'hostage' || !f.h.group.visible) continue;
       const t = ((f.x - o.x) * d.x + (f.z - o.z) * d.z) / flat;
@@ -220,6 +223,7 @@ export class CrimeWorld {
       if (y < 0.1 || y > 2.05 || Math.hypot(o.x + d.x * t - f.x, o.z + d.z * t - f.z) > 0.42) continue;
       best = f;
       bt = t;
+      by_ = y;
     }
     const by = this.host.crowdRay(o, d, minT, bt);
     if (by) {
@@ -227,10 +231,10 @@ export class CrimeWorld {
       if (got) { best = this.spawn('civ', got.x, got.z, 'idle', 34); best.yaw = got.ry; bt = by.t; }
     }
     const end = o.clone().addScaledVector(d, bt);
-    this.fx.shot(muzzle, end, !best && bt < range + minT - 0.5);
+    this.fx.shot(muzzle, end, !best && bt < range + minT - 0.5, quiet, tip);
     if (!best) return;
     const yaw = Math.atan2(d.x, d.z);
-    this.hit(best, dmg, yaw, 2.4);
+    this.hit(best, dmg * falloff(bt - minT, range) * (by_ > 1.5 ? 1.9 : 1), yaw, 2.4); // aim high
     if (best.hp > 0) return;
     if (best.role === 'cop') this.commit('shot_officer', true); // vest takes it: they are hurt, not dead
     else {
@@ -611,7 +615,8 @@ export class CrimeWorld {
     f.phase += speed * dt * 1.9;
     this.host.gait(f.h, speed > 0.2 ? Math.sin(f.phase) * Math.min(0.85, 0.3 + speed * 0.08) : 0);
     f.swing = Math.max(0, f.swing - dt);
-    if (f.gun?.visible) fist(f.h.rightArm, 0.8);
+    letGo(f.h);
+    if (f.gun?.visible) fist(f.h.leftArm, 0.8);
     if (f.armed && f.mood !== 'down' && (f.role === 'thug' ? f.mood === 'fight' : f.swing > 0 || f.atk < 0.9)) aimPose(f.h, f.swing * 3);
     else if (f.mood === 'fight' && f.role !== 'cop' && d < 7) pose(f.h, f.swing / 0.3, false);
     if (f.mood === 'held') { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = 0.55; }
@@ -816,6 +821,10 @@ export class CrimeWorld {
     this.heli.position.set(this.heliPos.x, 46 + Math.sin(this.time * 0.9) * 1.2, this.heliPos.z);
     this.heli.rotation.y += wrap(Math.atan2(dx, dz) - this.heli.rotation.y) * Math.min(1, dt * 1.5);
     this.rotor.rotation.y += dt * 38;
+    // A searchlight hardly shows by day, and from inside it you see the lit ground, not a white film over everything
+    const night = WORLD_FX.uNight.value, c = this.host.camera(), off = Math.hypot(c.x - this.heliPos.x, c.z - this.heliPos.z);
+    (this.beam.material as THREE.MeshBasicMaterial).opacity = (0.012 + night * 0.088) * Math.max(0, Math.min(1, (off - 10) / 5));
+    (this.spot.material as THREE.MeshBasicMaterial).opacity = 0.05 + night * 0.21;
   }
 
   private buildHeli(): void {
@@ -832,7 +841,7 @@ export class CrimeWorld {
     this.rotor.position.y = 1.6;
     this.beam = new THREE.Mesh(new THREE.ConeGeometry(11, 46, 28, 1, true), new THREE.MeshBasicMaterial({ color: '#dfe9ff', transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
     this.beam.position.y = -23;
-    const spot = new THREE.Mesh(new THREE.CircleGeometry(11, 32), new THREE.MeshBasicMaterial({ color: '#eaf1ff', transparent: true, opacity: 0.26, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
+    const spot = this.spot = new THREE.Mesh(new THREE.CircleGeometry(11, 32), new THREE.MeshBasicMaterial({ color: '#eaf1ff', transparent: true, opacity: 0.26, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
     spot.rotation.x = -Math.PI / 2;
     spot.position.y = -45.5;
     g.add(body, tail, fin, this.rotor, this.beam, spot);

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CITY_CELLS, type Cell } from '../systems/cityPlan';
-import { buildCar, carMaterial } from './cars';
+import { CAR_SCALE, buildCar, carMaterial } from './cars';
 import { WORLD_FX } from './cinematic';
 import { ELBOW, HIP, KNEE, SHOULDER, buildHuman, crowdGeometry, crowdLook, type Human } from './humans';
 
@@ -301,7 +301,7 @@ export class Streetscape {
       const m = this.meshes[mesh];
       const n = counts[mesh];
       if (n >= m.instanceMatrix.count) return -1;
-      d.position.set(s.x, y, s.z); d.rotation.set(0, s.ry, 0); d.scale.setScalar(s.s); d.updateMatrix();
+      d.position.set(s.x, y, s.z); d.rotation.set(0, s.ry, 0); d.scale.setScalar(s.s * (mesh.startsWith('sedan') || mesh.startsWith('suv') ? CAR_SCALE : 1)); d.updateMatrix();
       m.setMatrixAt(n, d.matrix);
       counts[mesh] = n + 1;
       return n;
@@ -411,9 +411,9 @@ export class Streetscape {
     this.spotsNear(x, z, ['sedan', 'suv', 'palm', 'lamp'], 4, (k, s) => {
       const car = k === 'sedan' || k === 'suv';
       // A parked car is two circles along its length; a trunk or post is one small one
-      for (const o of car ? [-1.15, 1.15] : [0]) {
+      for (const o of car ? [-1.4, 0, 1.4] : [0]) {
         const cx = s.x + Math.sin(s.ry) * o * (car ? 1 : 0), cz = s.z + Math.cos(s.ry) * o * (car ? 1 : 0);
-        const dx = x - cx, dz = z - cz, d = Math.hypot(dx, dz) || 0.01, need = (car ? 1.1 : 0.3) + body;
+        const dx = x - cx, dz = z - cz, d = Math.hypot(dx, dz) || 0.01, need = (car ? 1.14 : 0.3) + body;
         if (d < need && (!out || need - d > out.depth)) out = { x: dx / d, z: dz / d, depth: need - d };
       }
     });

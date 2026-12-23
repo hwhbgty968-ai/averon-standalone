@@ -24,6 +24,9 @@ const FUEL_AT: [number, number][] = [[-190, -330], [250, -330], [-620, -700], [6
 export const FUEL: Stop[] = FUEL_AT.map(([x, z], i) => { const c = claim(x, z); return { id: `f_${i}`, name: `AVERON Fuel, ${c.name}`, x: c.cx, z: c.z1 + 4.4 }; });
 export const FUEL_PRICE = 1.1; // per percent of a tank
 
+/** Jeweller, bank, museum: the places worth robbing (see heist.ts). */
+export const HEIST_CELLS: Cell[] = [claim(170, -360, ['mall', 'market', 'hotel']), claim(-140, -460, ['tower', 'twin', 'clock']), claim(-80, -640, ['museum', 'pyramid', 'opera'])];
+
 // ---------- Traffic signals ----------
 const CYCLE = 24;
 const offsetAt = (ix: number, iz: number): number => ((ix + iz) % 2) * 5 + (ix % 3) * 2;

@@ -1,6 +1,6 @@
 // Evidence, questioning and jury trials. Pure rules: the same inputs always give the same odds.
 
-export type Charge = 'murder' | 'gang_kill' | 'conspiracy' | 'shot_officer' | 'robbery' | 'carjack' | 'assault' | 'theft' | 'evading';
+export type Charge = 'murder' | 'gang_kill' | 'conspiracy' | 'shot_officer' | 'robbery' | 'carjack' | 'assault' | 'theft' | 'evading' | 'escape';
 export const CHARGES: Record<Charge, { label: string; weight: number; sec: number; fine: number }> = {
   murder: { label: 'Murder', weight: 10, sec: 110, fine: 5000 },
   gang_kill: { label: 'Manslaughter', weight: 6, sec: 55, fine: 2000 },
@@ -11,6 +11,7 @@ export const CHARGES: Record<Charge, { label: string; weight: number; sec: numbe
   assault: { label: 'Assault', weight: 1, sec: 9, fine: 200 },
   theft: { label: 'Vehicle theft', weight: 1, sec: 9, fine: 250 },
   evading: { label: 'Evading arrest', weight: 1, sec: 12, fine: 300 },
+  escape: { label: 'Escaping custody', weight: 5, sec: 45, fine: 1000 },
 };
 CHARGES.robbery.label = 'Robbery';
 export const MAX_SENTENCE = 260;
