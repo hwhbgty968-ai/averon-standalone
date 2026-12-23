@@ -227,6 +227,7 @@ const shell = new Shell(world, ui.hud, {
   cycleQuality: () => ui.pickQuality(),
   hasSave: store.hadSave,
 });
+ui.onPause = () => shell.pause();
 world.warmUp();
 {
   const boot = document.getElementById('boot-loader');

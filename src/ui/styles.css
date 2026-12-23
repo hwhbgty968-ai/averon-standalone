@@ -944,22 +944,64 @@ input.text-input + .co-l, input.text-input + div > .co-l, .co-map + .co-l, div >
 body.in-jail .empire-chip { display: none !important; }
 
 /* ---- Touch Controls (Mobile / Tablet) — Fixed BUG #4: move minimap up when touch HUD is visible ---- */
-body.touch-on .minimap-box { bottom: auto; top: 16px; left: 16px; }
+/* The controls step aside for the title, menus, conversations and the pause screen (touchGamepad.ts lets go of held keys) */
+body:has(.hud-off) .touch-hud, body.in-scene .touch-hud, body:has(.panel-modal) .touch-hud, body:has(.menu-open) .touch-hud,
+body:has(.shell.pause[style*="flex"]) .touch-hud, body:has(.photo-bar[style*="flex"]) .touch-hud { visibility: hidden; }
+body.touch-on .no-touch, body:not(.touch-on) .touch-only { display: none; }
+.quick-menu .hud-btn.touch-only { grid-column: 1 / -1; }
+body.touch-on:not(:has(.menu-open)) .menu-btn { display: none; } /* Menu is one of the touch buttons */
+body.touch-on .menu-btn kbd, body.touch-on .controls-hint { display: none; }
+body.touch-on .menu-btn { padding: 10px 18px; }
+
+body.touch-on {
+  --tl: max(16px, env(safe-area-inset-left)); --tr: max(16px, env(safe-area-inset-right));
+  --tt: max(16px, env(safe-area-inset-top)); --tb: max(18px, env(safe-area-inset-bottom));
+}
+body.touch-on .minimap-box { bottom: auto; top: var(--tt); left: var(--tl); }
 body.touch-on .minimap-box canvas { width: 112px; height: 112px; }
-body.touch-on .vitals-hud { bottom: auto; top: 132px; left: 16px; width: 112px; }
+body.touch-on .vitals-hud { bottom: auto; top: calc(var(--tt) + 116px); left: var(--tl); width: 112px; }
 body.touch-on .vitals-hud .vbar:nth-of-type(5) { margin-top: 0; }
-body.touch-on .controls-hint { display: none; }
+body.touch-on .goal-hud, body.touch-on .job-hud, body.touch-on .gps-hud, body.touch-on .crime-hud .cjob { left: calc(var(--tl) + 126px); top: var(--tt); width: auto; max-width: min(270px, calc(100vw - 300px)); font-size: 14px; }
+body.touch-on .jail-hud { left: calc(var(--tl) + 126px); top: var(--tt); width: 190px; padding: 8px 11px; }
+body.touch-on .speed-badge { left: calc(var(--tl) + 4px); right: auto; bottom: calc(var(--tb) + 126px); font-size: 20px; padding: 3px 10px; }
+body.touch-on .crime-hud .fuel { left: calc(var(--tl) + 6px); right: auto; bottom: calc(var(--tb) + 120px); width: 106px; }
+body.touch-on .toast-stack { right: var(--tr); max-width: calc(100vw - 32px); } body.touch-on .toast { padding: 7px 11px; }
+body.touch-on:has(.menu-open) .interact-prompt { display: none !important; }
+body.touch-on .interact-prompt { bottom: var(--tb); max-width: calc(100vw - 380px); font-size: 15px; }
+body.touch-on .fly-hud { left: calc(var(--tl) + 130px); right: calc(var(--tr) + 184px); bottom: calc(var(--tb) + 52px); }
+body.touch-on .fish-hud { bottom: calc(var(--tb) + 56px); max-width: calc(100vw - 380px); }
+body.touch-on .combo-pill { bottom: calc(var(--tb) + 200px); right: var(--tr); }
+body.touch-on .ammo { bottom: calc(var(--tb) + 200px); right: var(--tr); }
+@media (orientation: portrait) {
+  body.touch-on .goal-hud, body.touch-on .job-hud, body.touch-on .gps-hud, body.touch-on .crime-hud .cjob { top: calc(var(--tt) + 116px); max-width: calc(100vw - 160px); }
+  body.touch-on .toast-stack { top: calc(var(--tt) + 246px); }
+  body.touch-on .radio-banner { top: calc(var(--tt) + 178px); }
+  body.touch-on .interact-prompt, body.touch-on .fish-hud, body.touch-on .fly-hud { bottom: calc(var(--tb) + 208px); max-width: 92vw; }
+  body.touch-on .fly-hud { left: 12px; right: 12px; }
+  body.touch-on .crime-hud .chint, body.touch-on .subtitle { bottom: calc(var(--tb) + 262px); max-width: 92vw; }
+  body.touch-on .combo-pill, body.touch-on .ammo { bottom: calc(var(--tb) + 262px); }
+  body.touch-on .menu-open .minimap-box, body.touch-on .menu-open .vitals-hud, body.touch-on .menu-open .goal-hud, body.touch-on .menu-open .job-hud, body.touch-on .menu-open .gps-hud { visibility: hidden; }
+}
+@media (orientation: landscape) and (max-height: 520px) {
+  body.touch-on .toast-stack { top: calc(var(--tt) + 60px); } body.touch-on .toast:nth-last-child(n+2) { display: none; }
+  body.touch-on .radio-banner { left: calc(var(--tl) + 126px); top: calc(var(--tt) + 60px); min-width: 0; width: min(280px, calc(100vw - 480px)); transform: none; } body.touch-on .radio-banner .rb-key { display: none; }
+  body.touch-on .menu-open .quick-menu { top: 12px; right: 150px; bottom: 12px; width: min(340px, 50vw); }
+  body.touch-on .menu-open .interact-prompt, body.touch-on .menu-open .stat-tile:not(:first-child), body.touch-on .menu-open .goal-hud, body.touch-on .menu-open .job-hud, body.touch-on .menu-open .gps-hud { display: none !important; }
+  body.touch-on .menu-open .world-pill { top: 48px; } body.touch-on .menu-open .world-pill span { display: none; }
+  body.touch-on .t-in p { margin: 12px 0 12px; } body.touch-on .t-in small { margin-top: 10px; }
+  body.touch-on .panel-modal.talk { bottom: 8px; max-height: 84vh; } body.touch-on .panel-modal.talk .dlg-text { font-size: 15px; line-height: 1.35; }
+}
 
 .touch-hud {
   position: fixed;
   inset: 0;
   pointer-events: none;
-  z-index: 60;
+  z-index: 28; /* under menus and panels */
 }
 .touch-joy {
   position: fixed;
-  left: 20px;
-  bottom: 22px;
+  left: var(--tl);
+  bottom: var(--tb);
   width: 118px;
   height: 118px;
   border-radius: 50%;
@@ -981,16 +1023,18 @@ body.touch-on .controls-hint { display: none; }
 }
 .touch-actions {
   position: fixed;
-  right: 16px;
-  bottom: 22px;
+  right: var(--tr);
+  bottom: var(--tb);
+  width: 176px;
   display: grid;
-  grid-template-columns: repeat(2, minmax(74px, auto));
-  gap: 8px;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
   touch-action: none;
 }
 .touch-btn {
+  grid-column: span 3;
   min-height: 46px;
-  padding: 8px 12px;
+  padding: 4px 2px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.2);
   background: rgba(var(--lagoon), 0.78);
@@ -999,11 +1043,13 @@ body.touch-on .controls-hint { display: none; }
   backdrop-filter: blur(8px);
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .touch-btn.primary { background: rgba(16, 185, 129, 0.86); border-color: #34d399; color: #fff; }
 .touch-btn.accent { background: var(--hot); border-color: #ffc36b; color: #240a10; }
 .touch-btn.danger { background: rgba(239, 68, 68, 0.82); border-color: #f87171; color: #fff; }
-.touch-btn.mini { min-height: 36px; font-size: 12px; opacity: 0.94; }
+.touch-btn.mini { min-height: 40px; font-size: 12px; opacity: 0.94; }
+.touch-btn.third { grid-column: span 2; }
 .touch-btn.pressed { transform: scale(0.94); filter: brightness(1.15); }
 
 /* ---- In-Car Radio Banner (Unified Vice Theme) ---- */
