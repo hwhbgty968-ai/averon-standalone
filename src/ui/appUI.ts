@@ -704,7 +704,7 @@ export class AppUI {
       } else if (e.code === 'KeyV') {
         const m = this.world.cycleCameraMode();
         this.store.toast('Camera View', `Switched to ${m} camera.`, 'info');
-      } else if (e.code === 'KeyR' && this.world.isDrivingCar()) {
+      } else if (e.code === 'KeyR' && this.world.isDrivingCar() && !this.world.guns.gun) { // with a gun out of the window, R reloads
         this.onRadio?.();
       } else if (e.code === 'F8') {
         e.preventDefault();

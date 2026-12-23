@@ -121,7 +121,7 @@ export const PAROLE_SEC = 300;
 export type BreakId = 'shim' | 'van' | 'wall';
 export interface BreakDef { id: BreakId; name: string; who: string; price: number; rep: number; text: string }
 export const BREAKS: BreakDef[] = [
-  { id: 'shim', name: 'Slip the lock', who: 'You', price: 0, rep: 0, text: 'You still have the handcuff shim. It does cell doors too. Nobody helps, nobody knows, and no car is waiting.' },
+  { id: 'shim', name: 'Slip the lock', who: 'You', price: 0, rep: 0, text: 'A handcuff shim does cell doors too. Nobody helps, nobody knows, and no car is waiting.' },
   { id: 'van', name: 'The laundry van', who: 'Vesper', price: 2500, rep: 5, text: 'Pip blinds the cameras for a minute. The laundry is at the end of the block, and the van leaves with you in it.' },
   { id: 'wall', name: 'Make some noise', who: 'Kane\'s crew', price: 6000, rep: 15, text: 'They bring the front door in and fight beside you. There will be a gun under your pillow. Every siren in the city will come.' },
 ];
