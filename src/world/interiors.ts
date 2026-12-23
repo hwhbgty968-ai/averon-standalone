@@ -130,14 +130,14 @@ export function buildInterior(
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   })();
-  const floorColor = kind === 'jail' ? '#6b6e74' : kind === 'underworld' ? '#26232a' : kind === 'cityhall' ? '#d9d3c6' : kind === 'debate' ? '#171a24' : kind === 'interview' ? '#4a4f55' : kind === 'clinic' ? '#cfd6dd' : kind === 'store' ? '#d8d4c8' : undefined;
+  const floorColor = kind === 'jail' ? '#6b6e74' : kind === 'underworld' ? '#26232a' : kind === 'cityhall' ? '#d9d3c6' : kind === 'debate' ? '#171a24' : kind === 'interview' ? '#4a4f55' : kind === 'boardroom' ? '#4d5560' : kind === 'clinic' ? '#cfd6dd' : kind === 'store' ? '#d8d4c8' : undefined;
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(W, D),
     floorColor ? std(floorColor, 0.45, 0.05) : new THREE.MeshStandardMaterial({ map: wood, roughness: 0.55, metalness: 0.08 })
   );
   floor.rotation.x = -Math.PI / 2;
   group.add(floor);
-  const wallColor = kind === 'pub' ? '#7a3b2e' : kind === 'restaurant' ? '#8a5a3c' : kind === 'fastfood' ? '#c9892f' : kind === 'clinic' ? '#e6eef2' : kind === 'store' ? '#e9e5da' : kind === 'hotel' ? '#4b3a5a' : kind === 'home' ? '#d9d2c4' : kind === 'underworld' ? '#2a1d22' : kind === 'court' ? '#cdbfa4' : kind === 'cityhall' ? '#ddd6c6' : kind === 'debate' ? '#10131f' : kind === 'interview' ? '#59636b' : '#8d939c';
+  const wallColor = kind === 'pub' ? '#7a3b2e' : kind === 'restaurant' ? '#8a5a3c' : kind === 'fastfood' ? '#c9892f' : kind === 'clinic' ? '#e6eef2' : kind === 'store' ? '#e9e5da' : kind === 'hotel' ? '#4b3a5a' : kind === 'home' ? '#d9d2c4' : kind === 'underworld' ? '#2a1d22' : kind === 'court' ? '#cdbfa4' : kind === 'cityhall' ? '#ddd6c6' : kind === 'debate' ? '#10131f' : kind === 'interview' ? '#59636b' : kind === 'boardroom' ? '#c9c6bf' : '#8d939c';
   const wallMat = std(wallColor, 0.9);
   box(W + 0.8, H, 0.4, wallMat, 0, H / 2, D / 2 + 0.2); // back
   box(0.4, H, D, wallMat, -W / 2 - 0.2, H / 2, 0); // left
@@ -593,6 +593,90 @@ export function buildInterior(
     det.group.rotation.y = Math.PI;
     sit(det);
     group.add(det.group);
+  } else if (kind === 'boardroom') {
+    hemi = 0.55;
+    const plaster = std('#d8d4cb', 0.95), walnut = std('#5a3822', 0.35, 0.05), steel = std('#2a2e33', 0.35, 0.8), leather = std('#23262b', 0.55, 0.05);
+    for (const sx of [-1, 1]) box(0.2, H, 9.6, plaster, sx * 6, H / 2, 0.8, true);
+    box(12, H, 0.2, plaster, 0, H / 2, -4, true);
+    for (let i = 0; i < 14; i++) box(0.8, 3.6, 0.05, i % 2 ? walnut : std('#51321e', 0.4), -5.45 + i * 0.84, 1.8, -3.87);
+    // Glass wall over the city: one view for the day and one for the evening
+    const view = (night: boolean): THREE.CanvasTexture => {
+      const c = document.createElement('canvas');
+      c.width = 1536; c.height = 512;
+      const g = c.getContext('2d')!, sky = g.createLinearGradient(0, 0, 0, 512);
+      (night ? ['#0a1030', '#2c2350', '#b0586a'] : ['#6fa9de', '#b3d3ec', '#efe3cf']).forEach((q, i) => sky.addColorStop(i / 2, q));
+      g.fillStyle = sky;
+      g.fillRect(0, 0, 1536, 512);
+      let seed = 7;
+      const rnd = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
+      for (let row = 0; row < 3; row++) for (let x = -30; x < 1536;) {
+        const bw = 46 + rnd() * 74, bh = (150 + rnd() * 190) * (1 - row * 0.2), top = 512 - bh, far = 2 - row;
+        g.fillStyle = night ? ['#0d1226', '#151a35', '#262a4c'][far] : ['#5d7288', '#7f95aa', '#a7b8c7'][far];
+        g.fillRect(x, top, bw, bh);
+        for (let wy = top + 8; wy < 508; wy += 11) for (let wx = x + 5; wx < x + bw - 6; wx += 9) {
+          if (night ? rnd() < 0.36 : rnd() < 0.8) { g.fillStyle = night ? `rgba(255,${190 + Math.floor(rnd() * 50)},120,${0.35 + rnd() * 0.6})` : `rgba(225,238,248,${0.12 + rnd() * 0.2})`; g.fillRect(wx, wy, 5, 6); }
+        }
+        x += bw + 3 + rnd() * 8;
+      }
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 8;
+      return t;
+    };
+    for (const night of [false, true]) {
+      const pane = new THREE.Mesh(new THREE.PlaneGeometry(12, 4), new THREE.MeshBasicMaterial({ map: view(night), toneMapped: false }));
+      pane.position.set(0, 2.55, 5.6);
+      pane.rotation.y = Math.PI;
+      pane.name = night ? 'view:night' : 'view:day';
+      group.add(pane);
+    }
+    for (let i = 0; i <= 6; i++) box(0.07, 4.1, 0.12, steel, -6 + i * 2, 2.5, 5.5);
+    for (const y of [0.5, 4.55]) box(12, 0.09, 0.14, steel, 0, y, 5.5);
+    box(12, 0.5, 0.3, walnut, 0, 0.25, 5.5);
+    // The table: a long top with rounded ends on two steel feet
+    const top = new THREE.Shape();
+    top.moveTo(-1.9, -0.62); top.lineTo(1.9, -0.62); top.absarc(1.9, 0, 0.62, -Math.PI / 2, Math.PI / 2, false); top.lineTo(-1.9, 0.62); top.absarc(-1.9, 0, 0.62, Math.PI / 2, Math.PI * 1.5, false);
+    const slab = new THREE.Mesh(new THREE.ExtrudeGeometry(top, { depth: 0.045, bevelEnabled: true, bevelSize: 0.015, bevelThickness: 0.012, bevelSegments: 2, curveSegments: 18 }), std('#6b4329', 0.22, 0.05));
+    slab.rotation.x = -Math.PI / 2;
+    slab.position.set(0, 0.735, 0.68);
+    group.add(slab);
+    for (const x of [-1.4, 1.4]) { box(0.12, 0.7, 0.5, steel, x, 0.37, 0.68); box(0.5, 0.03, 0.85, steel, x, 0.02, 0.68); }
+    // Chairs, papers, laptops and water
+    const chair = (x: number, z: number, back: number): void => {
+      box(0.52, 0.08, 0.5, leather, x, 0.45, z);
+      box(0.5, 0.66, 0.07, leather, x, 0.86, z + back * 0.27);
+      cyl(0.03, 0.03, 0.36, steel, x, 0.24, z, 8);
+      for (let k = 0; k < 5; k++) { const a = (k / 5) * Math.PI * 2, leg = box(0.3, 0.03, 0.045, steel, x + Math.cos(a) * 0.15, 0.05, z + Math.sin(a) * 0.15); leg.rotation.y = -a; }
+    };
+    for (const x of [-1.5, 0, 1.5]) { chair(x, -0.55, -1); chair(x, 1.95, 1); }
+    const paper = std('#f3f0e8', 0.9), glass = new THREE.MeshStandardMaterial({ color: '#cfe4ee', roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.35 });
+    for (const [x, z, a] of [[0.05, 0.36, 0.05], [0.0, 1.05, -0.06], [-1.5, 1.05, 0.04], [1.45, 1.02, 0.1], [-1.45, 0.36, -0.08]]) { const p = box(0.22, 0.008, 0.3, paper, x, 0.805, z); p.rotation.y = a; const pen = box(0.012, 0.012, 0.15, steel, x + 0.16, 0.808, z); pen.rotation.y = a + 0.3; }
+    for (const [x, z] of [[-0.42, 0.45], [0.42, 1.0], [-1.1, 1.08], [1.1, 1.0]]) cyl(0.032, 0.028, 0.11, glass, x, 0.856, z, 12);
+    cyl(0.055, 0.07, 0.24, glass, 0.75, 0.92, 0.68, 14);
+    box(0.34, 0.012, 0.24, steel, 1.5, 0.808, 1.12); { const lid = box(0.34, 0.22, 0.01, steel, 1.5, 0.915, 0.98); lid.rotation.x = -0.25; }
+    // A screen with the numbers on it, and a sideboard
+    const chart = document.createElement('canvas');
+    chart.width = 512; chart.height = 288;
+    { const g = chart.getContext('2d')!; g.fillStyle = '#10161f'; g.fillRect(0, 0, 512, 288); g.fillStyle = '#e8edf2'; g.font = '700 24px sans-serif'; g.fillText('This quarter', 28, 44); [70, 92, 84, 120, 138, 131, 168].forEach((v, i) => { g.fillStyle = i === 6 ? '#ff8f6b' : '#4f86b5'; g.fillRect(32 + i * 66, 256 - v, 44, v); }); }
+    const map = new THREE.CanvasTexture(chart);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const tv = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.24), new THREE.MeshBasicMaterial({ map, toneMapped: false }));
+    tv.position.set(-5.84, 1.9, 1.2);
+    tv.rotation.y = Math.PI / 2;
+    group.add(tv);
+    box(0.05, 1.34, 2.3, steel, -5.88, 1.9, 1.2);
+    box(0.5, 0.75, 2.4, walnut, 5.6, 0.38, 1.4);
+    plant(5.2, 4.5); plant(-5.2, 4.5);
+    for (const x of [-1.3, 1.3]) { cyl(0.012, 0.012, H - 2.75, steel, x, (H + 2.75) / 2, 0.68, 5); box(1.7, 0.06, 0.12, steel, x, 2.72, 0.68); box(1.62, 0.02, 0.08, new THREE.MeshBasicMaterial({ color: '#fff0d6' }), x, 2.685, 0.68); }
+    light(-1.2, 2.6, 0.6, '#ffe9cc', 7, 7);
+    light(1.2, 2.6, 0.6, '#ffe9cc', 7, 7);
+    light(0, 3.6, 4.2, '#cfe0f2', 9, 9);
+    light(0, 3.4, -2.6, '#ffe3bd', 6, 7);
+    // Seats 0 to 7 are the people you might be meeting (only one shows at a time), then two colleagues of theirs
+    const at = (idx: number, x: number, jacket: string, suit = true): void => { const q = mk(idx, { jacket, pants: suit ? jacket : '#1e2026', suit }); q.group.position.set(x, -0.4, 1.95); q.group.rotation.y = Math.PI + x * 0.12; sit(q); group.add(q.group); cast.push(q); };
+    ([[45, '#26334d'], [19, '#5a2438'], [38, '#4c4a3a'], [47, '#2f4f55'], [24, '#55606b', false], [42, '#4a3c2c'], [55, '#33363d'], [44, '#17191f']] as [number, string, boolean?][]).forEach(([idx, jacket, suit]) => at(idx, 0, jacket, suit));
+    at(56, -1.5, '#2b2f38');
+    at(29, 1.5, '#3b4252');
   } else if (kind === 'court') {
     hemi = 0.72;
     const oak = std('#6d4526', 0.45);
@@ -665,7 +749,7 @@ export function buildInterior(
     spot('bunk', 'Press E — Lie on the bunk', -9.0, 5.8, 2.4);
   }
 
-  if (!['court', 'interview', 'debate'].includes(kind)) exitSpot();
+  if (!['court', 'interview', 'debate', 'boardroom'].includes(kind)) exitSpot();
 
   const mg = 0.7;
   const bounds = { minX: origin.x - W / 2 + mg, maxX: origin.x + W / 2 - mg, minZ: origin.z - D / 2 + 0.4, maxZ: origin.z + D / 2 - mg };

@@ -1,7 +1,7 @@
 import { playSfx } from '../systems/audio';
 import type { GameStore } from '../systems/gameStore';
 import { BOATS, FERRY_FARE, FISH, FishingGame, ROD_PRICE, RUNS, isNight, waterAt } from '../systems/port';
-import { BIOS, CHAPTERS, ENDING_TEXT, ORIGINS, STEPS, currentStep, storiesHeard, type Ending } from '../systems/stories';
+import { BIOS, CHAPTERS, ENDING_TEXT, PAST, STEPS, currentStep, pastKnown, storiesHeard, type Ending } from '../systems/stories';
 import type { CityWorld } from '../world/cityWorld';
 import type { SceneNode } from './justiceFlow';
 
@@ -121,7 +121,7 @@ export class PortUI {
 
   // ---------- Journal ----------
   renderJournal(body: HTMLElement): void {
-    const s = this.store.story, o = this.store.originInfo(), step = currentStep(s);
+    const s = this.store.story, step = currentStep(s);
     this.nav(body, [['story', 'Your story'], ['people', `People (${storiesHeard(s)}/${Object.keys(BIOS).length * 3})`]], this.page, (k) => { this.page = k; });
     if (this.page === 'people') {
       for (const [key, b] of Object.entries(BIOS)) {
@@ -130,8 +130,8 @@ export class PortUI {
       }
       return;
     }
-    if (!o) { this.card(body, t('Your story has not begun', 'Who were you before all this?'), [['Begin', () => this.askOrigin()]]); return; }
-    this.card(body, t(o.name, o.past, `<span style="color:#8fe0b0">${o.perk}</span>`));
+    if (pastKnown(s)) this.card(body, t(PAST.name, PAST.text, `<span style="color:#8fe0b0">${PAST.perk}</span>`));
+    else this.card(body, t('You', PAST.before));
     if (step) this.card(body, t(`Chapter ${step.chapter + 1}: ${CHAPTERS[step.chapter]}`, `<b>${step.goal}.</b> ${step.hint}`), [['Set GPS', () => this.go(step.at.x, step.at.z, step.goal), false, 'btn gold']]);
     if (s.ending) this.card(body, t('What you decided', ENDING_TEXT[s.ending]));
     const done = STEPS.slice(0, s.step).filter((q) => q.recap);
@@ -140,29 +140,10 @@ export class PortUI {
   }
 
   // ---------- Story scenes ----------
-  /** Choose who you were. Shown once, the first time you play. */
-  askOrigin(): void {
-    const list = (): void => this.ui.showScene({
-      speaker: 'Before Averon knew your name',
-      text: 'Nineteen years ago the ferry Marigold went down in calm water, off Gull Island. Your mother, Jo Carrow, was her engineer. You were six. What happened to you after that?',
-      choices: ORIGINS.map((o) => ({ label: `${o.name}. ${o.line}`, pick: () => this.ui.showScene({
-        speaker: o.name, text: o.past, html: `<div class="uw-b" style="color:#8fe0b0;margin-top:8px">${o.perk}</div>`,
-        choices: [{ label: 'That was me.', pick: () => {
-          this.store.chooseOrigin(o.id);
-          this.ui.showScene(null);
-          this.syncStory();
-          this.store.toast('Your journal', 'Someone left an umbrella with your name on it at The Gilded Lion. Press J to open your journal.', 'success');
-        } }, { label: 'No. Something else.', pick: list }],
-      }) })),
-    });
-    list();
-  }
-
   /** Play the current step of the main story. */
   playStep(): void {
     const s = this.store.story, step = currentStep(s);
-    if (!step || !s.origin) return;
-    const origin = s.origin;
+    if (!step) return;
     let end: Ending | undefined;
     const finish = (): void => {
       this.ui.showScene(null);
@@ -177,7 +158,7 @@ export class PortUI {
       if (!line) return finish();
       const say = line.say ?? [{ label: 'Go on.' }];
       this.ui.showScene({
-        speaker: line.who, text: typeof line.text === 'function' ? line.text(origin) : line.text,
+        speaker: line.who, text: line.text,
         choices: say.map((c) => ({ label: c.label, pick: () => {
           if ('end' in c && c.end) end = c.end;
           const reply = 'reply' in c ? c.reply : undefined;
@@ -193,7 +174,7 @@ export class PortUI {
   syncStory(): void {
     const s = this.store.story, step = currentStep(s);
     this.world.storySpot = step && !step.who ? { x: step.at.x, z: step.at.z, r: step.at.r ?? 5, label: step.act ?? step.goal } : null;
-    this.world.port.joHere = s.step >= STEPS.length - 1 && !!s.origin;
+    this.world.port.joHere = s.step >= STEPS.length - 1;
     this.goal.style.display = step ? 'block' : 'none';
     if (step) this.goal.innerHTML = `<small>${CHAPTERS[step.chapter]}</small>${step.goal}`;
   }

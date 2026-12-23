@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { getTalkTree, type DialogueCtx } from '../src/systems/dialogue';
 import { GameStore } from '../src/systems/gameStore';
 import { BOATS, FISH, FishingGame, PORT_PEOPLE, RUNS, catchValue, pickFish, waterAt } from '../src/systems/port';
-import { BIOS, ORIGINS, PART_WAIT_MS, STEPS, currentStep, newStory, nextPart } from '../src/systems/stories';
+import { BIOS, PART_WAIT_MS, PAST, STEPS, currentStep, newStory, nextPart, pastKnown } from '../src/systems/stories';
 import { SHORE_Z, STEP, Solids } from '../src/world/solids';
 
 const fresh = (): GameStore => { const s = new GameStore(); s.resetSave(); s.state.cash = 100_000; return s; };
@@ -132,7 +132,7 @@ describe('stories', () => {
     for (const p of PORT_PEOPLE) expect(getTalkTree(p.id, ctx)?.start.text.length, p.id).toBeGreaterThan(10);
   });
   it('offers the main story from the right person only', () => {
-    const story = { ...newStory(), origin: 'dock' as const };
+    const story = newStory();
     talkers.forEach((st) => {
       story.step = STEPS.indexOf(st);
       for (const key of ['bartender', 'tom', 'ines', 'bram', 'femi', 'kestrel']) {
@@ -153,15 +153,13 @@ describe('stories', () => {
     s.hearPart('rosa'); s.hearPart('rosa');
     expect(nextPart(s.story, 'rosa', t + 1e9)).toBeNull();
   });
-  it('runs from the umbrella to the bench for every past and every ending', () => {
-    for (const o of ORIGINS) for (const end of ['truth', 'law', 'money'] as const) {
+  it('runs from the umbrella to the bench for every ending', () => {
+    for (const end of ['truth', 'law', 'money'] as const) {
       const s = fresh();
-      expect(currentStep(s.story)).toBeNull();
-      s.chooseOrigin(o.id);
       const cash = s.state.cash;
       for (const st of STEPS) {
         expect(currentStep(s.story)?.id).toBe(st.id);
-        for (const l of st.lines) expect((typeof l.text === 'function' ? l.text(o.id) : l.text).length).toBeGreaterThan(5);
+        for (const l of st.lines) expect(l.text.length).toBeGreaterThan(5);
         s.advanceStory(st.id === 'ashworth' ? end : undefined);
       }
       expect(currentStep(s.story)).toBeNull();
@@ -170,16 +168,28 @@ describe('stories', () => {
       expect(s.state.cash - cash).toBe(end === 'money' ? 60_000 : 5000);
     }
   });
-  it('gives each past its perk', () => {
-    const dock = fresh(); dock.chooseOrigin('dock');
-    expect(dock.port.rod).toBe(true);
-    expect(dock.hirePrice('skiff')).toBe(30);
-    const heir = fresh(); heir.chooseOrigin('heir');
-    expect(heir.state.cash).toBe(101_500);
-    const run = fresh(); run.chooseOrigin('runaway'); run.addDirty(100, 'x');
-    expect(run.crime.dirty).toBe(115);
-    const med = fresh(), h = med.hospitalFactor(); med.chooseOrigin('medic');
-    expect(med.hospitalFactor()).toBeCloseTo(h / 2);
+  it('gives everybody the same past, and keeps it quiet until the story tells it', () => {
+    const s = fresh(), old = fresh();
+    (old.story as { origin?: string }).origin = 'heir'; // a save from when you could choose
+    for (const q of [s, old]) {
+      expect(pastKnown(q.story)).toBe(false);
+      expect(q.hirePrice('skiff')).toBe(40);
+      expect(PAST.before).not.toMatch(/mother|Marigold|Rosa/);
+      while (currentStep(q.story)!.id !== 'bram') q.advanceStory();
+      expect(pastKnown(q.story)).toBe(true);
+      expect(q.port.rod).toBe(true);
+      expect(q.hirePrice('skiff')).toBe(30);
+    }
+    expect(old.state.cash).toBe(s.state.cash);
+  });
+  it('nobody gives the ending away early', () => {
+    const s = newStory();
+    s.heard.kestrel = 1; s.heard.bram = 1;
+    expect(nextPart(s, 'kestrel', 1e9)).toBeNull();
+    expect(nextPart(s, 'bram', 1e9)).toBeNull();
+    s.step = STEPS.length;
+    expect(nextPart(s, 'kestrel', 1e9)).toBe(1);
+    expect(nextPart(s, 'bram', 1e9)).toBe(1);
   });
   it('keeps old saves working', () => {
     const s = fresh();

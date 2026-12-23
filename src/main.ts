@@ -8,6 +8,7 @@ import { isSerious, recordCrime, type Charge } from './systems/justice';
 import { JusticeFlow } from './ui/justiceFlow';
 import { Shell } from './ui/shell';
 import { CivicUI } from './ui/civicUI';
+import { CompanyUI } from './ui/companyUI';
 import { PortUI } from './ui/portUI';
 import { ShadyUI } from './ui/shadyUI';
 import { FlyUI } from './ui/flyUI';
@@ -44,11 +45,12 @@ const civic = new CivicUI(ui, store, world);
 ui.civic = civic;
 const port = new PortUI(ui, store, world, ui.hud);
 ui.port = port;
+const company = new CompanyUI(ui, store, world);
+ui.company = company;
 const shady = new ShadyUI(ui, store, world);
 ui.shady = shady;
 const flying = new FlyUI(ui, store, world, ui.hud);
 ui.fly = flying;
-let askedOrigin = false;
 world.setOwnFuel(store.life.fuel ?? 100);
 let pendingCivic: 'debate' | 'result' | null = null;
 let seasonShown = '';
@@ -208,6 +210,7 @@ function animate(now: number): void {
         farAt = place;
       }
     }
+    company.tick();
     world.setHomeInfo(store.state.housing.currentHomeId, store.state.housing.ownedHomes, store.life.homeUpgrades ?? {});
     ui.updateMessageBadge();
     {
@@ -307,10 +310,7 @@ function animate(now: number): void {
 
   if (blackoutLockSec > 0) blackoutLockSec -= dt;
   world.setImpairment(store.life.tipsy, blackoutLockSec > 0, store.life.impoundSec > 0);
-  if (!askedOrigin && !store.story.origin && !world.intro && !world.isBusy() && !ui.busy() && !court.active && !world.isJailed()) {
-    askedOrigin = true;
-    port.askOrigin();
-  }
+  if (!store.story.told && !world.intro && !world.isBusy() && !ui.busy() && !court.active && !world.isJailed()) store.tellOfUmbrella();
   port.tick(dt);
   shady.tick(dt);
   flying.tick(dt);

@@ -1,6 +1,7 @@
 import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, QUIET_PRICE, RIVALS, fenceCut, payFor, rankFor, undercroftDoor, undercroftOpen, undercroftTasks } from '../systems/crime';
 import { chargeList, evidence } from '../systems/justice';
 import type { SceneNode } from './justiceFlow';
+import type { CompanyUI } from './companyUI';
 import type { CivicUI } from './civicUI';
 import type { PortUI } from './portUI';
 import type { ShadyUI } from './shadyUI';
@@ -702,7 +703,9 @@ export class AppUI {
   public port: PortUI | null = null;
   public shady: ShadyUI | null = null;
   public fly: FlyUI | null = null;
-  public open(tab: 'Port' | 'Journal'): void { if (this.activePanel !== tab) this.togglePanel(tab); }
+  public company: CompanyUI | null = null;
+  public get showing(): PanelTab { return this.activePanel; }
+  public open(tab: 'Port' | 'Journal' | 'Businesses' | 'Employees'): void { if (this.activePanel !== tab) this.togglePanel(tab); }
   public close(): void { if (this.activePanel && !this.scene) this.togglePanel(null); }
   public redraw(): void { if (this.activePanel && !this.scene) this.renderPanel(); }
   public openCity(tab: 'city' | 'election' | 'office'): void {
@@ -800,7 +803,7 @@ export class AppUI {
       return;
     }
 
-    const focusedBudget = document.activeElement?.id === 'asx-budget-input' || document.activeElement?.id === 'gps-search';
+    const focusedBudget = document.activeElement?.id === 'asx-budget-input' || document.activeElement?.id === 'gps-search' || document.activeElement?.id === 'co-name';
     if (this.activePanel && !focusedBudget) {
       this.renderPanel();
     }
@@ -827,7 +830,7 @@ export class AppUI {
       Phone: 'Messages',
       GPS: 'GPS Navigation',
       Stocks: 'AVERON Stock Exchange (ASX)',
-      Businesses: 'AVERON Enterprises & Operations',
+      Businesses: 'Your companies',
       Employees: 'Workforce & Operational Staffing',
       Careers: 'Careers & Side Hustles',
       City: 'The Republic of AVERON',
@@ -860,7 +863,7 @@ export class AppUI {
     if (this.activePanel === 'Phone') this.renderPhone(body);
     else if (this.activePanel === 'GPS') this.renderGps(body);
     else if (this.activePanel === 'Stocks') this.renderStocks(body);
-    else if (this.activePanel === 'Businesses') this.renderBusinesses(body);
+    else if (this.activePanel === 'Businesses') this.company?.render(body);
     else if (this.activePanel === 'Employees') this.renderEmployees(body);
     else if (this.activePanel === 'Careers') this.renderCareers(body);
     else if (this.activePanel === 'City') this.civic?.render(body);
@@ -1274,70 +1277,6 @@ export class AppUI {
     }
   }
 
-  private renderBusinesses(body: HTMLElement): void {
-    const metrics = this.store.getMetrics();
-    for (const def of BUSINESSES) {
-      const owned = this.store.state.businesses[def.id];
-      const ev = metrics.businessEvals[def.id];
-      const card = document.createElement('div');
-      card.className = 'card';
-
-      const reqText = def.roleSlots
-        .filter((s) => s.required)
-        .map((s) => `${s.minCount}x ${s.roleId.replace('_', ' ')}`)
-        .join(', ');
-
-      if (!owned) {
-        card.innerHTML = `
-          <div class="card-row">
-            <div>
-              <div style="font-size:14px;font-weight:800">${def.name} <span style="font-size:11px;color:#38bdf8">(${def.industry})</span></div>
-              <div style="font-size:11px;color:#94a3b8;margin-top:2px">${def.description}</div>
-              <div style="font-size:11px;color:#f5b942;margin-top:4px">Required Staff: ${reqText}</div>
-            </div>
-          </div>
-        `;
-        const b = document.createElement('button');
-        b.className = 'btn emerald';
-        b.textContent = `Found ($${def.foundCost.toLocaleString()})`;
-        b.onclick = () => this.store.foundBusiness(def.id);
-        card.firstElementChild!.appendChild(b);
-      } else {
-        const upCost = getUpgradeCost(def, owned.level);
-        const missing = ev?.missingRequiredRoles ?? [];
-        card.innerHTML = `
-          <div class="card-row">
-            <div>
-              <div style="font-size:14px;font-weight:800">${def.name} <span style="color:#f5b942">Lv.${owned.level}</span></div>
-              <div style="font-size:11px;color:#94a3b8">
-                Net: <strong style="color:${(ev?.netProfitPerSec ?? 0) >= 0 ? '#10b981' : '#ef4444'}">${formatRate(ev?.netProfitPerSec ?? 0)}</strong>
-                · Sales: ${(ev?.salesPerMin ?? 0).toFixed(1)}/m · Supply: ${owned.supplyPct.toFixed(0)}% · Morale: ${owned.staffMorale}%
-              </div>
-              ${missing.length > 0 ? `<div style="font-size:11px;color:#ef4444;margin-top:3px">Missing required staff: ${missing.join(', ')} (Assign in Staff tab!)</div>` : `<div style="font-size:11px;color:#10b981;margin-top:3px">Operational staff filled${ev?.managerBonusActive ? ' · Manager +12% active!' : ''}</div>`}
-            </div>
-          </div>
-        `;
-        const actions = document.createElement('div');
-        actions.style.cssText = 'display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;';
-        const upBtn = document.createElement('button');
-        upBtn.className = 'btn';
-        upBtn.textContent = owned.level >= def.maxLevel ? 'Max Level' : `Upgrade ($${upCost.toLocaleString()})`;
-        upBtn.onclick = () => this.store.upgradeBusiness(def.id);
-        const restockBtn = document.createElement('button');
-        restockBtn.className = 'btn emerald';
-        restockBtn.textContent = `Restock (${owned.supplyPct.toFixed(0)}%)`;
-        restockBtn.onclick = () => this.store.restockBusiness(def.id);
-        const autoBtn = document.createElement('button');
-        autoBtn.className = 'btn dark';
-        autoBtn.textContent = `Auto-Restock: ${owned.autoRestock ? 'ON' : 'OFF'}`;
-        autoBtn.onclick = () => this.store.toggleAutoRestock(def.id);
-        actions.append(upBtn, restockBtn, autoBtn);
-        card.appendChild(actions);
-      }
-      body.appendChild(card);
-    }
-  }
-
   private renderEmployees(body: HTMLElement): void {
     const info = document.createElement('div');
     info.className = 'card';
@@ -1351,7 +1290,7 @@ export class AppUI {
         const sal = getEffectiveSalary(emp.roleId, emp.skillLevel);
         const row = document.createElement('div');
         row.className = 'card card-row';
-        row.innerHTML = `<div><div style="font-size:13px;font-weight:700">${emp.name}</div><div style="font-size:11px;color:#94a3b8">Wage: $${sal.toFixed(1)}/s · Assigned: <strong style="color:#38bdf8">${emp.businessId ?? 'Unassigned'}</strong></div></div>`;
+        row.innerHTML = `<div><div style="font-size:13px;font-weight:700">${emp.name}</div><div style="font-size:11px;color:#94a3b8">Wage: $${sal.toFixed(1)}/s · Assigned: <strong style="color:#38bdf8">${emp.businessId ? this.store.bizName(emp.businessId) : 'Unassigned'}</strong></div></div>`;
         const ctrl = document.createElement('div');
         ctrl.style.cssText = 'display:flex;gap:6px;align-items:center;';
         const sel = document.createElement('select');
@@ -1364,7 +1303,7 @@ export class AppUI {
           const bDef = BUSINESSES.find((b) => b.id === bId);
           const opt = document.createElement('option');
           opt.value = bId;
-          opt.textContent = bDef?.name ?? bId;
+          opt.textContent = this.store.state.businesses[bId]?.co?.name ?? bDef?.name ?? bId;
           if (emp.businessId === bId) opt.selected = true;
           sel.appendChild(opt);
         }

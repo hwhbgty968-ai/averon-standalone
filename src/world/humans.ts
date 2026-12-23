@@ -20,6 +20,8 @@ export interface Uniform {
   pants: string;
   hat?: string;
   stripe?: string;
+  /** A proper suit in these colours, not work clothes. */
+  suit?: boolean;
 }
 
 type V3 = [number, number, number];
@@ -344,13 +346,13 @@ function lookOf(idx: number, player: boolean, uniform?: Uniform): Look {
   for (const a of [1 - old, old]) for (const s of [g, 1 - g]) for (const e of wob) mix.push((a * s * e) / sum);
   const fit = player ? 0.45 : h(23, 7) * (fem ? 0.25 : 0.6), heavy = player ? 0 : Math.max(0, h(29, 9) * 1.1 - 0.5);
   mix.push(fem ? 0 : fit, fem ? 0 : heavy, fem ? fit : 0, fem ? heavy : 0);
-  const style: Style = uniform ? 5 : player ? 3 : fem ? ([0, 3, 4, 1, 6, 4, 2] as const)[Math.floor(hash(idx + 41) * 7)] : ([0, 1, 2, 3, 6, 1, 3] as const)[Math.floor(hash(idx + 41) * 7)];
+  const style: Style = uniform?.suit ? 2 : uniform ? 5 : player ? 3 : fem ? ([0, 3, 4, 1, 6, 4, 2] as const)[Math.floor(hash(idx + 41) * 7)] : ([0, 1, 2, 3, 6, 1, 3] as const)[Math.floor(hash(idx + 41) * 7)];
   const curly = tone === 4 || tone === 5;
   const cut: Cut = player ? 5 : fem ? (curly ? ([4, 2, 4, 3] as const)[Math.floor(hash(idx + 77) * 4)] : ([1, 8, 2, 3, 1] as const)[Math.floor(hash(idx + 77) * 5)]) : curly ? ([6, 7, 4, 6] as const)[Math.floor(hash(idx + 77) * 4)] : ([0, 5, 6, 0, 5] as const)[Math.floor(hash(idx + 77) * 5)];
   const hat = uniform?.hat ?? (!player && idx % 9 === 4 && style !== 2 && style !== 4 ? ['#7d2a2a', '#23405c', '#2b2d33'][idx % 3] : undefined);
   const hairC = new THREE.Color(player ? '#211813' : HAIRS[tone >= 3 ? [0, 3, 6][idx % 3] : tone === 6 ? [0, 3][idx % 2] : Math.floor(h(5, 2) * HAIRS.length)]).lerp(new THREE.Color('#9a9894'), clamp(old * 1.5 - 0.15));
   return {
-    idx, fem, mix, style, hat, uniform, slim: h(3, 11),
+    idx, fem, mix, style, hat, uniform: uniform?.suit ? undefined : uniform, slim: h(3, 11),
     cut: hat && (cut === 4 || cut === 0 || cut === 5 || cut === 2) ? 6 : cut,
     top: uniform?.jacket ?? (player ? '#26384f' : style === 2 ? SUITS[Math.floor(hash(idx + 3) * SUITS.length)] : TOPS[Math.floor(hash(idx + 3) * TOPS.length)]), legs: uniform?.pants ?? (player ? '#23272f' : style === 2 ? SUITS[Math.floor(hash(idx + 3) * SUITS.length)] : TROUSERS[Math.floor(h(3, 11) * TROUSERS.length)]),
     skin: player ? '#bd8a66' : SKINS[tone], hair: '#' + hairC.getHexString(), shoe: uniform ? '#14151a' : style === 2 ? ['#17181c', '#3a2418'][idx % 2] : player ? '#dfe0e2' : SHOES[Math.floor(h(11, 1) * SHOES.length)],

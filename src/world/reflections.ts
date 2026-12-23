@@ -10,17 +10,24 @@ import { NOISE, WORLD_FX } from './cinematic';
 export class StreetReflections extends Pass {
   private quad: FullScreenQuad;
   private mat: THREE.ShaderMaterial;
+  /** Depth of the finished picture. The contact-shadow depth leaves out people, leaves and far-off things, so it cannot tell who is standing in front. */
+  private seen = new THREE.WebGLRenderTarget(4, 4, { type: THREE.FloatType, format: THREE.RedFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false });
+  private copy = new FullScreenQuad(new THREE.ShaderMaterial({
+    uniforms: { tDepth: { value: null } }, depthTest: false, depthWrite: false, toneMapped: false,
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
+    fragmentShader: 'uniform sampler2D tDepth; varying vec2 vUv; void main(){ gl_FragColor = vec4(texture2D(tDepth, vUv).x, 0., 0., 1.); }',
+  }));
   constructor(private ao: GTAOPass, private camera: THREE.PerspectiveCamera) {
     super();
     this.mat = new THREE.ShaderMaterial({
       uniforms: {
-        tDiffuse: { value: null }, tDepth: { value: null }, tNormal: { value: null },
+        tDiffuse: { value: null }, tDepth: { value: null }, tScene: { value: null }, tNormal: { value: null },
         uProj: { value: new THREE.Matrix4() }, uView: { value: new THREE.Matrix4() }, uInvProj: { value: new THREE.Matrix4() }, uInvView: { value: new THREE.Matrix4() },
         uCam: { value: new THREE.Vector3() }, uTime: WORLD_FX.uTime, uDamp: WORLD_FX.uDamp, uWet: WORLD_FX.uWet, uNight: WORLD_FX.uNight,
       },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
       fragmentShader: `
-        uniform sampler2D tDiffuse, tDepth, tNormal; uniform mat4 uProj, uView, uInvProj, uInvView; uniform vec3 uCam; uniform float uTime, uDamp, uWet, uNight; varying vec2 vUv;
+        uniform sampler2D tDiffuse, tDepth, tScene, tNormal; uniform mat4 uProj, uView, uInvProj, uInvView; uniform vec3 uCam; uniform float uTime, uDamp, uWet, uNight; varying vec2 vUv;
         ${NOISE}
         vec3 worldAt(vec2 uv, float d){ vec4 v = uInvProj * vec4(vec3(uv, d) * 2. - 1., 1.); return (uInvView * vec4(v.xyz / v.w, 1.)).xyz; }
         float viewZ(vec2 uv, float d){ vec4 v = uInvProj * vec4(vec3(uv, d) * 2. - 1., 1.); return -v.z / v.w; }
@@ -35,6 +42,8 @@ export class StreetReflections extends Pass {
           if (dist > (water ? 1400. : 240.)) return;
           vec3 n = normalize((uInvView * vec4(texture2D(tNormal, vUv).xyz * 2. - 1., 0.)).xyz);
           if (n.y < .96) return;
+          // Somebody or something stands between us and this bit of ground: leave them alone
+          if (viewZ(vUv, d) - viewZ(vUv, texture2D(tScene, vUv).x) > .04 + dist * .012) return;
           float gloss;
           vec2 rip;
           if (water) {
@@ -64,11 +73,11 @@ export class StreetReflections extends Pass {
             if (c.w <= 0.) break;
             vec2 uv = c.xy / c.w * .5 + .5;
             if (uv.x < 0. || uv.x > 1. || uv.y > 1. || uv.y < 0.) break;
-            float sd = texture2D(tDepth, uv).x;
+            float sd = texture2D(tScene, uv).x;
             float gap = c.w - viewZ(uv, sd);
             if (sd < .99999 && gap > 0. && gap < st * 1.8 + t * .1) {
               float a = prev, b = t;
-              for (int k = 0; k < 4; k++) { float m = (a + b) * .5; vec4 c2 = uProj * uView * vec4(p + R * m, 1.); vec2 u2 = c2.xy / c2.w * .5 + .5; if (c2.w > viewZ(u2, texture2D(tDepth, u2).x)) { b = m; uv = u2; } else a = m; }
+              for (int k = 0; k < 4; k++) { float m = (a + b) * .5; vec4 c2 = uProj * uView * vec4(p + R * m, 1.); vec2 u2 = c2.xy / c2.w * .5 + .5; if (c2.w > viewZ(u2, texture2D(tScene, u2).x)) { b = m; uv = u2; } else a = m; }
               huv = uv; hit = 1.; break;
             }
             prev = t; st *= 1.25; t += st;
@@ -88,7 +97,17 @@ export class StreetReflections extends Pass {
         }`,
       depthTest: false, depthWrite: false, toneMapped: false,
     });
+    this.mat.uniforms.tScene.value = this.seen.texture;
     this.quad = new FullScreenQuad(this.mat);
+  }
+
+  /** Call straight after the scene is drawn: the passes in between reuse that buffer, so the depth has to be kept now. */
+  keepDepth(renderer: THREE.WebGLRenderer, from: THREE.WebGLRenderTarget): void {
+    const { width, height } = (this.ao as unknown as { normalRenderTarget: THREE.WebGLRenderTarget }).normalRenderTarget;
+    if (this.seen.width !== width || this.seen.height !== height) this.seen.setSize(width, height);
+    (this.copy.material as THREE.ShaderMaterial).uniforms.tDepth.value = from.depthTexture;
+    renderer.setRenderTarget(this.seen);
+    this.copy.render(renderer);
   }
 
   override render(renderer: THREE.WebGLRenderer, writeBuffer: THREE.WebGLRenderTarget, readBuffer: THREE.WebGLRenderTarget): void {
@@ -104,5 +123,5 @@ export class StreetReflections extends Pass {
     this.quad.render(renderer);
   }
 
-  override dispose(): void { this.mat.dispose(); this.quad.dispose(); }
+  override dispose(): void { this.mat.dispose(); this.quad.dispose(); this.copy.material.dispose(); this.copy.dispose(); this.seen.dispose(); }
 }

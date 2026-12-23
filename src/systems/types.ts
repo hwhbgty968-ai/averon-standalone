@@ -132,6 +132,7 @@ export interface OwnedBusiness {
   pricingTier: PricingTier;
   staffMorale: number;
   autoRestock: boolean;
+  co?: import('./company').Company;
 }
 
 export interface HiredEmployee {
@@ -216,6 +217,7 @@ export interface LifeState {
   lastIncident?: string;
   port?: import('./port').PortSave;
   story?: import('./stories').StorySave;
+  board?: import('./company').Board;
   shady?: import('./shady').ShadySave;
   fly?: import('./outlands').FlySave;
 }
@@ -286,6 +288,9 @@ export interface BusinessEvalResult {
   overheadPerSec: number;
   wagesPerSec: number;
   taxPerSec: number;
+  contractPerSec: number;
+  loanPerSec: number;
+  investorPerSec: number;
   totalExpensesPerSec: number;
   netProfitPerSec: number;
 }

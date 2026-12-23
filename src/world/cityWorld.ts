@@ -309,9 +309,11 @@ export class CityWorld {
 
     // Optional Post-processing with UnrealBloom (used only on High quality; safely falls back to direct render)
     try {
-      const rt = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, { type: THREE.HalfFloatType, samples: 4 });
+      const rt = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(window.innerWidth, window.innerHeight) });
       this.composer = new EffectComposer(this.renderer, rt);
-      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      const picture = new RenderPass(this.scene, this.camera), draw = picture.render.bind(picture);
+      picture.render = (...a: Parameters<typeof draw>) => { draw(...a); if (this.mirror?.enabled) this.mirror.keepDepth(a[0], a[2]); };
+      this.composer.addPass(picture);
       try {
         // Ambient occlusion: soft contact shadows under trees, benches, cars, building bases (High only)
         this.aoPass = new GTAOPass(this.scene, this.camera, window.innerWidth, window.innerHeight);
@@ -2155,17 +2157,17 @@ export class CityWorld {
   private stageDef: InteriorDef | null = null;
 
   /** Fade into a set, put the player on their mark, then call back when the room is showing. */
-  public enterStage(kind: 'interview' | 'court' | 'debate', title: string, then: () => void): void {
+  public enterStage(kind: 'interview' | 'court' | 'debate' | 'boardroom', title: string, then: () => void): void {
     this.cine = null;
     this.port.ashore();
     this.air.abandon();
     this.stageBack = this.interiorId ? this.outside.clone().setY(0.32) : (this.isDriving ? this.heroCarPos : this.playerPos).clone().setY(0.32);
-    if (kind !== 'debate') this.crime.reset('You were arrested');
+    if (kind === 'interview' || kind === 'court') this.crime.reset('You were arrested');
     if (this.isDriving) this.haltCar(true);
     this.guns.equip(null);
     this.unlockPointer();
     const key = `stage:${kind}`;
-    if (!this.venueInfo.has(key)) this.venueInfo.set(key, { kind, name: kind === 'court' ? 'AVERON Crown Court' : kind === 'debate' ? 'AVERON Decides' : 'Interview Room 2', accent: '#c9a24a', cx: 35 });
+    if (!this.venueInfo.has(key)) this.venueInfo.set(key, { kind, name: kind === 'court' ? 'AVERON Crown Court' : kind === 'debate' ? 'AVERON Decides' : kind === 'boardroom' ? 'The Boardroom' : 'Interview Room 2', accent: '#c9a24a', cx: 35 });
     this.startCine({
       title, dur0: 1.3, dur1: 0.6,
       mid: () => {
@@ -2174,7 +2176,7 @@ export class CityWorld {
         this.interiorVenueId = key;
         this.playerYaw = kind === 'debate' ? Math.PI : 0;
         this.stageDef = d;
-        this.stage = { pos: new THREE.Vector3(), look: new THREE.Vector3(), seated: kind === 'interview', kind, o: d.origin.clone(), t: 0 };
+        this.stage = { pos: new THREE.Vector3(), look: new THREE.Vector3(), seated: kind === 'interview' || kind === 'boardroom', kind, o: d.origin.clone(), t: 0 };
         this.stageShot('wide', true);
         stopMusic();
         then();
@@ -2182,11 +2184,20 @@ export class CityWorld {
     });
   }
 
-  public stageShot(name: 'wide' | 'judge' | 'jury' | 'prosecutor' | 'you' | 'witness' | 'detective' | 'rivals' | 'audience', cut = false): void {
+  /** Who sits opposite you in the boardroom, and whether it is dark outside the window. */
+  public boardGuest(seat: number, clock: number): void {
+    const d = this.stageDef, night = clock < 6.3 || clock > 18.6;
+    d?.cast.forEach((q, i) => { q.group.visible = i === seat || i > 7; });
+    for (const n of ['day', 'night']) { const v = d?.group.getObjectByName(`view:${n}`); if (v) v.visible = (n === 'night') === night; }
+  }
+
+  public stageShot(name: 'wide' | 'judge' | 'jury' | 'prosecutor' | 'you' | 'witness' | 'detective' | 'rivals' | 'audience' | 'guest' | 'table', cut = false): void {
     const s = this.stage;
     if (!s) return;
     const court = s.kind === 'court';
-    const set: Record<string, [number, number, number, number, number, number]> = s.kind === 'debate'
+    const set: Record<string, [number, number, number, number, number, number]> = s.kind === 'boardroom'
+      ? { wide: [-4.4, 2.3, -2.9, 0.5, 0.95, 1.4], guest: [-0.75, 1.3, -0.35, 0.05, 0.98, 1.95], you: [0.95, 1.35, 2.3, -0.05, 0.95, -0.6], table: [3.6, 1.7, -0.9, -0.4, 0.85, 1.1] }
+      : s.kind === 'debate'
       ? { wide: [-6.5, 3.4, -6.2, 0.6, 1.5, 4], you: [0.9, 1.75, 1.2, 0, 1.28, 4.15], rivals: [6.4, 2.1, 0.2, -1.4, 1.45, 4.1], audience: [2.6, 2.6, 3, -1.4, 0.7, -3] }
       : court
       ? { wide: [-7.6, 4.0, -6.2, 1.6, 1.3, 3.2], judge: [0.6, 2.6, 3.1, 0, 2.0, 6.5], jury: [2.2, 2.4, 0.4, 8.6, 0.95, 1.4], prosecutor: [1.4, 1.75, 2.6, 2.55, 0.95, -0.1], you: [-1.6, 1.7, 2.7, -3.4, 0.9, -0.2], witness: [-3.6, 1.95, 2.3, -5.6, 1.5, 5.1] }
@@ -2227,7 +2238,7 @@ export class CityWorld {
 
   /** Leave the set: walk free outside the police station. */
   public endStage(free: boolean, then?: () => void): void {
-    const back = this.stage?.kind === 'debate' ? this.stageBack : null;
+    const back = this.stage?.kind === 'debate' || this.stage?.kind === 'boardroom' ? this.stageBack : null;
     this.stage = null;
     if (!free) return;
     this.cine = null;

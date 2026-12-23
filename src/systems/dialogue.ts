@@ -1,4 +1,4 @@
-import { BIOS, currentStep, nextPart, type StorySave } from './stories';
+import { BIOS, currentStep, nextPart, pastKnown, played, type StorySave } from './stories';
 
 export interface DialogueCtx {
   story?: StorySave;
@@ -272,7 +272,15 @@ export function getTalkTree(key: string, ctx: DialogueCtx): DialogueTree | null 
   for (const c of t.extra ?? []) startChoices.push(c);
   if (key === 'doctor' && (ctx.habit ?? 0) > 5) startChoices.push({ label: 'I want to stop using. ($300)', action: 'detox' });
   startChoices.push(bye);
-  tree['start'] = { speaker: t.name, text: drunk ? t.introDrunk! : t.intro, choices: startChoices };
+  let intro = drunk ? t.introDrunk! : t.intro;
+  if (key === 'rosa' && ctx.story && pastKnown(ctx.story)) {
+    intro = 'There you are. You are thin. Wash your hands and tell me what you have caught.';
+    if (played(ctx.story, 'vesper')) {
+      startChoices.splice(-1, 0, { label: 'You sent her photographs.', next: 'rosaKnew' });
+      tree['rosaKnew'] = { speaker: t.name, text: 'I sent photographs to a steel door, once a year. I never asked who opened them. If I had asked, somebody might have told me, and then I would have had to lie to you. I am a terrible liar, love. So I gutted fish.', choices: [{ label: 'Come here, Rosa.', next: 'start' }, bye] };
+    }
+  }
+  tree['start'] = { speaker: t.name, text: intro, choices: startChoices };
   return tree;
 }
 

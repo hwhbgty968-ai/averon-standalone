@@ -207,7 +207,7 @@ export const HOUSING: HousingDef[] = [
   { id: 'family_house', name: 'Maple Family House', tier: 'House', description: 'Detached family home with a garage, porch and a proper garden.', rentPerCycle: 1_700, buyPrice: 42_000, canBuy: true, valuation: 42_000 },
   { id: 'hillside_villa', name: 'AVERON Sovereign Villa', tier: 'Villa', description: 'Architectural hillside estate with private terrace & skyline panorama.', rentPerCycle: 3_200, buyPrice: 95_000, canBuy: true, valuation: 95_000 },
   { id: 'beach_villa', name: 'Coral Bay Beach Villa', tier: 'Villa', description: 'White modern villa with a sun deck, palms and room for a pool.', rentPerCycle: 5_200, buyPrice: 160_000, canBuy: true, valuation: 160_000 },
-  { id: 'grand_estate', name: 'Ashworth Grand Estate', tier: 'Estate', description: 'A manor with columns, two wings, gates and grounds. The top address in AVERON.', rentPerCycle: 11_000, buyPrice: 450_000, canBuy: true, valuation: 450_000 },
+  { id: 'grand_estate', name: 'Ashworth Grand Estate', tier: 'Estate', description: 'A manor with columns, two wings, gates and grounds. The top address in AVERON. Old Mr Ashworth is selling, but keeps his rooms in the east wing.', rentPerCycle: 11_000, buyPrice: 450_000, canBuy: true, valuation: 450_000 },
 ];
 
 export const CAREERS: CareerDef[] = [
