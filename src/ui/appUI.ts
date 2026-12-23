@@ -160,6 +160,20 @@ export class AppUI {
     this.refresh('action');
   }
 
+  private menuEl!: HTMLElement;
+  private menuBtn!: HTMLButtonElement;
+  private menuOpen = false;
+
+  /** The quick menu: phone, businesses, jobs, settings. */
+  public toggleMenu(on = !this.menuOpen): void {
+    if (on === this.menuOpen) return;
+    this.menuOpen = on;
+    this.hudWrapper.classList.toggle('menu-open', on);
+    this.menuBtn.setAttribute('aria-expanded', String(on));
+    this.menuBtn.innerHTML = on ? '<kbd>B</kbd> Close' : '<kbd>B</kbd> Menu';
+    if (on) this.world.unlockPointer();
+  }
+
   private mountBase(): void {
     this.hudWrapper = document.createElement('div');
     this.root.appendChild(this.hudWrapper);
@@ -204,7 +218,6 @@ export class AppUI {
     gpsBtn.textContent = 'GPS (G)';
     gpsBtn.onclick = () => this.togglePanel('GPS');
     tr.append(phoneBtn, this.msgBtn, gpsBtn, photoBtn);
-    this.hudWrapper.appendChild(tr);
 
     // Bottom Navigation Dock
     const dock = document.createElement('div');
@@ -232,7 +245,6 @@ export class AppUI {
       dock.appendChild(btn);
       this.dockBtns.set(t.id, btn);
     }
-    this.hudWrapper.appendChild(dock);
 
     // Bottom-right GFX & F8 Camera Shot buttons
     const br = document.createElement('div');
@@ -287,20 +299,31 @@ export class AppUI {
     this.hurtEl.className = 'hurt-overlay';
     document.body.appendChild(this.hurtEl);
     br.append(this.shotBtn, this.gfxBtn, wxBtn, sndBtn, emBtn);
-    this.hudWrapper.appendChild(br);
+    // Everything that is not needed while playing lives behind one button, so the city fills the screen
+    this.menuEl = document.createElement('div');
+    this.menuEl.className = 'quick-menu interactive';
+    this.menuEl.append(tr, dock, br);
+    this.menuEl.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('.dock-btn, .hud-btn')) this.toggleMenu(false); });
+    this.menuBtn = document.createElement('button');
+    this.menuBtn.className = 'menu-btn interactive';
+    this.menuBtn.innerHTML = '<kbd>B</kbd> Menu';
+    this.menuBtn.setAttribute('aria-expanded', 'false');
+    this.menuBtn.onclick = () => this.toggleMenu();
+    this.hudWrapper.append(this.menuEl, this.menuBtn);
+    window.addEventListener('pointerdown', (e) => { if (this.menuOpen && !(e.target as HTMLElement).closest?.('.quick-menu, .menu-btn')) this.toggleMenu(false); });
 
     // Top-left Controls Hint
     const hint = document.createElement('div');
     hint.className = 'controls-hint';
-    hint.textContent = 'E interact or take a car · Click or Q punch · U underworld · C city and elections · Esc settings and all controls';
+    hint.textContent = 'Press E to use things or take a car, Q to punch, B for the menu, and Esc for all controls.';
     this.hudWrapper.appendChild(hint);
 
     // Bottom-left Live GTA-style City Minimap + Speedometer
     const mapBox = document.createElement('div');
     mapBox.className = 'minimap-box';
     const mapCanvas = document.createElement('canvas');
-    mapCanvas.width = 144;
-    mapCanvas.height = 144;
+    mapCanvas.width = 288;
+    mapCanvas.height = 288;
     mapBox.appendChild(mapCanvas);
     this.minimapCtx = mapCanvas.getContext('2d')!;
     this.hudWrapper.appendChild(mapBox);
@@ -468,8 +491,9 @@ export class AppUI {
     }
 
     const ctx = this.minimapCtx;
+    ctx.setTransform(2, 0, 0, 2, 0, 0);
     ctx.clearRect(0, 0, 144, 144);
-    ctx.fillStyle = '#0c1628';
+    ctx.fillStyle = '#26383a';
     ctx.fillRect(0, 0, 144, 144);
 
     // Map world coords centered on player (scale: 0.45 px per unit)
@@ -478,11 +502,11 @@ export class AppUI {
     const toY = (wz: number) => 72 + (wz - ms.playerZ) * scale;
 
     // Draw Starter Blvd & Cross Ave
-    ctx.fillStyle = '#243044';
+    ctx.fillStyle = '#93a09e';
     ctx.fillRect(toX(-450), toY(-13), 900 * scale, 26 * scale);
     ctx.fillRect(toX(-450), toY(72), 900 * scale, 16 * scale);
     for (const ax of [-55, -251, 229]) ctx.fillRect(toX(ax), toY(-300), 22 * scale, 600 * scale);
-    ctx.fillStyle = '#1f6a9c';
+    ctx.fillStyle = '#2f8fa8';
     ctx.fillRect(toX(-1500), toY(176), 3000 * scale, 1200 * scale);
     if (ms.playerZ > -30) { // the port, the marina and the islands
       ctx.fillStyle = '#8f9295';
@@ -504,7 +528,7 @@ export class AppUI {
     ctx.fillRect(toX(-393), toY(-253), 140 * scale, 70 * scale);
     ctx.fillStyle = '#d9c58f';
     ctx.fillRect(toX(253), toY(90), 140 * scale, 70 * scale);
-    ctx.fillStyle = '#1a2538';
+    ctx.fillStyle = '#3b4f50';
     for (const b of this.world.getBlockRects()) {
       const bx = toX(b.x - b.w / 2);
       const by = toY(b.z - b.d / 2);
@@ -542,7 +566,7 @@ export class AppUI {
     }
     ctx.fillStyle = '#243044';
     // Draw Central Plaza & Fountain
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = '#5c7270';
     ctx.fillRect(toX(-50), toY(-76), 116 * scale, 64 * scale);
     ctx.fillStyle = '#38bdf8';
     ctx.beginPath();
@@ -606,13 +630,17 @@ export class AppUI {
     ctx.save();
     ctx.translate(72, 72);
     ctx.rotate(-ms.playerYaw + Math.PI);
-    ctx.fillStyle = '#10b981';
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#10201f';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(0, -6);
-    ctx.lineTo(5, 5);
-    ctx.lineTo(-5, 5);
+    ctx.moveTo(0, -7);
+    ctx.lineTo(5.4, 5.6);
+    ctx.lineTo(0, 2.8);
+    ctx.lineTo(-5.4, 5.6);
     ctx.closePath();
     ctx.fill();
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -622,6 +650,8 @@ export class AppUI {
       if (e.code === 'Tab') {
         e.preventDefault();
         this.togglePanel('Stocks');
+      } else if (e.code === 'KeyB') {
+        this.toggleMenu();
       } else if (e.code === 'KeyM') {
         this.togglePanel('Phone');
       } else if (e.code === 'KeyC') {
@@ -744,11 +774,9 @@ export class AppUI {
     if (this.store.activeEvent) {
       const pct = Math.round((this.store.activeEvent.multiplier - 1) * 100);
       const sign = pct >= 0 ? '+' : '';
-      this.worldPill.textContent = `${clockStr}  •  ★ ${this.store.activeEvent.name} (${sign}${pct}%)  •  Market ${this.store.marketIndex.toFixed(2)}x`;
-      this.worldPill.style.color = '#f5b942';
+      this.worldPill.innerHTML = `<b>${clockStr}</b><span>${this.store.activeEvent.name} ${sign}${pct}%</span>`;
     } else {
-      this.worldPill.textContent = `${clockStr}  •  Dynamic World Market Index: ${this.store.marketIndex.toFixed(2)}x`;
-      this.worldPill.style.color = '#38bdf8';
+      this.worldPill.innerHTML = `<b>${clockStr}</b>`;
     }
   }
 
@@ -1954,9 +1982,9 @@ export class AppUI {
     if (key === this.vitalsKey) return;
     this.vitalsKey = key;
     const bar = (label: string, v: number, col: string) =>
-      `<div class="vbar"><span>${label}</span><i><b style="width:${Math.max(0, Math.min(100, v))}%;background:${col}"></b></i></div>`;
+      `<div class="vbar${label === 'Health' || v < 35 ? ' show' : ''}"><span>${label}</span><i><b style="width:${Math.max(0, Math.min(100, v))}%;background:${col}"></b></i></div>`;
     this.vitalsEl.innerHTML =
-      bar('Food', l.hunger, '#f59e0b') + bar('Energy', l.energy, '#38bdf8') + bar('Health', l.health, '#ef4444') + bar('Mood', l.mood, '#a78bfa') + bar('Car', l.carHealth ?? 100, (l.carHealth ?? 100) < 35 ? '#ef4444' : '#94a3b8') +
+      bar('Food', l.hunger, '#ffb03a') + bar('Energy', l.energy, '#36d3cc') + bar('Mood', l.mood, '#ff7fb0') + bar('Car', l.carHealth ?? 100, (l.carHealth ?? 100) < 35 ? '#ff5a4a' : '#c9d3d2') + bar('Health', l.health, l.health < 35 ? '#ff5a4a' : '#7ddf8b') +
       (l.lawsuit ? `<div class="vchips"><em class="bad">LAWSUIT $${l.lawsuit.amount.toLocaleString()} (${l.lawsuit.sec}s)</em></div>` : '') +
       `<div class="vchips">${chips.map((c) => `<em class="${c.kind}">${c.label}</em>`).join('')}</div>`;
     // Drunk screen effect (blur + hue wobble), reset when sober

@@ -18,17 +18,17 @@ float cfN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
 
 // ---------- Time-of-day keyframes (smoothly blended, no popping between modes) ----------
 interface Key { t: number; top: string; mid: string; hor: string; lit: string; shade: string; sun: string; sunI: number; hemi: string; ground: string; hemiI: number; fog: string; dens: number; win: number; env: number; exp: number }
-const NIGHT: Omit<Key, 't'> = { top: '#050a1e', mid: '#141b3e', hor: '#4a2f5e', lit: '#3d4d86', shade: '#0b1130', sun: '#a3b4dc', sunI: 1.1, hemi: '#6f78a8', ground: '#3a3242', hemiI: 1.25, fog: '#1d1e40', dens: 0.0013, win: 1.5, env: 1.1, exp: 1.35 };
-const DAY: Omit<Key, 't'> = { top: '#1658b8', mid: '#6aabe2', hor: '#dbe8ea', lit: '#ffffff', shade: '#a4b8d2', sun: '#fff1d8', sunI: 4.1, hemi: '#d3dfee', ground: '#a3937c', hemiI: 1.05, fog: '#c6d9e4', dens: 0.00062, win: 0.0, env: 0.7, exp: 0.9 };
+const NIGHT: Omit<Key, 't'> = { top: '#050c22', mid: '#0f2348', hor: '#5b3a6e', lit: '#3f5a90', shade: '#0a1430', sun: '#a9c0e4', sunI: 1.15, hemi: '#6684b4', ground: '#3d3b48', hemiI: 1.35, fog: '#1b2747', dens: 0.0012, win: 1.45, env: 1.1, exp: 1.4 };
+const DAY: Omit<Key, 't'> = { top: '#0f5fc6', mid: '#58b0ee', hor: '#dcf0f3', lit: '#ffffff', shade: '#9db7d6', sun: '#fff0d2', sunI: 4.7, hemi: '#cfe2f4', ground: '#b09c7e', hemiI: 1.1, fog: '#bfdeeb', dens: 0.0006, win: 0.0, env: 0.75, exp: 0.92 };
 const KEYS: Key[] = [
   { t: 0, ...NIGHT },
   { t: 5, ...NIGHT },
   { t: 6.1, top: '#26428c', mid: '#e58a92', hor: '#ffbe82', lit: '#ffd0a4', shade: '#8a5c8e', sun: '#ffb482', sunI: 2.4, hemi: '#a9b4e8', ground: '#51485c', hemiI: 1.3, fog: '#e0a290', dens: 0.0011, win: 0.6, env: 1.0, exp: 1.1 },
   { t: 8, ...DAY },
   { t: 15.6, ...DAY },
-  { t: 17.0, top: '#1f4fa4', mid: '#7fa6d8', hor: '#ffd09a', lit: '#ffe2ba', shade: '#a68aa8', sun: '#ffd296', sunI: 4.0, hemi: '#b0c4f0', ground: '#6a5a56', hemiI: 1.25, fog: '#ecc3a0', dens: 0.00085, win: 0.18, env: 0.95, exp: 1.05 },
-  { t: 17.8, top: '#22418f', mid: '#d9789c', hor: '#ffa766', lit: '#ffb98a', shade: '#84457f', sun: '#ffa45c', sunI: 4.4, hemi: '#b9acd8', ground: '#7c6460', hemiI: 1.55, fog: '#e88f7c', dens: 0.0011, win: 0.65, env: 1.15, exp: 1.15 },
-  { t: 18.8, top: '#141f5c', mid: '#8f3f92', hor: '#ff6f62', lit: '#f2709a', shade: '#40296a', sun: '#d687b4', sunI: 1.3, hemi: '#7a70c8', ground: '#33284c', hemiI: 1.45, fog: '#8f4a82', dens: 0.0012, win: 1.2, env: 1.15, exp: 1.3 },
+  { t: 17.0, top: '#1f66c0', mid: '#7db4e2', hor: '#ffdcab', lit: '#ffeccb', shade: '#a99db4', sun: '#ffd79a', sunI: 4.5, hemi: '#b4cdf0', ground: '#8f7a62', hemiI: 1.15, fog: '#f0cfa8', dens: 0.0008, win: 0.06, env: 0.9, exp: 1.0 },
+  { t: 17.8, top: '#2f74bc', mid: '#eeab94', hor: '#ffb266', lit: '#ffd9a8', shade: '#b07a78', sun: '#ffb060', sunI: 4.8, hemi: '#a6bce2', ground: '#93765c', hemiI: 1.3, fog: '#f0b088', dens: 0.001, win: 0.26, env: 1.0, exp: 1.08 },
+  { t: 18.8, top: '#1d3a80', mid: '#d0607e', hor: '#ff8a4e', lit: '#ff9a84', shade: '#6a4070', sun: '#ff9c78', sunI: 1.6, hemi: '#8390d0', ground: '#4d3d4e', hemiI: 1.35, fog: '#b06a80', dens: 0.0011, win: 1.0, env: 1.1, exp: 1.25 },
   { t: 19.7, ...NIGHT },
   { t: 24, ...NIGHT },
 ];
@@ -110,6 +110,20 @@ export function createSkyMaterial(): THREE.ShaderMaterial {
           float ci = smoothstep(.52, .86, fbm(uv * vec2(.35, 2.6) + 31.)) * .4;
           col = mix(col, uCloudLit, ci * smoothstep(.05, .3, dir.y) * uCloudAmount);
           col = mix(col, cc, cover * smoothstep(.015, .16, dir.y) * min(1., uCloudAmount * 1.05));
+        }
+        // Towering cumulus standing on the horizon, lit from the sun's side
+        if (dir.y > -.01 && dir.y < .42) {
+          vec2 az = normalize(dir.xz + 1e-4);
+          vec2 cp = vec2(az.x * 2.6 + az.y * 1.9, az.y * 2.6 - az.x * 1.9) + vec2(0., dir.y * 7.5) + uTime * .0011;
+          float shape = fbm(cp * 1.15) + fbm(cp * 3.4 + 5.) * .28;
+          float top = .1 + .24 * cfN(az * 2.3 + 3.);
+          float cu = smoothstep(.0, .07, shape - .53 - smoothstep(0., top, dir.y) * .3);
+          vec2 toSun = vec2(dot(normalize(uSunDir.xz + 1e-4), vec2(-az.y, az.x)) * .16, .12);
+          float sh2 = fbm((cp + toSun) * 1.15) + fbm((cp + toSun) * 3.4 + 5.) * .28;
+          float l2 = clamp((shape - sh2) * 3.6 + .52 + dir.y * .9, 0., 1.);
+          vec3 cuc = mix(mix(uCloudShade, hor, .42), uCloudLit, l2);
+          cuc += uSunColor * pow(sd, 14.) * .8 * uGlow;
+          col = mix(col, mix(cuc, hor, .3 * (1. - smoothstep(0., .12, dir.y))), cu * smoothstep(-.005, .03, dir.y) * (.9 - uNight * .35));
         }
         col = mix(col, hor * .9, below);
         gl_FragColor = vec4(col, 1.);
@@ -229,15 +243,29 @@ export function createWaterNormalTexture(size = 256): THREE.DataTexture {
   return t;
 }
 
+/** Turquoise shallows over pale sand, darker reef patches, and foam that rolls in and slides back out. */
+const SHORE = `#include <color_fragment>
+        { float off = max(0., vWP.z - SHORE_Z); float deep = 1. - exp(-off / 95.);
+          float reef = cfN(vWP.xz * .021 + 4.) * .65 + cfN(vWP.xz * .07) * .35;
+          vec3 shal = mix(vec3(.16, .62, .6), vec3(.05, .36, .42), smoothstep(.5, .78, reef) * smoothstep(6., 40., off));
+          diffuseColor.rgb = mix(shal, diffuseColor.rgb, deep);
+          float edge = 2.2 + sin(uTime * .55 + vWP.x * .045) * 1.3 + (cfN(vWP.xz * vec2(.22, .5) + uTime * .12) - .5) * 4.;
+          float lace = cfN(vWP.xz * 1.7 + uTime * .25) * .6 + cfN(vWP.xz * 4.3 - uTime * .3) * .4;
+          float foam = smoothstep(edge + 1.1, edge - .3, off) * smoothstep(.28, .55, lace);
+          float roll = fract(off * .055 + uTime * .06 + cfN(vWP.xz * .03) * .9);
+          foam += smoothstep(.93, .985, roll) * smoothstep(.45, .72, lace) * smoothstep(46., 8., off) * .7;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.93, .97, .96), clamp(foam, 0., 1.)); }`;
+
 /** Ocean and pool surface: two ripple layers scrolling across each other in world space, turquoise shallows. */
-export function createWaterMaterial(color: string, normal: THREE.Texture, scale = 14): THREE.MeshStandardMaterial {
+export function createWaterMaterial(color: string, normal: THREE.Texture, scale = 14, shoreZ?: number): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color, roughness: 0.09, metalness: 0.12, envMapIntensity: 1.5 });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = WORLD_FX.uTime;
     sh.uniforms.uWN = { value: normal };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvWP = (modelMatrix * vec4(position,1.)).xyz;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWP; uniform float uTime; uniform sampler2D uWN;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWP; uniform float uTime; uniform sampler2D uWN;' + (shoreZ === undefined ? '' : NOISE))
+      .replace('#include <color_fragment>', shoreZ === undefined ? '#include <color_fragment>' : SHORE.replace(/SHORE_Z/g, shoreZ.toFixed(1)))
       .replace('#include <normal_fragment_maps>', `
         { vec2 p = vWP.xz / ${scale.toFixed(1)};
           vec3 a = texture2D(uWN, p + uTime * vec2(.016,.011)).xyz * 2. - 1.;
@@ -295,7 +323,7 @@ export function addSurfaceDetail(m: THREE.MeshStandardMaterial): void {
 /** How damp the streets are: dry through the day, glossy from golden hour until morning, and always wet in rain. */
 export function dampness(clock: number, rain: number): number {
   const t = ((clock % 24) + 24) % 24;
-  const evening = t < 12 ? 1 - THREE.MathUtils.smoothstep(t, 6.4, 8.2) : THREE.MathUtils.smoothstep(t, 15.8, 17.4);
+  const evening = t < 12 ? 1 - THREE.MathUtils.smoothstep(t, 6.4, 8.2) : THREE.MathUtils.smoothstep(t, 16.6, 19.4) * 0.72 + THREE.MathUtils.smoothstep(t, 15.6, 17.2) * 0.28;
   return Math.max(evening, Math.min(1, rain * 1.4));
 }
 
@@ -311,6 +339,49 @@ export function addDamp(m: THREE.MeshStandardMaterial, dryRough: number, lift: n
           diffuseColor.rgb = mix(min(dry, vec3(.8)), diffuseColor.rgb, uDamp); }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = mix(${dryRough.toFixed(2)}, roughnessFactor, uDamp);`)
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor *= uDamp;');
+  };
+}
+
+/**
+ * Tower glass: every pane sits at its own slight angle, so a facade breaks its reflections up the way real curtain walls
+ * do, and the lower part mirrors a dark skyline instead of empty sky.
+ */
+export function addTowerGlass(m: THREE.MeshStandardMaterial, cols: number, rows: number): void {
+  const before = m.onBeforeCompile;
+  m.onBeforeCompile = (sh, r) => {
+    before.call(m, sh, r);
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vGP; varying vec2 vGU;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvGP = (modelMatrix * vec4(position,1.)).xyz; vGU = uv;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vGP; varying vec2 vGU;
+        float gH(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        float pane = smoothstep(.35, .6, metalnessFactor); vec2 gid = floor(vGU * vec2(${cols.toFixed(1)}, ${rows.toFixed(1)})) + floor(vGP.xz / 40.) * 7.;
+        { vec3 tilt = vec3(gH(gid) - .5, (gH(gid + 5.3) - .5) * 1.4, gH(gid + 9.1) - .5) * .055 * pane;
+          normal = normalize(normal + (viewMatrix * vec4(tilt, 0.)).xyz); }`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        { vec3 gv = normalize(vGP - cameraPosition); vec3 gn = normalize((vec4(normal, 0.) * viewMatrix).xyz); vec3 gr = reflect(gv, gn);
+          float az = atan(gr.x, gr.z) * 9. + (vGP.x + vGP.z) * .012; float b = floor(az); float f = fract(az);
+          float ht = .05 + .34 * gH(vec2(b, 3.)) * step(.06, f);
+          float city = smoothstep(ht + .02, ht - .02, gr.y) * pane;
+          reflectedLight.indirectSpecular *= mix(1., .34 + .14 * gH(vec2(b, 8.)), city);
+          reflectedLight.indirectSpecular *= mix(1., .8 + .4 * gH(gid + 2.), pane); }`);
+  };
+}
+
+/** Beach sand: wind ripples, trodden patches and a dark wet band by the water. */
+export function addSand(m: THREE.MeshStandardMaterial, wetZ: number): void {
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSP = (modelMatrix * vec4(position,1.)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vSP;\n${NOISE}
+        float sandH(vec2 p){ float dune = cfN(p * .09) * 1.6; float rp = sin((p.y + cfN(p * .5) * 1.6) * 7. + cfN(p * .22) * 6.) * .5 + .5;
+          float feet = cfN(p * 1.9) * .8 + cfN(p * 4.6) * .35; return dune + mix(rp * .16, feet * .3, smoothstep(.4, .65, cfN(p * .13 + 3.))); }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float wetS = smoothstep(${(wetZ - 7).toFixed(1)}, ${(wetZ - 1).toFixed(1)}, vSP.z + (cfN(vSP.xz * .2) - .5) * 4.);
+        { float g = cfN(vSP.xz * 38.); float hh = sandH(vSP.xz); diffuseColor.rgb *= (.8 + .13 * hh + .13 * g) * mix(vec3(1.), vec3(.6, .55, .5), wetS); }`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(1., .22, wetS);')
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        { float fd = 1. / (1. + length(vSP - cameraPosition) * .03); float h0 = sandH(vSP.xz); vec2 gr = vec2(sandH(vSP.xz + vec2(.06, 0.)) - h0, sandH(vSP.xz + vec2(0., .06)) - h0) / .06 * .2 * fd * (1. - wetS * .8);
+          normal = normalize(normal + (viewMatrix * vec4(-gr.x, 0., -gr.y, 0.)).xyz); }`);
   };
 }
 

@@ -1,9 +1,10 @@
 import * as THREE from 'three';
-import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { StreetReflections } from './reflections';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { QualityPreset } from '../systems/types';
@@ -22,7 +23,7 @@ import { FUEL, METRO, XS, ZS, cityHallDoor, hasCamera, isJunction, signal, type 
 import { LightPool, toSource, type LightSource } from './lightPool';
 import { buildCarGeometry, buildPalm, frondTexture, sideStep, type Streetscape } from './streetscape';
 import { LeafCards, leafMaterial, seeded } from './foliage';
-import { WORLD_FX, GodRayShader, GradeShader, applySky, bakeSkyEnvironment, addDamp, capBloomInput, dampness, createSkyMaterial, createWaterMaterial, createWaterNormalTexture, timeOfDay, installNearShadow } from './cinematic';
+import { WORLD_FX, GodRayShader, GradeShader, applySky, bakeSkyEnvironment, addDamp, addSand, addTowerGlass, capBloomInput, dampness, createSkyMaterial, createWaterMaterial, createWaterNormalTexture, timeOfDay, installNearShadow } from './cinematic';
 import { EARTH, SHORE_Z, STEP, Solids } from './solids';
 import { Port } from './port';
 import { Outlands } from './outlands';
@@ -196,6 +197,7 @@ export class CityWorld {
   private waterNormal!: THREE.Texture;
   private snapCam = true;
   private aoPass: GTAOPass | null = null;
+  private mirror: StreetReflections | null = null;
   private blinkers: THREE.Mesh[] = [];
   private blockRects: { x: number; z: number; w: number; d: number }[] = [];
   public getBlockRects(): { x: number; z: number; w: number; d: number }[] {
@@ -319,6 +321,8 @@ export class CityWorld {
         const full = this.aoPass.setSize.bind(this.aoPass);
         this.aoPass.setSize = (w: number, h: number) => full(Math.ceil(w / 2), Math.ceil(h / 2));
         this.composer.addPass(this.aoPass);
+        this.mirror = new StreetReflections(this.aoPass, this.camera);
+        this.composer.addPass(this.mirror);
       } catch {
         this.aoPass = null;
       }
@@ -411,6 +415,7 @@ export class CityWorld {
         for (const o of this.leafMeshes) if (o.visible) { o.visible = false; hidden.push(o); } // cut-outs would be shaded as solid squares
         for (const f of this.farList) if (f.o.visible && Math.hypot(f.x - this.camera.position.x, f.z - this.camera.position.z) - f.r > 90) { f.o.visible = false; hidden.push(f.o); }
         // People have a sharp shadow of their own; here they would only leave a dark smudge around themselves
+        if (this.beam?.visible) { this.beam.visible = false; hidden.push(this.beam); }
         const folk = [this.playerGroup, ...this.walkers.map((w) => w.group), ...this.staff.map((q) => q.group), ...mega.street.closeUp(), ...this.crime.people(), ...this.port.crew(), ...this.shady.crew(), ...this.out.crew()];
         for (const o of folk) if (o?.visible) { o.visible = false; hidden.push(o); }
         for (const o of this.out.distant(this.camera.position)) { o.visible = false; hidden.push(o); }
@@ -420,7 +425,7 @@ export class CityWorld {
       };
     }
     {
-      const sea = new THREE.Mesh(new THREE.PlaneGeometry(8000, 3000), createWaterMaterial('#0d6d86', this.waterNormal, 22));
+      const sea = new THREE.Mesh(new THREE.PlaneGeometry(8000, 3000), createWaterMaterial('#0a5f86', this.waterNormal, 22, 176));
       sea.rotation.x = -Math.PI / 2;
       sea.position.set(0, 0.02, 316 + 1500);
       sea.userData.solid = false;
@@ -454,6 +459,7 @@ export class CityWorld {
       this.lights.sources.push({ get pos() { return pos.copy(f.fireGroup.position).setY(f.fireGroup.position.y + 2.2); }, color: new THREE.Color('#ff7a2a'), get intensity() { return f.fireGroup.visible ? f.fireLight.intensity : 0; }, distance: 18, decay: 1.6, night: false });
     }
     this.buildAmbientTrafficAndCrowd();
+    this.dressBoulevard();
     this.planWalks();
 
     // Animated Player Avatar
@@ -619,11 +625,11 @@ export class CityWorld {
       bumpMap: roadRough,
       bumpScale: 0.7,
       roughness: 0.16,
-      metalness: 0.5,
-      envMapIntensity: 2.4,
+      metalness: 0.3,
+      envMapIntensity: 1.35,
     });
     addDamp(roadMat, 0.9, 1.9);
-    const crossMat = new THREE.MeshStandardMaterial({ roughness: 0.17, metalness: 0.48, envMapIntensity: 2.2 });
+    const crossMat = new THREE.MeshStandardMaterial({ roughness: 0.2, metalness: 0.3, envMapIntensity: 1.35 });
     addDamp(crossMat, 0.9, 1.9);
     const mainRoad = new THREE.Mesh(new THREE.PlaneGeometry(900, 26), roadMat);
     mainRoad.rotation.x = -Math.PI / 2;
@@ -915,9 +921,10 @@ export class CityWorld {
     const podiumMat = new THREE.MeshStandardMaterial({ color: '#7f8289', roughness: 0.7 });
 
     // Cache 4 shared skyscraper facade materials (cuts VRAM by ~80% & prevents Safari WebGL startup freeze!)
-    const sharedFacadeTones = ['#6b86a3', '#9a9fa6', '#6d9094', '#7d8797'];
+    const sharedFacadeTones = ['#7fa0b6', '#efe9dd', '#8fb8b8', '#f0c4a8'];
+    const towerStyle = ['glass', 'stucco', 'glass', 'stucco'] as const;
     const sharedSkylineMats = sharedFacadeTones.map((tone, idx) => {
-      const { map, emissiveMap, ormMap } = createSkyscraperFacadeTextures(idx + 11, tone, 7, 14);
+      const { map, emissiveMap, ormMap } = createSkyscraperFacadeTextures(idx + 11, tone, 7, 14, towerStyle[idx]);
       const mat = new THREE.MeshStandardMaterial({
         map,
         emissiveMap,
@@ -927,7 +934,9 @@ export class CityWorld {
         metalnessMap: ormMap,
         roughness: 1,
         metalness: 1,
+        envMapIntensity: 1.3,
       });
+      addTowerGlass(mat, 7, 14);
       this.windowMaterials.push(mat);
       return mat;
     });
@@ -952,6 +961,18 @@ export class CityWorld {
       }
       this.scene.add(pod);
       this.addSolidBox(pod);
+
+      const tube = this.neonMat(['#ff2d8e', '#16d9ff', '#ff7a2f', '#9a5bff', '#1df0b4'][i % 5]);
+      for (const y of [10.55, 4.86]) for (const [w, d, ox, oz] of [[sp.w + 4.5, 0.14, 0, sp.d / 2 + 2.2], [sp.w + 4.5, 0.14, 0, -sp.d / 2 - 2.2], [0.14, sp.d + 4.5, sp.w / 2 + 2.2, 0], [0.14, sp.d + 4.5, -sp.w / 2 - 2.2, 0]]) {
+        const n = new THREE.Mesh(new THREE.BoxGeometry(w, 0.14, d), tube);
+        n.position.set(sp.x + ox, y, sp.z + oz);
+        this.scene.add(n);
+      }
+      if (i % 2 === 0) for (const [cx, cz] of [[-1, -1], [-1, 1], [1, -1], [1, 1]]) {
+        const n = new THREE.Mesh(new THREE.BoxGeometry(0.46, mainH - 11, 0.46), tube);
+        n.position.set(sp.x + (cx * (sp.w + 0.2)) / 2, 11 + (mainH - 11) / 2, sp.z + (cz * (sp.d + 0.2)) / 2);
+        this.scene.add(n);
+      }
 
       const upH = sp.h - mainH;
       const up = new THREE.Mesh(facadeBox(sp.w * 0.72, upH, sp.d * 0.72, 24, 56), mat);
@@ -979,6 +1000,55 @@ export class CityWorld {
     });
   }
 
+
+  /** Neon that is only a coloured tube by day and burns after dusk. */
+  private neon: { m: THREE.MeshBasicMaterial; c: THREE.Color }[] = [];
+  private neonMat(hex: string): THREE.MeshBasicMaterial {
+    const old = this.neon.find((n) => n.c.getHexString() === new THREE.Color(hex).getHexString());
+    if (old) return old.m;
+    const m = new THREE.MeshBasicMaterial({ color: hex });
+    this.neon.push({ m, c: new THREE.Color(hex) });
+    return m;
+  }
+
+  /** Palms down the main streets, planted verges, and light under every downtown lamp. */
+  private dressBoulevard(): void {
+    const open = (x: number, z: number, r: number): boolean => !this.solids.blocked(x, z, 0.4, r, 7) ;
+    const taken: [number, number][] = [];
+    const palm = (x: number, z: number, s: number): void => {
+      if (!open(x, z, 0.5) || taken.some(([a, b]) => Math.hypot(a - x, b - z) < 6)) return;
+      taken.push([x, z]);
+      this.street.addPalm(x, z, s);
+    };
+    const wob = (n: number): number => Math.abs(Math.sin(n * 12.9898) * 43758.5453) % 1;
+    const crossing = (x: number): boolean => Math.abs(x + 44) < 15 || Math.abs(Math.abs(x) - 240) < 15;
+    this.planterPalms.forEach(([x, z], i) => { taken.push([x, z]); this.street.addPalm(x, z, 1.35 + (i % 3) * 0.12); });
+    for (let i = -13; i <= 12; i++) for (const z of [-14.7, 14.7]) {
+      const x = 24 + i * 32;
+      if (!crossing(x)) palm(x, z, 1.2 + wob(x + z) * 0.35);
+    }
+    const verge: THREE.Matrix4[] = [];
+    const lawn = (x: number, z: number, w: number, d: number): void => { verge.push(new THREE.Matrix4().makeScale(w, 1, d).setPosition(x, 0.05, z)); };
+    const clear = (x: number, z: number, w: number, d: number): boolean => { for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (!open(x + a * w * 0.45, z + b * d * 0.45, 0.3)) return false; return true; };
+    for (let x = -424; x <= 424; x += 16) for (const z of [68.6, 91.4]) { // the south road
+      if (crossing(x) || (z > 90 && x > -236 && x < -56) || !clear(x, z, 12, 2.6)) continue;
+      lawn(x, z, 12, 2.6); palm(x, z, 1.05 + wob(x * z) * 0.4);
+    }
+    for (const ax of [-44, -240, 240]) for (const side of [-13.2, 13.2]) for (let z = -300; z <= 150; z += 16) { // the avenues
+      if (Math.abs(z) < 32 || Math.abs(z - 80) < 18 || Math.abs(z + 96) < 10 || !clear(ax + side, z, 2.6, 12)) continue;
+      lawn(ax + side, z, 2.6, 12); palm(ax + side, z, 1.05 + wob(ax + z) * 0.4);
+    }
+    const grass = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 0.09, 1), new THREE.MeshStandardMaterial({ color: '#4c7c38', roughness: 0.95 }), verge.length);
+    verge.forEach((m, i) => grass.setMatrixAt(i, m));
+    grass.receiveShadow = true; grass.userData.solid = false;
+    this.scene.add(grass);
+    const pools: [number, number][] = [];
+    for (let i = -12; i <= 12; i++) {
+      const x = 8 + i * 32;
+      if (Math.abs(x + 240) >= 14 && Math.abs(x - 240) >= 14) pools.push([x, -12.1], [x, 12.1]);
+    }
+    this.street.addPools(pools);
+  }
 
   private waterTex: THREE.CanvasTexture | null = null;
 
@@ -1055,7 +1125,7 @@ export class CityWorld {
     parkLeaves.clump(new THREE.Vector3(), 3.15, 112, 2.0, new THREE.Color('#ffffff'), new THREE.Vector3(0, -1.2, 0), seeded(61));
     const leafy = new THREE.InstancedMesh(parkLeaves.geometry(), leafMaterial(), TREES);
     leafy.receiveShadow = true;
-    const palette = ['#2f6b34', '#3c8040', '#4d9448', '#6aa34a', '#c97b3a', '#d9a13c'];
+    const palette = ['#2f6b34', '#3c8040', '#4d9448', '#6aa34a', '#5c9a3e', '#83b04c'];
     let placed = 0;
     let guard = 0;
     while (placed < TREES && guard++ < 3000) {
@@ -1108,7 +1178,7 @@ export class CityWorld {
     this.scene.add(board);
     const railMat = new THREE.MeshStandardMaterial({ color: '#cfd6e0', metalness: 0.6, roughness: 0.35 });
     // The railing stops wherever you can walk out over the water: piers, the marina and the port
-    const gaps = [[-304.2, -295.8], [-144.2, -135.8], [35.8, 44.2], [68.3, 71.7], [95, 245], [285.8, 294.2]];
+    const gaps = [[-304.2, -295.8], [-144.2, -135.8], [35.8, 44.2], [68.3, 71.7], [95, 245], [285.8, 294.2], [298, 393]];
     let from = -400;
     const postAt: number[] = [];
     for (const [a, b] of [...gaps, [400, 400]]) {
@@ -1153,7 +1223,7 @@ export class CityWorld {
     this.waterTex.repeat.set(50, 8);
     const river = new THREE.Mesh(
       new THREE.PlaneGeometry(8000, 140),
-      createWaterMaterial('#138296', this.waterNormal, 14)
+      createWaterMaterial('#0a5f86', this.waterNormal, 22, 176)
     );
     river.rotation.x = -Math.PI / 2;
     river.position.set(0, 0.04, 246);
@@ -1355,15 +1425,25 @@ export class CityWorld {
 
     // ================= BEACH (center 323, 125) =================
     const bx = 323, bz = 125;
-    const sand = new THREE.Mesh(new THREE.PlaneGeometry(140, 70), new THREE.MeshStandardMaterial({ color: '#e8d5a2', roughness: 1 }));
+    const sandMat = new THREE.MeshStandardMaterial({ color: '#dcc596', roughness: 1 });
+    addSand(sandMat, 187);
+    const sand = new THREE.Mesh(new THREE.PlaneGeometry(140, 70), sandMat);
     sand.rotation.x = -Math.PI / 2;
     sand.position.set(bx, 0.04, bz);
     sand.receiveShadow = true;
     this.scene.add(sand);
-    const wet = new THREE.Mesh(new THREE.PlaneGeometry(140, 8), new THREE.MeshStandardMaterial({ color: '#c9b27c', roughness: 0.4, metalness: 0.15 }));
-    wet.rotation.x = -Math.PI / 2;
-    wet.position.set(bx, 0.05, bz + 31);
-    this.scene.add(wet);
+    // The sand runs over the promenade and slides down into the sea, so you can walk straight into the water
+    const S0 = 298, S1 = 393;
+    const shoreY = (z: number): number => z < 159.4 ? 0.05 + 0.52 * THREE.MathUtils.smoothstep(z, 151.5, 159.4) : z < 177 ? 0.57 : 0.57 - 0.74 * ((z - 177) / 15.5);
+    const slope = new THREE.PlaneGeometry(S1 - S0, 41, 12, 40).rotateX(-Math.PI / 2);
+    slope.translate((S0 + S1) / 2, 0, 172);
+    const sp3 = slope.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < sp3.count; i++) sp3.setY(i, shoreY(sp3.getZ(i)));
+    slope.computeVertexNormals();
+    const shore = new THREE.Mesh(slope, sandMat);
+    shore.receiveShadow = true; shore.userData.solid = false;
+    this.scene.add(shore);
+    for (let z = 152; z < 188; z += 0.5) this.solids.box((S0 + S1) / 2, z + 0.25, S1 - S0, 0.5, -0.4, Math.max(0.02, shoreY(z + 0.25)));
     // Umbrellas + towels (instanced)
     const UMB = 30;
     const umbTop = new THREE.InstancedMesh(new THREE.ConeGeometry(2.3, 0.9, 10), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.7 }), UMB);
@@ -1404,18 +1484,44 @@ export class CityWorld {
     this.scene.add(pTrunk);
     this.scene.add(pLeaf);
     // Lifeguard tower and volleyball court
-    const lg = new THREE.Group();
-    const lgLegs = new THREE.Mesh(new THREE.BoxGeometry(3, 2.6, 3), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6 }));
-    lgLegs.position.y = 1.3;
-    lg.add(lgLegs);
-    const lgCab = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.4, 3.8), new THREE.MeshStandardMaterial({ color: '#e03b3b', roughness: 0.6 }));
-    lgCab.position.y = 3.9;
-    lg.add(lgCab);
-    const lgRoof = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.3, 4.6), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6 }));
-    lgRoof.position.y = 5.3;
-    lg.add(lgRoof);
-    lg.position.set(bx + 20, 0, bz + 22);
-    this.scene.add(lg);
+    // Art-deco lifeguard huts on stilts, each in its own colours
+    ([[20, 30, '#36c9c0', '#ff7fa3'], [-14, 27, '#ffcf5c', '#ff6b5e'], [56, 28, '#ff8fb4', '#36c9c0']] as [number, number, string, string][]).forEach(([ox, oz, wall, trim]) => {
+      const lg = new THREE.Group();
+      const paint = (c: string): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color: c, roughness: 0.55 });
+      const wallM = paint(wall), trimM = paint(trim), white = paint('#fff8ec');
+      const part = (w: number, h: number, d: number, x: number, y: number, z: number, m: THREE.Material): void => {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m);
+        b.position.set(x, y, z); b.castShadow = true; b.receiveShadow = true;
+        lg.add(b);
+      };
+      for (const [x, z] of [[-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5], [1.5, 1.5]]) part(0.22, 2, 0.22, x, 1, z, white);
+      part(4.8, 0.16, 5, 0, 2.05, 0.3, white);
+      part(3.2, 2.3, 2.9, 0, 3.25, -0.6, wallM);
+      for (const y of [2.5, 3, 3.5, 4]) part(3.26, 0.09, 2.96, 0, y, -0.6, white);
+      part(2, 0.9, 0.06, 0, 3.55, 0.87, new THREE.MeshStandardMaterial({ color: '#183640', roughness: 0.12, metalness: 0.6 }));
+      part(4.4, 0.2, 4.6, 0, 4.5, 0.1, trimM);
+      part(2.8, 0.2, 3, 0, 4.72, -0.1, white);
+      part(0.18, 1.7, 1.5, 0, 5.5, -0.1, trimM);
+      for (const y of [2.55, 2.95]) { part(4.8, 0.07, 0.07, 0, y, 2.75, trimM); for (const x of [-2.36, 2.36]) part(0.07, 0.07, 1.9, x, y, 1.8, trimM); }
+      for (let k = 0; k < 7; k++) part(1.1, 0.08, 0.3, 3, 0.25 + k * 0.28, 2.4 - k * 0.42, white);
+      lg.position.set(bx + ox, 0.05, bz + oz);
+      this.scene.add(lg);
+    });
+    // Rows of sunbeds
+    const bedG = mergeGeometries([
+      new THREE.BoxGeometry(0.72, 0.1, 1.35).translate(0, 0.36, 0.25),
+      new THREE.BoxGeometry(0.72, 0.1, 0.8).rotateX(0.75).translate(0, 0.62, -0.7),
+      new THREE.BoxGeometry(0.06, 0.34, 0.06).translate(-0.3, 0.17, 0.8), new THREE.BoxGeometry(0.06, 0.34, 0.06).translate(0.3, 0.17, 0.8),
+      new THREE.BoxGeometry(0.06, 0.34, 0.06).translate(-0.3, 0.17, -0.4), new THREE.BoxGeometry(0.06, 0.34, 0.06).translate(0.3, 0.17, -0.4),
+    ])!;
+    const beds = new THREE.InstancedMesh(bedG, new THREE.MeshStandardMaterial({ roughness: 0.75 }), 48);
+    for (let i = 0; i < 48; i++) {
+      m4.makeRotationY(Math.PI + (rnd() - 0.5) * 0.12).setPosition(bx - 18 + (i % 16) * 4.6 + Math.floor((i % 16) / 2) * -1.6, 0.06, bz + 14 + Math.floor(i / 16) * 5);
+      beds.setMatrixAt(i, m4);
+      beds.setColorAt(i, new THREE.Color(['#fff8ec', '#8fe0da', '#ffb7c6', '#fff8ec'][Math.floor(rnd() * 4)]));
+    }
+    beds.castShadow = true; beds.receiveShadow = true;
+    this.scene.add(beds);
     for (const vx of [-1, 1]) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 3.4, 6), steel);
       post.position.set(bx - 30 + vx * 5, 1.7, bz + 4);
@@ -3141,6 +3247,7 @@ export class CityWorld {
         metalness: 1,
         envMapIntensity: 1.35,
       });
+      addTowerGlass(mat, 5, 10);
       this.windowMaterials.push(mat);
       return mat;
     });
@@ -3571,14 +3678,14 @@ export class CityWorld {
     const hedgeCol = new THREE.Color('#3f7d3c');
     const rimMat = new THREE.MeshStandardMaterial({ color: '#e4e0d7', roughness: 0.55 });
     for (const ts of [
-      { x: -34, z: 15.8, species: 'oak' as const },
-      { x: -16, z: 15.8, species: 'maple' as const },
+      { x: -34, z: 15.8, species: 'palm' as const },
+      { x: -16, z: 15.8, species: 'palm' as const },
       { x: 24, z: 15.8, species: 'oak' as const },
-      { x: 48, z: 15.8, species: 'evergreen' as const },
-      { x: -26, z: -16.5, species: 'blossom' as const },
+      { x: 48, z: 15.8, species: 'palm' as const },
+      { x: -26, z: -16.5, species: 'palm' as const },
       { x: 16, z: -16.5, species: 'oak' as const },
-      { x: 30, z: -18.5, species: 'maple' as const },
-      { x: -24, z: -42, species: 'evergreen' as const },
+      { x: 30, z: -18.5, species: 'palm' as const },
+      { x: -24, z: -42, species: 'palm' as const },
     ]) {
       const planter = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.9, 4.2), planterMat);
       planter.position.set(ts.x, 0.6, ts.z);
@@ -3595,10 +3702,13 @@ export class CityWorld {
       this.scene.add(lip);
       leaves.hedge(ts.x, 1.28, ts.z, 3.7, 0.6, 3.7, hedgeCol, seeded(ts.x + ts.z * 3 + 500));
 
-      this.buildLushLeafTree(ts.x, ts.z, ts.species, leaves);
+      if (ts.species === 'palm') this.planterPalms.push([ts.x, ts.z]);
+      else this.buildLushLeafTree(ts.x, ts.z, ts.species, leaves);
     }
     this.scene.add(leaves.mesh());
   }
+
+  private planterPalms: [number, number][] = [];
 
   private buildLushLeafTree(x: number, z: number, species: 'oak' | 'evergreen' | 'maple' | 'blossom', leaves: LeafCards): void {
     const rnd = seeded(x * 3 + z + 900);
@@ -3701,6 +3811,44 @@ export class CityWorld {
    * curved fastback side profile + PMREM metallic reflections + alloy rims & brake calipers!
    */
   private carGeo: Partial<Record<'sedan' | 'suv', ReturnType<typeof buildCarGeometry>>> = {};
+  private beam: THREE.Mesh | null = null;
+
+  /** Headlights thrown on the road ahead of whatever the player is driving. */
+  private updateBeam(night: number): void {
+    const on = this.isDriving && night > 0.15 && !this.interiorId;
+    if (!this.beam) {
+      if (!on) return;
+      const cv = document.createElement('canvas');
+      cv.width = 128; cv.height = 256;
+      const x = cv.getContext('2d')!, im = x.createImageData(128, 256);
+      for (let j = 0; j < 256; j++) for (let i = 0; i < 128; i++) {
+        const d = 1 - j / 255; // 0 at the bumper, 1 at the far end
+        let v = 0;
+        for (const s of [-1, 1]) {
+          const c = 64 + s * (9 + d * 13), w = 7 + d * 27;
+          v += Math.exp(-(((i - c) / w) ** 2) * 1.6) * Math.min(1, d * 14) * Math.pow(1 - d, 1.25) * (0.55 + 0.75 * Math.exp(-(((d - 0.2) / 0.16) ** 2)));
+        }
+        const k = (j * 128 + i) * 4, a = Math.min(1, v) * Math.min(1, Math.min(i, 127 - i) / 14);
+        im.data[k] = 255; im.data[k + 1] = 238; im.data[k + 2] = 208; im.data[k + 3] = a * 255;
+      }
+      x.putImageData(im, 0, 0);
+      const map = new THREE.CanvasTexture(cv);
+      map.colorSpace = THREE.SRGBColorSpace;
+      this.beam = new THREE.Mesh(
+        new THREE.PlaneGeometry(13, 34).rotateX(-Math.PI / 2).rotateY(Math.PI).translate(0, 0, 19),
+        new THREE.MeshBasicMaterial({ map, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }),
+      );
+      this.beam.userData.solid = false;
+      this.beam.renderOrder = 2;
+      this.scene.add(this.beam);
+    }
+    this.beam.visible = on;
+    if (!on) return;
+    this.beam.position.set(this.heroCarPos.x, this.heroCarPos.y + 0.12, this.heroCarPos.z);
+    this.beam.rotation.y = this.heroCarYaw;
+    (this.beam.material as THREE.MeshBasicMaterial).color.setScalar(0.9 + night * 1.3);
+  }
+
   private carLightMat: THREE.MeshBasicMaterial | null = null;
   private createSculptedCar(colorHex: string, isSports: boolean, isSUV: boolean): THREE.Group {
     const grp = new THREE.Group();
@@ -4121,6 +4269,7 @@ export class CityWorld {
       this.bloomPass.strength = 0.34;
     }
     if (this.aoPass) this.aoPass.enabled = q === 'High';
+    if (this.mirror) this.mirror.enabled = q === 'High';
     this.sunLight.shadow.mapSize.set(q === 'High' ? 2048 : 1024, q === 'High' ? 2048 : 1024);
     if (this.sunLight.shadow.map) {
       this.sunLight.shadow.map.dispose();
@@ -4196,7 +4345,10 @@ export class CityWorld {
       this.scene.environment = targetEnv === 'golden' ? this.envGolden : targetEnv === 'night' ? this.envNight : this.envDay;
     }
     for (const wm of this.windowMaterials) wm.emissiveIntensity = st.win;
-    this.carLightMat?.color.setScalar(0.6 + st.night * 4);
+    for (const n of this.neon) n.m.color.copy(n.c).multiplyScalar(0.5 + st.night * 3.2);
+    if (this.bloomPass) this.bloomPass.strength = 0.3 + st.night * 0.16;
+    this.carLightMat?.color.setScalar(0.6 + st.night * 0.7);
+    this.updateBeam(st.night);
 
 
   }

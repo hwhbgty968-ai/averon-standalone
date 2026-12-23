@@ -130,7 +130,7 @@ export function buildPalm(): { trunk: THREE.BufferGeometry; crown: THREE.BufferG
   for (let i = 0; i < tp.count; i++) tp.setX(i, tp.getX(i) + curve(tp.getY(i)));
   trunk.computeVertexNormals();
   const fr: THREE.BufferGeometry[] = [];
-  const N = 15;
+  const N = 21;
   for (let k = 0; k < N; k++) {
     const seg = 5;
     const g = new THREE.PlaneGeometry(1.5, 3.9, 2, seg);
@@ -256,7 +256,7 @@ export class Streetscape {
     x.fillStyle = g; x.fillRect(0, 0, 128, 128);
     const pt = new THREE.CanvasTexture(cv);
     pt.colorSpace = THREE.SRGBColorSpace;
-    this.poolMat = new THREE.MeshBasicMaterial({ map: pt, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8, fog: false });
+    this.poolMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.9, 1.45, 0.95), map: pt, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8, fog: false });
     this.mk('pool', new THREE.PlaneGeometry(17, 17).rotateX(-Math.PI / 2).translate(0, 0.37, 3), this.poolMat, 620, false).receiveShadow = false;
 
     const carMat = new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.32, metalness: 0.25, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 1.6, side: THREE.DoubleSide });
@@ -264,6 +264,22 @@ export class Streetscape {
     this.mk('furn', buildFurniture(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }), 260, true);
     this.buildPeople(r);
   }
+
+  /** Plant a street palm. They are drawn with all the others, and are solid like them. */
+  public addPalm(x: number, z: number, s: number): void {
+    this.put('palm', { x, z, ry: (x * 7.3 + z * 3.1) % 6.28, s, c: 0 });
+    this.lastX = 1e9;
+  }
+
+  /** Pools of light under lamps that are not part of the street grid. */
+  public addPools(at: [number, number][]): void {
+    const im = new THREE.InstancedMesh(new THREE.PlaneGeometry(19, 19).rotateX(-Math.PI / 2), this.poolMat, at.length);
+    at.forEach(([x, z], i) => im.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, 0.36, z)));
+    im.frustumCulled = false; im.userData.solid = false; im.renderOrder = 1;
+    this.scene.add(im);
+    this.extraPools = im;
+  }
+  private extraPools: THREE.InstancedMesh | null = null;
 
   private put(k: SpotKind, s: Spot): void {
     const key = `${Math.floor(s.x / this.B)},${Math.floor(s.z / this.B)}`;
@@ -283,6 +299,7 @@ export class Streetscape {
       else m.count = m.userData.full;
     }
     this.people.visible = this.women.visible = !on;
+    if (this.extraPools) this.extraPools.visible = !on && this.poolMat.opacity > 0.01;
   }
 
   private mk(name: string, g: THREE.BufferGeometry, m: THREE.Material, n: number, cast: boolean): THREE.InstancedMesh {
@@ -474,7 +491,7 @@ export class Streetscape {
       this.rebuild(px, pz);
     }
     const on = Math.min(1, Math.max(0, night * 1.6));
-    this.poolMat.opacity = on * 0.5;
+    this.poolMat.opacity = on * 0.62;
     this.meshes.pool.visible = on > 0.01;
     this.lampMat.color.setRGB(0.35 + on * 5, 0.33 + on * 3.4, 0.3 + on * 1.7);
     const d = this.dummy;

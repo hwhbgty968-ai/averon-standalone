@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CITY_CELLS, CORE, LINES, ROAD_W, WORLD_BOUNDS, type ArchId, type Cell } from '../systems/cityPlan';
 import { createSkyscraperFacadeTextures, createStreetTextures, type FacadeStyle } from './textures';
-import { WORLD_FX, addSurfaceDetail, addWindowScatter, createWaterMaterial, createWaterNormalTexture } from './cinematic';
+import { WORLD_FX, addSurfaceDetail, addTowerGlass, addWindowScatter, createWaterMaterial, createWaterNormalTexture } from './cinematic';
 import { Streetscape, buildBusGeometry, buildCarGeometry } from './streetscape';
 import { LeafCards, seeded } from './foliage';
 import type { Solids } from './solids';
@@ -752,6 +752,7 @@ export function buildMegaCity(
     const { map, emissiveMap, ormMap } = createSkyscraperFacadeTextures(500 + i * 17, hex, 4, 8, FAC_STYLES[i], true);
     const m = new THREE.MeshStandardMaterial({ map, emissiveMap, roughnessMap: ormMap, metalnessMap: ormMap, emissive: new THREE.Color('#ffffff'), emissiveIntensity: 0.6, roughness: 1, metalness: 1, envMapIntensity: 1.35 });
     addWindowScatter(m, 4, 8);
+    addTowerGlass(m, 4, 8);
     windowMats.push(m);
     return m;
   });
