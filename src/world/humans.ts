@@ -873,6 +873,13 @@ class Figure extends THREE.LOD {
     this.add(bones[0]);
     this.updateMatrixWorld(true);
     this.skeleton = new THREE.Skeleton(bones);
+    this.dress(key, start);
+  }
+  /** Change of clothes, same person. */
+  dress(key: string, start: (lod: number) => Generator<void, THREE.BufferGeometry>): void {
+    for (const m of this.meshes) if (m) this.remove(m);
+    this.meshes = [null, null, null];
+    this.key = key; this.start = start; this.shown = -1;
     const k = `${key}|2`;
     if (!cache.has(k)) { const g = start(2); let r = g.next(); while (!r.done) r = g.next(); r.value.deleteAttribute('aSlot'); cache.set(k, r.value); }
     this.show(2);
@@ -900,6 +907,12 @@ class Figure extends THREE.LOD {
     const d = Math.hypot(e[12] - c[12], e[13] + 1.2 - c[13], e[14] - c[14]) * zoom, s = this.shown;
     this.show(d < (s === 0 ? 5.6 : 5) ? 0 : d < (s === 2 ? 15 : 16.5) ? 1 : 2);
   }
+}
+
+/** Puts somebody already standing there into other clothes. */
+export function redress(group: THREE.Object3D, idx: number, isPlayer: boolean, uniform?: Uniform): void {
+  const id = isPlayer ? 0 : idx % 60, who = isPlayer ? 'p' : `${id}`, look = lookOf(id, isPlayer, uniform), S = shapes.get(who);
+  if (S) group.traverse((o) => { if (o instanceof Figure) o.dress(`${who}|${uniform ? JSON.stringify(uniform) : ''}`, (lod) => tailor(look, lod, S)); });
 }
 
 /** Closes a hand: 0 relaxed, 1 a tight fist. */

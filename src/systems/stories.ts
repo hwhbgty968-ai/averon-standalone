@@ -140,7 +140,7 @@ export const STEPS: StoryStep[] = [
   },
   {
     id: 'vesper', chapter: 3, at: { x: door.x, z: door.z + 3, r: 5 }, act: 'Knock, and say "nine for soup"',
-    goal: 'Go to the steel door and say "nine for soup"', hint: 'The Undercroft, in the harbour district. You do not need to be known there for this.',
+    goal: 'Go to the steel door and say "nine for soup"', hint: 'In the harbour district, on the back of a warehouse. Whoever is behind it, they are expecting nobody.',
     lines: [
       { who: 'Vesper, through the slot', text: 'Nobody has said that to me in a long time. Step into the light.', say: [{ label: 'Nine for soup.', reply: 'I heard you. Give me a moment. I am older than I sound.' }] },
       { who: 'Vesper', text: 'I kept nine names in my head for nineteen years. Eight of them are buried now, under names their children do not know. One is not.', say: [{ label: 'Where is she?', reply: 'Closer than you would like. She left you an umbrella.' }] },

@@ -39,6 +39,8 @@ export interface InteriorDef {
   spawn: THREE.Vector3;
   exitPos: THREE.Vector3;
   colliders: THREE.Box3[];
+  /** Big halls list what you can bump into themselves. */
+  hard?: THREE.Box3[];
   npcs: InteriorNpc[];
   spots: InteriorSpot[];
   hemi: number;
@@ -130,7 +132,7 @@ export function buildInterior(
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   })();
-  const floorColor = kind === 'jail' ? '#6b6e74' : kind === 'underworld' ? '#26232a' : kind === 'cityhall' ? '#d9d3c6' : kind === 'debate' ? '#171a24' : kind === 'interview' ? '#4a4f55' : kind === 'boardroom' ? '#4d5560' : kind === 'clinic' ? '#cfd6dd' : kind === 'store' ? '#d8d4c8' : undefined;
+  const floorColor = kind === 'jail' ? '#6b6e74' : kind === 'cityhall' ? '#d9d3c6' : kind === 'debate' ? '#171a24' : kind === 'interview' ? '#4a4f55' : kind === 'boardroom' ? '#4d5560' : kind === 'clinic' ? '#cfd6dd' : kind === 'store' ? '#d8d4c8' : undefined;
   const floor = new THREE.Mesh(
     new THREE.PlaneGeometry(W, D),
     floorColor ? std(floorColor, 0.45, 0.05) : new THREE.MeshStandardMaterial({ map: wood, roughness: 0.55, metalness: 0.08 })
@@ -292,6 +294,7 @@ export function buildInterior(
     person('priya', 'Priya', 'Pool player', 'priya', 8.4, 4.8, Math.PI, 15, 'play', ['Your break, Dave.', 'Ha! Missed.', 'Who is buying the next round?']);
     person('bouncer', 'Big Ken', 'Bouncer', 'bouncer', 2.6, -6.4, 0, 16, 'idle', ['Behave in here.', 'ID if you look under 30.', 'Evening.']);
     spot('bar', 'Press E — Order at the bar', 0, 3.2, 3.6);
+    spot('hatch', 'Press E — Lift the hatch', -6.6, 6.2, 1.8);
     spot('jukebox', 'Press E — Jukebox', -8.4, -4.6, 1.8);
     spot('pool', 'Press E — Play pool', 6.8, 1.0, 2.4);
     spot('darts', 'Press E — Play darts', W / 2 - 1.8, -3, 1.8);
@@ -463,51 +466,6 @@ export function buildInterior(
       light(0, H - 1.2, 0, '#ffe2a0', 22, 16);
     }
     spot('deal', 'Press E — Homes: buy, rent or move in', 0, -2.0, 1.6);
-  } else if (kind === 'underworld') {
-    music = 'pub';
-    hemi = 0.6;
-    const dark = std('#19161c', 0.6);
-    const steel = std('#3b4048', 0.35, 0.8);
-    const red = new THREE.MeshBasicMaterial({ color: '#ff2d55' });
-    const violet = new THREE.MeshBasicMaterial({ color: '#8a4dff' });
-    neon(name, 0, 4.0, D / 2 - 0.2, 6.5);
-    // Light strips along the walls
-    for (const y of [0.12, 3.4]) { box(W, 0.06, 0.06, y > 1 ? violet : red, 0, y, D / 2 - 0.12); box(0.06, 0.06, D, y > 1 ? violet : red, -W / 2 + 0.12, y, 0); box(0.06, 0.06, D, y > 1 ? violet : red, W / 2 - 0.12, y, 0); }
-    for (const x of [-7, 0, 7]) for (const z of [-3.6, 3.4]) { box(0.7, H, 0.7, std('#3a2a2c', 0.9), x + (x === 0 ? 3.4 : 0), H / 2, z, true); }
-    // Armoury: back-lit wall of invented guns
-    box(6.4, 2.6, 0.12, std('#101216', 0.4, 0.5), -7.0, 2.1, D / 2 - 0.2);
-    for (let r = 0; r < 3; r++) {
-      box(6.2, 0.04, 0.05, new THREE.MeshBasicMaterial({ color: '#ffb36b' }), -7.0, 1.2 + r * 0.8, D / 2 - 0.27);
-      for (let i = 0; i < 4; i++) { const L = 0.5 + ((r + i) % 3) * 0.28; box(L, 0.08, 0.05, steel, -9.2 + i * 1.5, 1.42 + r * 0.8, D / 2 - 0.3); box(0.08, 0.2, 0.05, dark, -9.2 + i * 1.5 - L * 0.28, 1.3 + r * 0.8, D / 2 - 0.3); }
-    }
-    counter(6, -7.0, 5.2, '#1f1a20', '#4b4650');
-    // Fence: cage, scales, crates of goods
-    counter(4.4, 8.0, 5.0, '#1f1a20', '#4b4650');
-    for (let i = 0; i <= 11; i++) box(0.04, 2.1, 0.04, steel, 5.9 + i * 0.38, 2.2, 5.5);
-    for (const [x, z, h] of [[9.6, 1.5, 1.4], [9.7, 0.2, 0.9], [8.6, 1.2, 0.8]]) box(1.1, h, 1.1, std('#5a4630', 0.85), x, h / 2, z, true);
-    // Fixer's table with a city map under a lamp
-    table(0, 1.6, 1.25, 4, '#2c2128');
-    box(1.5, 0.02, 1.1, std('#cbbf9d', 0.9), 0, 1.05, 1.6);
-    for (const [x, z] of [[-0.3, 1.4], [0.35, 1.8], [0.1, 1.95]]) cyl(0.03, 0.03, 0.08, red, x, 1.1, z, 6);
-    cyl(0.05, 0.4, 0.28, std('#111', 0.5), 0, 3.1, 1.6, 14);
-    // Bar and lounge
-    counter(5, -7.6, -3.2, '#2a1a22', '#6b4a3a');
-    for (let i = 0; i < 9; i++) cyl(0.07, 0.07, 0.42, std(['#7a2f2f', '#2f6a4a', '#8a6a2f', '#2f4a7a'][i % 4], 0.2, 0.3), -9.6 + i * 0.5, 1.9, -5.3, 8);
-    box(5, 0.08, 0.4, std('#4b3a30'), -7.6, 1.65, -5.3);
-    for (const x of [-9.2, -7.6, -6.0]) cyl(0.24, 0.2, 0.74, std('#5a1f2a', 0.5), x, 0.37, -2.0, 12);
-    for (const [x, z, w, d] of [[8.6, -4.6, 3.4, 1.0], [9.8, -2.6, 1.0, 2.6]]) { box(w, 0.5, d, std('#5a1a2a', 0.7), x, 0.35, z, true); }
-    box(3.4, 0.7, 0.25, std('#4a1420', 0.7), 8.6, 0.85, -5.05);
-    light(-7, 3.6, 4, '#ff9a5c', 16, 9);
-    light(8, 3.6, 3.4, '#ff5a7a', 13, 9);
-    light(0, 2.9, 0.9, '#ffd9a0', 10, 8);
-    light(-7.6, 3.4, -3, '#b06bff', 14, 9);
-    light(8, 3.2, -4, '#ff3d6e', 12, 9);
-    light(0, 3.6, -5.4, '#8a5cff', 10, 8);
-    person('silas', 'Silas', 'Arms dealer', 'uw_arms', -7.0, 6.4, Math.PI, 44, 'idle', ['Everything on that wall works. I checked.', 'Do not point that at me, please.', 'Armour first. Heroes run out of blood.']);
-    person('vesper', 'Vesper', 'Fixer', 'uw_jobs', 0, 3.5, Math.PI, 31, 'idle', ['You were never here, understood?', 'I have work if you have nerve.', 'Crowe has been asking about you.']);
-    person('marlow', 'Old Marlow', 'Fence', 'uw_fence', 8.0, 6.3, Math.PI, 57, 'sway', ['Dirty in, clean out.', 'I do not ask, you do not tell.']);
-    person('kane', 'Kane', 'Runs the crew', 'uw_crew', 7.2, -3.2, -0.6, 38, 'sway', ['My people are quiet. That costs extra.', 'Say a name and it is done.']);
-    person('barkeep2', 'Juno', 'Bartender', 'uw_bar', -7.6, -4.4, 0, 46, 'bartender', ['On the house tonight.', 'Detectives drink next door, funny enough.']);
   } else if (kind === 'cityhall') {
     music = 'calm';
     hemi = 0.8;
@@ -744,9 +702,8 @@ export function buildInterior(
     light(4, 3.9, 5, '#cfe0ff', 22, 14);
     light(-7.2, 3.9, 5.6, '#e2e8f0', 14, 9);
     person('sergeant', 'Sgt. Brooks', 'Desk Sergeant', 'sergeant', -5, -6.2, 0, 71, 'idle', ['Keep it civil.', 'Fines are paid at the desk.', 'Drive sober, folks.'], '#1e3a8a');
-    person('guard', 'Officer Hale', 'Prison Guard', 'guard', 0, 1.0, Math.PI, 72, 'idle', ['Quiet in there.', 'Lights out soon.', 'Behave and you will be out soon.'], '#1e3a8a');
+    person('guard', 'Officer Dunn', 'Custody officer', 'guard', 0, 1.0, Math.PI, 13, 'idle', ['Quiet in there.', 'The van to Greywater goes at six.', 'Mind the step.'], '#1e3a8a');
     spot('desk', 'Press E — Desk Sergeant', -3.4, -3.6, 3.0);
-    spot('bunk', 'Press E — Lie on the bunk', -9.0, 5.8, 2.4);
   }
 
   if (!['court', 'interview', 'debate', 'boardroom'].includes(kind)) exitSpot();
@@ -769,6 +726,5 @@ export function buildInterior(
     music,
     cast,
   };
-  if (kind === 'jail') def.cell = { minX: origin.x - 9.8, maxX: origin.x - 4.6, minZ: origin.z + 3.4, maxZ: origin.z + 7.3 };
   return def;
 }

@@ -1,4 +1,7 @@
-import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, HIT_SECONDS, QUIET_PRICE, RIVALS, fenceCut, newCrimeSave, payFor, rankFor, undercroftDoor, undercroftOpen, type ContractId, type CrimeSave, type GunId } from './crime';
+import { nudge } from './bonds';
+import { Underground } from './underground';
+import { holdFor, inDays } from './prison';
+import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, HIT_SECONDS, QUIET_PRICE, RIVALS, fenceCut, newCrimeSave, payFor, rankFor, undercroftDoor, upgradeCrime, type ContractId, type CrimeSave, type GunId } from './crime';
 import { CANDIDATES, DEPOSIT, HEALTH_COST, TAX_RATES, dailyBill, dailyDrift, giveMomentum, newCivics, presidentName, recordPenalty, tickCivics, type CivicEvent, type Civics, type Decision, type Lever } from './civics';
 import { FUEL, METRO, cityHallDoor } from './services';
 import { coolCase, evidence, newCase, recordCrime } from './justice';
@@ -6,7 +9,8 @@ import { CONTACTS, has, isNo, isYes, matchHome, matchUpgradeLevel, wantsBuy, wan
 import { CITY_CELLS, DISTRICT_NAME } from './cityPlan';
 import { HOME_SITES, HOME_UPGRADES, STATIC_PLACES, findPlaceByText, homeDoor, type Place } from './places';
 import {
-  BUSINESSES,
+  OLD_NAMES,
+  defOf,
   CAREERS,
   computeBuyTotal,
   computeMaxSharesForBudget,
@@ -29,7 +33,7 @@ import { WORKSITES, HUSTLE_ROUTES, incomeTax, type JobLegSpec } from './jobs';
 import { BOATS, FERRY_FARE, FISH, HIRE_SEC, ROD_PRICE, RUNS, catchValue, isNight, newPort, type Fish, type OwnBoat, type PortSave } from './port';
 import { AIR_RUNS, COURSE_PRICE, FAKE_PRICE, FAR_PLACES, PLANE_HIRE_SEC, newFly, planeSpec, runLegs, type FlySave, type PlaneId, type StripId } from './outlands';
 import { STUFF, TREATMENT, dropRun, newShady, pickpocketTakes, take, wearOff, type ShadySave, type StuffId } from './shady';
-import { DIARY_SEC, GUESTS, SITES, TITLES, fitoutSec, newBoard, newCompany, nextKind, startCosts, type Board, type Deal, type Facts, type Meeting, type MeetingKind, type Plan } from './company';
+import { DIARY_SEC, GUESTS, TITLES, blockOf, siteOf, fitoutSec, newBoard, newCompany, nextKind, startCosts, type Board, type Deal, type Facts, type Meeting, type MeetingKind, type Plan } from './company';
 import { BIOS, PAST, STEPS, newStory, pastKnown, storiesHeard, type Ending, type StorySave } from './stories';
 import type {
   EconomyMetrics,
@@ -278,7 +282,7 @@ export class GameStore {
     return () => this.toastListeners.delete(fn);
   }
 
-  private emit(reason: StoreUpdateReason = 'action'): void {
+  public emit(reason: StoreUpdateReason = 'action'): void {
     for (const fn of this.listeners) fn(reason);
   }
 
@@ -305,7 +309,8 @@ export class GameStore {
       this.getPortfolioValue(),
       this.clockTime,
       this.marketIndex,
-      this.activeEvent?.multiplier ?? 1.0
+      this.activeEvent?.multiplier ?? 1.0,
+      this.under.custom
     );
     // Your wellbeing affects how well you run your empire (only scales positive income)
     if (m.profitPerSec > 0) m.profitPerSec = roundCent(m.profitPerSec * this.getWellbeingMultiplier());
@@ -410,6 +415,7 @@ export class GameStore {
     if ((l.jailSec ?? 0) > 0) {
       l.jailSec = Math.max(0, (l.jailSec ?? 0) - 1);
       if (l.jailSec === 0) {
+        delete l.prison;
         this.toast('Released', 'Your sentence is served. Stay out of trouble.', 'success');
         events.push({ type: 'released' });
       }
@@ -549,7 +555,7 @@ export class GameStore {
   public arrest(reason: string, stars = 0): void {
     const l = this.life;
     l.fledStop = false;
-    l.jailSec = Math.min(100, 40 + (l.tipsy >= 70 ? 20 : 0) + (reason === 'chase' ? 10 : 0) + stars * 9);
+    this.under.lockUp(holdFor(stars, l.tipsy >= 70, reason === 'chase'), false);
     const c = this.crime;
     if (stars > 0) c.busts++;
     c.case = newCase();
@@ -563,7 +569,7 @@ export class GameStore {
     l.tipsy = Math.min(l.tipsy, 25);
     const paid = this.chargeUpTo(400 + stars * 150);
     l.totalFines += paid;
-    this.toast('ARRESTED', `You were arrested (${reason}). Sentence ${l.jailSec}s, fine -$${paid.toFixed(0)}. Your empire keeps running, but you are not there to run it.`, 'error');
+    this.toast('ARRESTED', `You were arrested (${reason}). Sentence: ${inDays(l.jailSec ?? 0)} in Greywater, fine -$${paid.toFixed(0)}. Your empire keeps running, but you are not there to run it.`, 'error');
     this.pushNews('Crime', 'Tycoon arrested', 'AVERON police arrested a local business owner this evening.');
     this.save();
     this.emit();
@@ -712,9 +718,12 @@ export class GameStore {
 
   // ------------- Underworld: dirty cash, respect, injuries -------------
 
+  /** Trust, crew, operations, the people below, and prison. */
+  public readonly under = new Underground(this);
+
   public get crime(): CrimeSave {
     const c = this.life.crime;
-    if (c && !c.case) this.life.crime = { ...newCrimeSave(), ...c }; // older saves are missing the newer fields
+    if (c && !c.ops) this.life.crime = upgradeCrime(c); // older saves are missing the newer fields
     return (this.life.crime ??= newCrimeSave());
   }
 
@@ -731,11 +740,9 @@ export class GameStore {
     const c = this.crime;
     if (c.dirty <= 0) return 0;
     const clean = Math.round(c.dirty * (1 - Math.max(0.06, fenceCut(c.rep) - discount)));
-    const wasOpen = undercroftOpen(c);
     c.fenced += c.dirty;
     c.dirty = 0;
     this.state.cash = roundCent(this.state.cash + clean);
-    this.checkUndercroft(wasOpen);
     this.toast('Fenced', `+$${clean.toLocaleString()} clean cash.`, 'success');
     playSfx('buy');
     this.save();
@@ -748,10 +755,9 @@ export class GameStore {
     const c = this.crime;
     const pay = payFor(def, c.rep);
     const before = rankFor(c.rep);
-    const wasOpen = undercroftOpen(c);
     c.rep += def.gain;
     c.jobs++;
-    this.checkUndercroft(wasOpen);
+    if (c.inside) this.under.addStanding(4);
     if (def.clean) {
       this.state.cash = roundCent(this.state.cash + pay);
       this.life.mood = clamp(this.life.mood + 15);
@@ -767,15 +773,10 @@ export class GameStore {
     const c = this.crime;
     c.escapes++;
     c.rep += 1;
-    const wasOpen = undercroftOpen(c);
     c.bestStars = Math.max(c.bestStars, stars);
-    this.checkUndercroft(wasOpen);
+    this.under.meetContact();
     if (this.life.fledStop) this.escapeChase();
     this.save();
-  }
-
-  private checkUndercroft(was: boolean): void {
-    if (!was && undercroftOpen(this.crime)) this.toast('You have been noticed', 'The steel door by the docks will open for you now. It is marked on your GPS as The Undercroft.', 'success');
   }
 
   /** Pay in dirty cash first, then clean. */
@@ -894,8 +895,8 @@ export class GameStore {
     const l = this.life;
     const c = this.crime;
     const killing = !!(c.case.charges.murder || c.case.charges.gang_kill || c.case.charges.conspiracy);
-    l.jailSec = sec;
-    l.noBail = killing;
+    this.under.convictFor(sec, killing);
+    l.noBail = true;
     l.fledStop = false;
     l.arrests = (l.arrests ?? 0) + 1;
     const paid = this.chargeUpTo(fine);
@@ -910,8 +911,8 @@ export class GameStore {
     c.custody = false;
     c.busts++;
     if (this.civics.president === 'you') this.removeFromOffice('Impeached');
-    this.toast(title, `${sec}s inside, fined $${paid.toLocaleString()}.`, 'error');
-    this.pushNews('Courts', `Tycoon ${title.toLowerCase()}`, `An AVERON business owner was sentenced to ${sec} seconds after a day in court.`);
+    this.toast(title, `${inDays(l.jailSec ?? 0)} in Greywater Prison, fined $${paid.toLocaleString()}.`, 'error');
+    this.pushNews('Courts', `Tycoon ${title.toLowerCase()}`, `An AVERON business owner was sentenced to ${inDays(l.jailSec ?? 0)} after a day in court.`);
     this.save();
     this.emit();
   }
@@ -1019,7 +1020,7 @@ export class GameStore {
     out.push({ id: 'port_office', name: 'Port of Averon', kind: 'Harbour', x: 113, z: 203 }, { id: 'port_marina', name: 'Marina and boat hire', kind: 'Harbour', x: 80, z: 171.5 }, { id: 'port_market', name: "Rosa's Fish Market", kind: 'Harbour', x: 141, z: 191 }, { id: 'port_ferry', name: 'Gull Island ferry', kind: 'Harbour', x: 239, z: 205 },
       { id: 'sea_gull', name: 'Gull Island (by sea)', kind: 'Harbour', x: -345, z: 553 }, { id: 'sea_cove', name: 'Smugglers Cove (by sea)', kind: 'Harbour', x: 592, z: 662 }, { id: 'sea_wreck', name: 'Wreck of the Marigold (by sea)', kind: 'Harbour', x: 120, z: 812 });
     for (const f of FAR_PLACES) out.push({ ...f, kind: 'Out of town' });
-    if (undercroftOpen(this.crime)) {
+    if (this.crime.inside) {
       const d = undercroftDoor();
       out.push({ id: 'undercroft', name: 'The Undercroft', kind: 'Venues', x: d.x, z: d.z + 3 });
     }
@@ -1479,13 +1480,17 @@ export class GameStore {
       this.toast('Lawyer', 'You are not being held right now.', 'info');
       return false;
     }
+    if (l.lawyerUsed) {
+      this.toast('Lawyer', 'She has already done what she can with this one.', 'info');
+      return false;
+    }
     if (!this.spendCashOrBank(900)) {
       this.toast('Lawyer', 'Her fee for criminal cases is $900.', 'warning');
       return false;
     }
     l.jailSec = Math.ceil((l.jailSec ?? 0) / 2);
     l.lawyerUsed = true;
-    this.toast('Lawyer', `Your lawyer argued the sentence down. ${l.jailSec}s left.`, 'success');
+    this.toast('Lawyer', `Your lawyer argued the sentence down. ${inDays(l.jailSec)} left.`, 'success');
     this.save();
     this.emit();
     return true;
@@ -1561,7 +1566,7 @@ export class GameStore {
     const id = ids[Math.floor(Math.random() * ids.length)];
     const biz = this.state.businesses[id];
     if (biz.co && biz.co.stage !== 'open') return;
-    const def = BUSINESSES.find((b) => b.id === id);
+    const def = defOf(id);
     if (!def) return;
     const value = def.foundCost * (1 + 0.35 * (biz.level - 1));
     const kinds = [
@@ -1729,7 +1734,7 @@ export class GameStore {
       if (frac < 1) { this.toast(j.title, 'Out of time. No delivery, no pay.', 'warning'); this.emit(); return; }
       if (run) this.port.runs++;
       if (j.whole) this.fly.runs++;
-      if (j.dirty) { this.life.hustleTimes = [...(this.life.hustleTimes ?? []), Date.now()]; return this.addDirty(j.base, j.title); }
+      if (j.dirty) { this.life.hustleTimes = [...(this.life.hustleTimes ?? []), Date.now()]; this.addDirty(j.base, j.title); if (j.id === 'drop') this.under.meetContact(); return; }
     }
     let gross = j.base * frac * j.fatigue;
     if (j.kind === 'hustle' && j.id === 'express_delivery') gross += 20;
@@ -1990,6 +1995,7 @@ export class GameStore {
   public tipOff(dealer: string): void {
     const s = this.shady;
     s.gone[dealer] = 480;
+    nudge((this.life.bonds ??= {}), dealer, -45);
     if (++s.tips > 1) s.ambushIn = 60 + Math.floor(Math.random() * 120);
     this.gain(150);
   }
@@ -2113,7 +2119,7 @@ export class GameStore {
   }
 
   public getBailCost(): number {
-    return 150 + (this.life.jailSec ?? 0) * 4;
+    return Math.round((600 + (this.life.jailSec ?? 0) * 8 + Math.max(0, this.state.cash + this.state.bankBalance) * 0.04) / 50) * 50;
   }
 
   public payBail(): boolean {
@@ -2127,6 +2133,7 @@ export class GameStore {
       return false;
     }
     this.life.jailSec = 0;
+    delete this.life.prison;
     this.toast('Bail paid', `Bail posted (-$${cost}). You are free to go.`, 'success');
     this.save();
     this.emit();
@@ -2204,7 +2211,7 @@ export class GameStore {
     this.pushNews('World', ev.name, ev.description);
   }
 
-  private pushNews(category: string, headline: string, summary: string): void {
+  public pushNews(category: string, headline: string, summary: string): void {
     this.state.newsFeed.unshift({ category, headline, summary, timestamp: Date.now() });
     if (this.state.newsFeed.length > 12) this.state.newsFeed.pop();
   }
@@ -2309,7 +2316,7 @@ export class GameStore {
       const eventBoost = activeEventId && def.linkedEventIds.includes(activeEventId) ? 0.014 : 0;
       const reversion = ((def.basePrice - st.price) / def.basePrice) * 0.025;
       const noise = (Math.random() - 0.5) * 2 * def.volatility;
-      const deltaPct = Math.max(-0.1, Math.min(0.1, noise + macroDrift + eventBoost + reversion + st.orderPressure));
+      const deltaPct = Math.max(-0.1, Math.min(0.1, noise + macroDrift + eventBoost + reversion + st.orderPressure + this.under.nudgeStock(def.ticker)));
 
       st.prevPrice = st.price;
       st.price = roundCent(Math.max(def.minPrice, Math.min(def.maxPrice, st.price * (1 + deltaPct))));
@@ -2377,7 +2384,7 @@ export class GameStore {
 
   // ---- BUSINESSES & STAFFING ----
   public foundBusiness(businessId: string): { success: boolean; message: string } {
-    const def = BUSINESSES.find((b) => b.id === businessId);
+    const def = defOf(businessId);
     if (!def) return { success: false, message: 'Unknown business.' };
     if (this.state.businesses[businessId]) return { success: false, message: `You already own ${def.name}.` };
     if (!this.spendCashOrBank(def.foundCost)) {
@@ -2403,20 +2410,27 @@ export class GameStore {
 
   // ---- COMPANIES: starting one properly, and the diary that comes with it ----
 
+  public typeName(id: string): string { return defOf(id)?.name ?? id; }
   public bizName(id: string): string {
-    return this.state.businesses[id]?.co?.name ?? BUSINESSES.find((b) => b.id === id)?.name ?? id;
+    return this.state.businesses[id]?.co?.name ?? OLD_NAMES[id] ?? defOf(id)?.name ?? id;
   }
   public get board(): Board { const b = (this.life.board ??= newBoard()); b.refused ??= {}; return b; }
 
   /** Sign the lease, pay the builders and register the name. Whatever was not borrowed comes out of your pocket. */
-  public startCompany(businessId: string, plan: Plan): { success: boolean; message: string } {
-    const def = BUSINESSES.find((b) => b.id === businessId);
+  public startCompany(type: string, plan: Plan): { success: boolean; message: string; id?: string } {
+    const def = defOf(type);
     if (!def) return { success: false, message: 'Unknown business.' };
-    if (this.state.businesses[businessId]) return { success: false, message: `You already own ${this.bizName(businessId)}.` };
+    if (this.takenBlocks().has(plan.site)) {
+      const message = 'You already have a place on that block.';
+      this.toast('Pick another block', message, 'warning');
+      return { success: false, message };
+    }
+    let businessId = def.id;
+    for (let n = 2; this.state.businesses[businessId]; n++) businessId = `${def.id}#${n}`;
     if (plan.share > 0 && plan.form !== 'ltd') return { success: false, message: 'Only a limited company can sell a share.' };
     const mine = Math.max(0, startCosts(def, plan.form, plan.site).total - plan.loan - plan.invest);
     if (!this.spendCashOrBank(mine)) {
-      const message = `You need $${mine.toLocaleString()} of your own. Talk to the bank, or pick a cheaper street.`;
+      const message = `You need $${mine.toLocaleString()} of your own. Talk to the bank, or pick a cheaper block.`;
       this.toast('Not enough money yet', message, 'warning');
       return { success: false, message };
     }
@@ -2424,16 +2438,21 @@ export class GameStore {
     this.state.cash = roundCent(this.state.cash + Math.max(0, plan.loan + plan.invest - startCosts(def, plan.form, plan.site).total));
     const co = newCompany(def, plan);
     this.state.businesses[businessId] = { id: businessId, level: 1, totalEarned: 0, supplyPct: 100, reputation: 55, pricingTier: 'standard', staffMorale: 75, autoRestock: false, co };
-    this.pushNews('Business', `${co.name} takes a lease`, `${SITES[co.site].name}. The builders are in.`);
+    this.pushNews('Business', `${co.name} takes a lease`, `${siteOf(co.site).name}. The builders are in.`);
     this.save();
     this.emit();
     this.toast(co.name, `Registered. The builders need about ${fitoutSec(def)} seconds. Hire your team while you wait. They are paid from opening day.`, 'success');
-    return { success: true, message: `Started ${co.name}` };
+    return { success: true, message: `Started ${co.name}`, id: businessId };
+  }
+
+  /** Blocks where something of yours already stands, legal or not. */
+  public takenBlocks(): Set<string> {
+    return new Set([...Object.values(this.state.businesses).map((b) => b.co?.site ?? ''), ...this.crime.ops.map((o) => o.site)].filter((s) => blockOf(s)));
   }
 
   /** Jobs that must be filled before this business can open its doors. */
   public missingRoles(id: string): { roleId: string; count: number }[] {
-    const def = BUSINESSES.find((b) => b.id === id);
+    const def = defOf(id);
     return (def?.roleSlots ?? []).filter((q) => q.required)
       .map((q) => ({ roleId: q.roleId, count: q.minCount - this.state.employees.filter((e) => e.businessId === id && e.roleId === q.roleId).length }))
       .filter((q) => q.count > 0);
@@ -2467,7 +2486,7 @@ export class GameStore {
         } else if (this.missingRoles(id).length === 0 && --co.left <= 0) {
           co.stage = 'open';
           this.toast(`${co.name} is open`, 'The inspector signed the form and bought the first thing on the counter.', 'success');
-          this.pushNews('Business', `${co.name} opens its doors`, `Another reason to visit the ${SITES[co.site].name.toLowerCase()}.`);
+          this.pushNews('Business', `${co.name} opens its doors`, `Another reason to visit the ${siteOf(co.site).name}.`);
           playSfx('cheer');
           this.save();
         }
@@ -2527,7 +2546,7 @@ export class GameStore {
     this.save();
     this.emit();
   }
-  public prepCost(m: Meeting): number { return Math.max(15, Math.round((BUSINESSES.find((d) => d.id === m.biz)?.foundCost ?? 0) * 0.02)); }
+  public prepCost(m: Meeting): number { return Math.max(15, Math.round((defOf(m.biz)?.foundCost ?? 0) * 0.02)); }
 
   private missMeeting(m: Meeting): void {
     const b = this.board, biz = this.state.businesses[m.biz];
@@ -2565,10 +2584,10 @@ export class GameStore {
 
   /** Carry out what was agreed across the table. */
   public settle(biz: string, deal: Deal): void {
-    const own = this.state.businesses[biz], def = BUSINESSES.find((d) => d.id === biz);
+    const own = this.state.businesses[biz], def = defOf(biz);
     if (!own || !def) return;
     // Businesses bought before companies existed get their paperwork the first time it is needed, on the terms they already had
-    const co = (own.co ??= { name: def.name, form: 'ltd', site: 'high', stage: 'open', left: 0, loan: 0, payPerSec: 0, share: 0, goods: 1, rent: 1 / SITES.high.rent, contracts: [] });
+    const co = (own.co ??= { name: this.bizName(biz), form: 'ltd', site: 'high', stage: 'open', left: 0, loan: 0, payPerSec: 0, share: 0, goods: 1, rent: 1 / siteOf('high').rent, contracts: [] });
     if (deal.type === 'goods') { co.goods = deal.factor; this.toast(co.name, `Stock now costs ${Math.round((1 - deal.factor) * 100)}% less than the going rate.`, 'success'); }
     if (deal.type === 'rent') { co.rent = deal.factor; this.toast(co.name, deal.factor < 1 ? 'New lease signed. The rent is down.' : deal.factor > 1 ? 'New lease signed. The rent is up.' : 'New lease signed at the same rent.', deal.factor > 1 ? 'warning' : 'success'); }
     if (deal.type === 'contract') { co.contracts = [...co.contracts, { who: deal.who, perSec: deal.perSec, left: deal.sec }].slice(-2); this.toast('Contract signed', `${deal.who} pays ${co.name} $${Math.round(deal.perSec * 60).toLocaleString()} a minute. Keep the team complete.`, 'success'); }
@@ -2591,7 +2610,7 @@ export class GameStore {
   }
 
   public upgradeBusiness(businessId: string): { success: boolean; message: string } {
-    const def = BUSINESSES.find((b) => b.id === businessId);
+    const def = defOf(businessId);
     const biz = this.state.businesses[businessId];
     if (!def || !biz) return { success: false, message: 'Business not owned.' };
     if (biz.level >= def.maxLevel) return { success: false, message: 'Already at max level.' };
@@ -2609,7 +2628,7 @@ export class GameStore {
   }
 
   public restockBusiness(businessId: string, silent = false): { success: boolean; message: string } {
-    const def = BUSINESSES.find((b) => b.id === businessId);
+    const def = defOf(businessId);
     const biz = this.state.businesses[businessId];
     if (!def || !biz) return { success: false, message: 'Business not owned.' };
     const missing = Math.max(0, 100 - biz.supplyPct);
@@ -2656,7 +2675,7 @@ export class GameStore {
     const short = Object.keys(this.state.businesses).find((id) => this.missingRoles(id).some((q) => q.roleId === roleId));
     if (short) autoBizId = short;
     else for (const [bId] of Object.entries(this.state.businesses)) {
-      const bDef = BUSINESSES.find((b) => b.id === bId);
+      const bDef = defOf(bId);
       if (bDef && (roleId === 'manager' || bDef.roleSlots.some((s) => s.roleId === roleId))) {
         autoBizId = bId;
         break;

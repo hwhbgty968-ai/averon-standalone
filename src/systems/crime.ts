@@ -1,5 +1,6 @@
 // Crime rules with no graphics in them: wanted level, evasion, police road routing, underworld jobs and pay.
 import { newCase, type CaseFile } from './justice';
+import type { Member, Op } from './ops';
 import { CITY_CELLS, CORE, LINES, WORLD_BOUNDS, type ArchId, type Cell } from './cityPlan';
 
 export type CrimeKind = 'deal' | 'plane' | 'assault' | 'knockout' | 'mugging' | 'theft' | 'carjack' | 'robbery' | 'hit_officer' | 'hit_ped' | 'ram_police' | 'fled_stop' | 'tip' | 'gunfire' | 'murder' | 'gang_kill' | 'shot_officer' | 'warrant';
@@ -266,6 +267,29 @@ export interface CrimeSave {
   gone: Record<string, number>; // rival id -> times removed
   case: CaseFile;
   custody?: boolean;
+  /** Somebody has given you a phone. Until then the menus say nothing about any of this. */
+  contact: boolean;
+  /** Who has told you something they should not have. */
+  whispers: string[];
+  invited: boolean;
+  /** The door has opened for you once, and always will. */
+  inside: boolean;
+  ways: string[];
+  standing: number;
+  favour: number;
+  /** Seconds until you can ask again, and seconds left of what is running. */
+  rest: Record<string, number>;
+  on: Record<string, number>;
+  judge: boolean;
+  tales: string[];
+  tip?: { ticker: string; left: number };
+  cartel?: boolean;
+  debt?: { sum: number; left: number };
+  ops: Op[];
+  crew: Member[];
+  /** Which strangers are looking for work this week. */
+  face: number;
+  seq: number;
 }
 
 // ---------- The Undercroft: how you get in, and what is sold there ----------
@@ -289,19 +313,18 @@ export const RIVALS: RivalDef[] = [
 ];
 export const HIT_SECONDS = 90;
 
-export function undercroftTasks(c: CrimeSave): { label: string; done: boolean }[] {
-  return [
-    { label: `Finish 2 underworld jobs (${Math.min(2, c.jobs)}/2)`, done: c.jobs >= 2 },
-    { label: 'Escape the police at 2 stars or more', done: c.bestStars >= 2 },
-    { label: `Fence $1,000 of dirty cash ($${Math.min(1000, c.fenced).toLocaleString()})`, done: c.fenced >= 1000 },
-  ];
-}
-export const undercroftOpen = (c: CrimeSave): boolean => undercroftTasks(c).every((t) => t.done);
-
 /** The dockside block whose street hides the way in: the closest yard to the old centre. */
 export const UNDERCROFT: Cell = CITY_CELLS.filter((c) => c.arch === 'warehouses' || c.arch === 'containers').sort((a, b) => Math.hypot(a.cx, a.cz) - Math.hypot(b.cx, b.cz))[0];
 export const undercroftDoor = (): Pt => ({ x: UNDERCROFT.cx, z: UNDERCROFT.z1 + 1.3 });
-export const newCrimeSave = (): CrimeSave => ({ rep: 0, dirty: 0, jobs: 0, escapes: 0, busts: 0, bestStars: 0, fenced: 0, guns: {}, armour: 0, quiet: false, hits: [], gone: {}, case: newCase() });
+export const newCrimeSave = (): CrimeSave => ({ rep: 0, dirty: 0, jobs: 0, escapes: 0, busts: 0, bestStars: 0, fenced: 0, guns: {}, armour: 0, quiet: false, hits: [], gone: {}, case: newCase(),
+  contact: false, whispers: [], invited: false, inside: false, ways: [], standing: 0, favour: 0, rest: {}, on: {}, judge: false, tales: [], ops: [], crew: [], face: 1, seq: 1 });
+/** Saves from before: people who had already earned their way in stay in, and people in the trade keep their contacts. */
+export function upgradeCrime(c: Partial<CrimeSave>): CrimeSave {
+  const q = { ...newCrimeSave(), ...c };
+  if (q.jobs || q.fenced || q.dirty) q.contact = true;
+  if (q.jobs >= 2 && q.bestStars >= 2 && q.fenced >= 1000) { q.inside = q.invited = true; q.ways = ['steel']; q.standing = q.favour = 6; }
+  return q;
+}
 
 /** Kerbside spot in front of a block: reachable on foot and by car, never inside a building. */
 export const kerb = (c: Cell): Pt => ({ x: c.cx, z: c.z1 + 5.4 });

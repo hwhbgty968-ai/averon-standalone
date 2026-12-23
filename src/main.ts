@@ -3,7 +3,7 @@ import './ui/styles.css';
 import { GameStore } from './systems/gameStore';
 import { CityWorld } from './world/cityWorld';
 import { AppUI } from './ui/appUI';
-import { undercroftOpen, type CrimeKind } from './systems/crime';
+import { type CrimeKind } from './systems/crime';
 import { isSerious, recordCrime, type Charge } from './systems/justice';
 import { JusticeFlow } from './ui/justiceFlow';
 import { Shell } from './ui/shell';
@@ -11,6 +11,7 @@ import { CivicUI } from './ui/civicUI';
 import { CompanyUI } from './ui/companyUI';
 import { PortUI } from './ui/portUI';
 import { ShadyUI } from './ui/shadyUI';
+import { UnderUI } from './ui/underUI';
 import { FlyUI } from './ui/flyUI';
 import { COUNTY_Z, FAR_PLACES, LAND_Z } from './systems/outlands';
 import { MANHUNT } from './systems/civics';
@@ -49,6 +50,9 @@ const company = new CompanyUI(ui, store, world);
 ui.company = company;
 const shady = new ShadyUI(ui, store, world);
 ui.shady = shady;
+const under = new UnderUI(ui, store, world, ui.hud);
+ui.under = under;
+shady.chat = (id, also) => under.talk(id, also);
 const flying = new FlyUI(ui, store, world, ui.hud);
 ui.fly = flying;
 world.setOwnFuel(store.life.fuel ?? 100);
@@ -60,7 +64,6 @@ world.onRedLight = () => {
   store.toast('Flash!', paid ? 'Red light camera. $80 fine.' : 'Red light camera. You could not pay, so it is a licence point.', 'warning');
   ui.flashHurt(0.05);
 };
-world.undercroftUnlocked = () => undercroftOpen(store.crime);
 world.guns.ammo = {
   owned: (id) => store.crime.guns[id] !== undefined,
   spare: (id) => store.crime.guns[id] ?? 0,
@@ -225,7 +228,7 @@ function animate(now: number): void {
         pendingCivic = null;
       }
       if (store.civics.phase !== seasonShown) world.services.setSeason((seasonShown = store.civics.phase) as 'term' | 'campaign' | 'vote');
-      crime.wanted.vigor = MANHUNT[store.civics.policy.police];
+      crime.wanted.vigor = MANHUNT[store.civics.policy.police] * (store.under.blind ? 0.5 : 1);
       store.life.fuel = world.ownFuel;
     }
     if ((store.life.jailSec ?? 0) <= 0 && !court.active && !store.crime.custody) {
@@ -245,7 +248,7 @@ function animate(now: number): void {
         world.spawnPoliceStop();
         ui.openDialogue('officer');
       }
-      if (e.type === 'released') world.releaseFromJail();
+      if (e.type === 'released') { ui.showScene(null); world.releaseFromJail(); }
       if (e.type === 'crash') handleCrash(0, e.impact);
       if (e.type === 'impound' || e.type === 'blackout') world.haltCar(e.type === 'impound');
     }
@@ -313,11 +316,12 @@ function animate(now: number): void {
   if (!store.story.told && !world.intro && !world.isBusy() && !ui.busy() && !court.active && !world.isJailed()) store.tellOfUmbrella();
   port.tick(dt);
   shady.tick(dt);
+  under.tick(dt);
   flying.tick(dt);
   world.update(smoothDt, store.clockTime);
   ui.updateGpsHud();
   ui.updateCrimeHud();
-  ui.meetGuards();
+  under.meetGuards();
   {
     const m = world.getMinimapState();
     const motor = m.afloat === 'ferry' ? 0.22 : m.afloat && store.myBoat !== 'sail' ? 0.06 + Math.min(0.75, m.knots / 60) : null;

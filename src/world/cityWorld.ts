@@ -10,7 +10,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { QualityPreset } from '../systems/types';
 import { VENUES } from '../systems/catalogs';
 import { playSfx, setRainSound, setIndoors, startMusic, stopMusic, startSiren, stopSiren, playMurmur } from '../systems/audio';
-import { buildHuman, fist } from './humans';
+import { buildHuman, fist, redress } from './humans';
 import { HomesDistrict } from './homes';
 import { Beacon } from './beacon';
 import { buildMegaCity, COARSE, type Traffic } from './megacity';
@@ -18,6 +18,10 @@ import { CrimeWorld, pose } from './crimeWorld';
 import { batchStatic } from './batcher';
 import { Gunplay, aimPose } from './gunplay';
 import { undercroftDoor } from '../systems/crime';
+import { WAYS, wayOf } from '../systems/society';
+import { BELOW, GATES, WINGS, buildPrison, buildUndercroft } from './halls';
+import { Hideaways } from './hideaways';
+import { GREYWATER } from '../systems/outlands';
 import { CityServices } from './cityServices';
 import { FUEL, METRO, XS, ZS, cityHallDoor, hasCamera, isJunction, signal, type Stop } from '../systems/services';
 import { LightPool, toSource, type LightSource } from './lightPool';
@@ -96,7 +100,7 @@ function paintName(hex: string): string {
 interface Vehicle { id: number; look: string; group: THREE.Group; pos: THREE.Vector3; yaw: number; hp: number; own: boolean; name: string; target: boolean; fuel: number }
 
 export interface WorldPrompt {
-  id: 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft' | 'metro' | 'cityhall' | 'boat' | 'port_talk' | 'port_spot' | 'port_fish' | 'story' | 'shady' | 'plane' | 'stray' | 'far_talk';
+  id: 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft' | 'metro' | 'cityhall' | 'boat' | 'port_talk' | 'port_spot' | 'port_fish' | 'story' | 'shady' | 'plane' | 'stray' | 'far_talk' | 'front' | 'bus';
   label: string;
   venueId?: string;
   target?: string;
@@ -1841,6 +1845,12 @@ export class CityWorld {
     return { id: ++this.carIds, look, group, pos: new THREE.Vector3(at.x, 0.02, at.z), yaw: at.ry, hp: 100, own: false, name, target, fuel: 30 + Math.random() * 65 };
   }
 
+  /** Somebody left a car running for you. */
+  public leaveGetaway(x: number, z: number): void {
+    this.scrap(this.taken);
+    this.taken = this.makeTaken({ x, z, ry: 0, color: '#2f3b46' }, false, false, 'getaway car');
+  }
+
   private useVehicle(v: Vehicle): void {
     this.cur.yaw = this.heroCarYaw;
     this.cur.hp = this.carHealthPct;
@@ -2118,7 +2128,10 @@ export class CityWorld {
   }
 
   // ---------- The Undercroft ----------
-  public undercroftUnlocked: () => boolean = () => false;
+  /** Which doors the player can see for what they are, and whether anybody would answer the first one. */
+  public below: { ways: () => string[]; inside: () => boolean; knock: () => boolean } = { ways: () => [], inside: () => false, knock: () => false };
+  public hide!: Hideaways;
+  private viaWay = 'steel';
 
   private buildUndercroftDoor(): void {
     const at = undercroftDoor();
@@ -2147,9 +2160,41 @@ export class CityWorld {
   }
   private undercroftLamp!: THREE.MeshBasicMaterial;
 
-  public beginEnterUndercroft(): void {
-    const at = undercroftDoor();
-    this.enterRoom('underworld', 'underworld', 'The Undercroft', '#ff2d55', at.x, at.z + 0.9);
+  /** Go down by one of the doors. You arrive at the matching gate on the other side. */
+  public beginEnterUndercroft(way = 'steel'): void {
+    if (this.cine || this.isDriving) return;
+    const w = wayOf(way), key = 'underworld';
+    this.viaWay = way;
+    if (!this.venueInfo.has(key)) this.venueInfo.set(key, { kind: 'underworld', name: 'The Undercroft', accent: '#ff2d55', cx: w.x, outPos: new THREE.Vector3(w.x, 0.32, w.z + 2) });
+    const inside = !!this.interiorId;
+    if (way === 'steel') this.playerPos.z = Math.max(this.playerPos.z, w.z + 0.9);
+    this.startCine({
+      ...(inside ? {} : { walkTo: new THREE.Vector3(w.x, this.playerPos.y, w.z + 0.9), camPos: new THREE.Vector3(w.x - 2.6, 2.2, w.z + 5.4), camLook: new THREE.Vector3(w.x, 1.8, w.z - 0.8) }),
+      postDir: new THREE.Vector3(0, 0, 1), title: 'DOWN',
+      mid: () => this.arriveBelow(way),
+    });
+  }
+  private arriveBelow(way: string): void {
+    const g = GATES[way] ?? GATES.steel, o = this.getInterior('underworld')!.origin, side = Math.abs(g[0]) > 20 ? -Math.sign(g[0]) : 0;
+    this.activateInterior('underworld', new THREE.Vector3(o.x + g[0] + side * 1.6, 0.02, o.z + g[1] + (side ? 0 : 2)));
+    this.interiorVenueId = 'underworld';
+    this.playerYaw = side ? (side * Math.PI) / 2 : 0;
+    this.camYaw = this.playerYaw + Math.PI;
+    this.placeCameraBehind();
+  }
+  /** Leave by any gate you have found the other end of. */
+  public leaveBy(way: string): void {
+    if (this.cine) return;
+    const w = wayOf(way), lion = way === 'cellar';
+    this.startCine({
+      title: 'UP', dur0: 0.8, dur1: 1.1,
+      mid: () => {
+        const z = lion ? 27.4 : w.z + 2.2, y = this.solids.floorAt(w.x, z, 0.6) ?? 0.32;
+        this.leaveInterior(new THREE.Vector3(w.x, y, z), lion ? Math.PI : 0);
+        this.snapCam = true;
+        this.placeCameraBehind();
+      },
+    });
   }
 
   // ---------- Staged scenes: interrogation room and courtroom ----------
@@ -2619,6 +2664,8 @@ export class CityWorld {
   private frozen = false;
   private stepTimer = 0;
 
+  public frontLabel: (key: string) => string = () => 'Press E — Go in';
+
   public setFrozen(f: boolean): void {
     this.frozen = f;
     if (f) this.unlockPointer();
@@ -2649,7 +2696,10 @@ export class CityWorld {
     if (!info) return null;
     const sub = info.kind === 'pub' ? 'PINTS · COCKTAILS' : info.kind === 'jail' ? 'PROTECT & SERVE' : info.kind === 'debate' ? 'THE GREAT DEBATE' : info.kind === 'cityhall' ? 'OF THE PEOPLE' : 'WELCOME';
     const tex = createSignTexture(info.name.toUpperCase(), sub, '#0f172a', '#ffffff', info.accent);
-    d = buildInterior(venueId, info.kind, info.name, info.accent, new THREE.Vector3(2000 + this.interiors.size * 40, 0, 0), (i, wear) => (wear ? buildHuman(i, false, wear) : this.createPedestrian(i)), tex, info.level ?? 0, info.tier ?? '');
+    if (info.kind === 'prison' || info.kind === 'underworld') {
+      const at = new THREE.Vector3(info.kind === 'prison' ? 4200 : 4400, 0, 0), mk: Parameters<typeof buildPrison>[3] = (i, wear) => (wear ? buildHuman(i, false, wear) : this.createPedestrian(i));
+      d = info.kind === 'prison' ? buildPrison(venueId, info.name, at, mk) : buildUndercroft(venueId, info.name, at, mk);
+    } else d = buildInterior(venueId, info.kind, info.name, info.accent, new THREE.Vector3(2000 + this.interiors.size * 40, 0, 0), (i, wear) => (wear ? buildHuman(i, false, wear) : this.createPedestrian(i)), tex, info.level ?? 0, info.tier ?? '');
     this.scene.add(d.group);
     {
       const src: LightSource[] = [];
@@ -2659,7 +2709,10 @@ export class CityWorld {
       this.interiorLights.set(venueId, src);
     }
     for (const c of d.colliders) this.colliders.push(c);
-    this.solids.collect(d.group, new Set(d.npcs.map((n) => n.person.group))); // tables, stools, beds and shelves
+    if (d.hard) {
+      this.solids.box(d.origin.x, d.origin.z, 80, 60, -0.2, 0);
+      for (const c of d.hard) this.solids.box((c.min.x + c.max.x) / 2, (c.min.z + c.max.z) / 2, c.max.x - c.min.x, c.max.z - c.min.z, 0, c.max.y);
+    } else this.solids.collect(d.group, new Set(d.npcs.map((n) => n.person.group))); // tables, stools, beds and shelves
     this.interiors.set(venueId, d);
     return d;
   }
@@ -2873,7 +2926,7 @@ export class CityWorld {
 
   private thirdPersonCam(lerpF: number): void {
     const inD = this.interiorId ? this.interiors.get(this.interiorId) : null;
-    let dist = inD ? Math.min(this.camDist, 5.2) : this.camDist;
+    let dist = inD ? Math.min(this.camDist, inD.hard && !this.jailed ? 7 : 5.2) : this.camDist;
     if (this.stage) return this.stageCam();
     const gun = !inD && !!this.guns.gun;
     if (gun) dist = this.guns.aiming ? 1.9 : Math.min(this.camDist, 3.5);
@@ -2887,6 +2940,7 @@ export class CityWorld {
       cx = Math.max(inD.bounds.minX - 0.3, Math.min(inD.bounds.maxX + 0.3, cx));
       cz = Math.max(inD.bounds.minZ - 0.1, Math.min(inD.bounds.maxZ + 0.3, cz));
       cy = Math.min(4.4, cy);
+      if (inD.hard) { const f = this.clearView(target, cx, cy, cz, 0.12); cx = target.x + (cx - target.x) * f; cy = target.y + (cy - target.y) * f; cz = target.z + (cz - target.z) * f; }
     } else {
       const f = this.clearView(target, cx, cy, cz);
       cx = target.x + (cx - target.x) * f;
@@ -3018,38 +3072,74 @@ export class CityWorld {
       this.heroCarSpeed = 0;
       this.playerGroup.visible = true;
     }
+    this.startCine({ title: 'GREYWATER PRISON', dur0: 1.1, dur1: 1.6, mid: () => this.toCell(false) });
+  }
+
+  private inOrange = false;
+  /** Your own clothes go in a box at the gate. */
+  private dress(orange: boolean): void {
+    if (orange === this.inOrange) return;
+    this.inOrange = orange;
+    redress(this.playerGroup, 4, true, orange ? { jacket: '#c8642a', pants: '#b85a24' } : undefined);
+  }
+  private wingNow: keyof typeof WINGS = 'cell';
+  private toCell(max: boolean): void {
+    if (!this.venueInfo.has('greywater')) this.venueInfo.set('greywater', { kind: 'prison', name: 'Greywater Prison', accent: '#d8c777', cx: 0 });
+    const d = this.getInterior('greywater')!;
+    this.jailed = true;
+    this.dress(true);
+    this.setWing(max ? 'max' : 'cell');
+    this.activateInterior('greywater', new THREE.Vector3(d.origin.x + (max ? 23 : -26), 0.02, d.origin.z + (max ? 14 : 16.6)));
+    this.interiorVenueId = 'greywater';
+    this.camYaw = 0; // looking at the back wall, like everybody on their first night
+    this.playerYaw = Math.PI;
+    this.placeCameraBehind();
+  }
+  private setWing(k: keyof typeof WINGS): void {
+    const d = this.getInterior('greywater');
+    if (!d) return;
+    const b = WINGS[k];
+    this.wingNow = k;
+    d.cell = { minX: d.origin.x + b.minX, maxX: d.origin.x + b.maxX, minZ: d.origin.z + b.minZ, maxZ: d.origin.z + b.maxZ };
+  }
+  /** How far the doors are open right now. If you are on the wrong side of one, somebody walks you back. */
+  public jailArea(k: keyof typeof WINGS, title: string): void {
+    if (!this.jailed || this.interiorId !== 'greywater' || this.cine || k === this.wingNow) return;
+    const o = this.getInterior('greywater')!.origin, b = WINGS[k], x = this.playerPos.x - o.x, z = this.playerPos.z - o.z;
+    if (x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ) { this.setWing(k); return; }
+    this.startCine({ title, dur0: 0.7, dur1: 0.9, mid: () => { this.setWing(k); this.playerPos.set(o.x + (k === 'cell' ? -26 : k === 'max' ? 23 : -24), 0.02, o.z + (k === 'cell' ? 16.8 : k === 'max' ? 14 : 12)); this.camYaw = 0; this.playerYaw = Math.PI; this.placeCameraBehind(); } });
+  }
+
+  /** Out through the gate, on to a bus, home. */
+  public releaseFromJail(): void {
+    if (!this.interiorId) { this.jailed = false; return; }
+    this.freed('RELEASED', { x: GREYWATER.gate.x + 3, z: GREYWATER.gate.z });
+  }
+  /** Leave prison for somewhere else: over a wall, or under it. */
+  public freed(title: string, to: { x: number; z: number } | 'below'): void {
+    this.jailed = false;
+    this.cine = null;
     this.startCine({
-      title: 'ARRESTED',
-      dur0: 1.1,
-      dur1: 1.4,
+      title, dur0: 1.1, dur1: 1.6,
       mid: () => {
-        const d = this.getInterior('police_station');
-        if (!d) return;
-        this.jailed = true;
-        this.activateInterior('police_station', new THREE.Vector3(d.origin.x - 7.2, 0.02, d.origin.z + 5.0));
-        this.interiorVenueId = 'police_station';
-        this.camYaw = Math.PI;
+        if (title === 'RELEASED' || to === 'below') this.dress(false); else this.changeSoon = 40;
+        if (to === 'below') { this.beginBelow(); return; }
+        this.leaveInterior(new THREE.Vector3(to.x, this.solids.floorAt(to.x, to.z, 40) ?? 0.32, to.z), -Math.PI / 2);
+        this.playerYaw = Math.PI / 2;
+        this.snapCam = true;
         this.placeCameraBehind();
       },
     });
   }
-
-  public releaseFromJail(): void {
-    this.jailed = false;
-    if (!this.interiorId) return;
-    const info = this.venueInfo.get('police_station');
-    this.startCine({
-      title: 'RELEASED',
-      dur0: 1.0,
-      dur1: 1.4,
-      mid: () => {
-        this.leaveInterior(new THREE.Vector3(info?.cx ?? 35, 0.32, 27.4), Math.PI);
-        this.placeCameraBehind();
-      },
-    });
+  /** Escaping is quicker than changing. You find something to wear in a minute or so. */
+  private changeSoon = 0;
+  private beginBelow(): void {
+    if (!this.venueInfo.has('underworld')) { const w = wayOf('steel'); this.venueInfo.set('underworld', { kind: 'underworld', name: 'The Undercroft', accent: '#ff2d55', cx: w.x, outPos: new THREE.Vector3(w.x, 0.32, w.z + 2) }); }
+    this.arriveBelow('steel');
   }
 
   private updateCine(dt: number): void {
+    if (this.changeSoon > 0 && !this.jailed && (this.changeSoon -= dt) <= 0) this.dress(false);
     const c = this.cine;
     if (!c) return;
     c.t += dt;
@@ -3205,6 +3295,7 @@ export class CityWorld {
     }
     if (best && bestScore < 2.0) return best;
     for (const sp of d.spots) {
+      if (sp.id === 'hatch' && !this.below.inside()) continue; // some things you only see once you know to look
       const dist = Math.hypot(this.playerPos.x - sp.pos.x, this.playerPos.z - sp.pos.z);
       if (dist < sp.radius && dist - sp.radius < bestScore - 3) return { id: 'spot', label: sp.label, target: sp.id };
     }
@@ -3768,6 +3859,10 @@ export class CityWorld {
     this.ownCar = this.cur = { id: 0, look: 'AVERON GT', group: this.heroCarGroup, pos: this.heroCarPos, yaw: this.heroCarYaw, hp: 100, own: true, name: 'AVERON GT', target: false, fuel: 100 };
     this.setupCrime();
     this.buildUndercroftDoor();
+    this.hide = new Hideaways({
+      scene: this.scene, solids: this.solids, clear: (x, z, q) => this.street.clearSpots(x, z, q), groundAt: (x, z) => this.solids.floorAt(x, z, 0.6) ?? 0.17,
+      lamp: (x, y, z, hex, power, range) => { this.lights.sources.push({ pos: new THREE.Vector3(x, y, z), color: new THREE.Color(hex), intensity: power, distance: range, decay: 1.5, night: true }); },
+    });
     this.services = new CityServices(this.scene, this.street, this.colliders, this.lights.sources);
     for (const o of this.services.statics) this.solids.collect(o, new Set());
     batchStatic(this.scene, new Set(), new Set(this.windowMaterials), 170, this.services.statics);
@@ -3988,8 +4083,13 @@ export class CityWorld {
       if (m) return { id: 'metro', label: `Press E — Metro: ${m.name}`, target: m.id };
       const h = cityHallDoor();
       if (Math.hypot(this.playerPos.x - h.x, this.playerPos.z - h.z) < 4.4) return { id: 'cityhall', label: 'Press E — Enter City Hall' };
-      const u = undercroftDoor();
-      if (Math.hypot(this.playerPos.x - u.x, this.playerPos.z - u.z) < 4.2) return { id: 'undercroft', label: this.undercroftUnlocked() ? 'Press E — Enter The Undercroft' : 'Press E — Knock on the steel door' };
+      const w = WAYS.find((q) => q.look !== 'none' && Math.hypot(this.playerPos.x - q.x, this.playerPos.z - q.z) < 2.8) ?? (Math.hypot(this.playerPos.x - WAYS[0].x, this.playerPos.z - WAYS[0].z) < 4.2 ? WAYS[0] : null);
+      // A door is just a door until somebody has told you otherwise
+      if (w && this.below.inside()) return { id: 'undercroft', label: this.below.ways().includes(w.id) ? 'Press E — Go down' : 'Press E — A red lamp. Try the door', target: w.id };
+      if (w?.id === 'steel' && this.below.knock()) return { id: 'undercroft', label: 'Press E — Knock', target: 'steel' };
+      const f = this.hide.near(this.playerPos.x, this.playerPos.z);
+      if (f) return { id: 'front', label: this.frontLabel(f.key), target: f.key };
+      if (Math.hypot(this.playerPos.x - GREYWATER.gate.x - 4, this.playerPos.z - GREYWATER.gate.z - 8) < 4) return { id: 'bus', label: 'Press E — Take the bus back to the city' };
     }
     for (const hz of this.homes.zones) {
       if (Math.hypot(this.playerPos.x - hz.pos.x, this.playerPos.z - hz.pos.z) < 6) {

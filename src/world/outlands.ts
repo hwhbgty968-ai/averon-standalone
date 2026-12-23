@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { FAR_PEOPLE, FAR_PUMPS, FLATS, LAND_Z, ROADS, STRIPS, climate, fbm, landHeight, levelled, type FarPerson, type RoadPt } from '../systems/outlands';
+import { FAR_PEOPLE, FAR_PUMPS, FLATS, GREYWATER, LAND_Z, ROADS, STRIPS, climate, fbm, landHeight, levelled, type FarPerson, type RoadPt } from '../systems/outlands';
 import { Kit } from './boats';
 import { NOISE } from './cinematic';
 import { buildHuman, fist, type Human } from './humans';
@@ -121,6 +121,7 @@ export class Outlands {
     this.roads();
     this.airfield();
     this.halfway();
+    this.greywater();
     this.mesa();
     this.moor();
     this.plants();
@@ -308,6 +309,7 @@ export class Outlands {
     for (let n = 0; n < 17000; n++) {
       const x = -1780 + r() * 3560, z = LAND_Z - 12 - r() * 2300, l = levelled(x, z), k = climate(x, z), roll = r(), wood = fbm(x / 150 + 20, z / 150);
       const yard = FLATS.some((f) => f.id !== 'airfield' && x > f.x0 && x < f.x1 && z > f.z0 && z < f.z1); // back gardens and town edges
+      if (Math.abs(x - GREYWATER.x) < GREYWATER.w / 2 + 26 && Math.abs(z - GREYWATER.z) < GREYWATER.d / 2 + 24) continue; // nothing to climb near the wall
       if (l.road < (yard ? 16 : 11) || (l.d < 12 && !yard) || STRIPS.some((q) => x > q.x0 - 60 && x < q.x1 + 60 && Math.abs(z - q.z) < 32) || (yard && (STRIPS.some((q) => Math.abs(z - q.park.z) < 34 && Math.abs(x - q.park.x) < 100) || this.host.solids.blocked(x, z, 0, 3.2)))) continue;
       const y = this.ground(x, z), steep = Math.abs(this.ground(x + 3, z) - this.ground(x - 3, z)) + Math.abs(this.ground(x, z + 3) - this.ground(x, z - 3));
       let kind: keyof typeof kinds, s = 0.8 + r() * 0.8;
@@ -553,6 +555,36 @@ export class Outlands {
     k.box(2.4, 3.2, 2.4, -278, 1.6, -2984, '#a8a295'); k.box(5.5, 2.4, 2.3, -276, 1.6, -2950, '#dfe3e2'); // a caravan that is not going anywhere
     k.box(5.6, 0.5, 2.34, -276, 1.3, -2950, '#5b8a9a', { air: true }); for (const s of [-1.5, 1.5]) k.cyl(0.4, 0.4, 0.3, -276 + s, 0.4, -2948.8, '#16181c', { rx: Math.PI / 2 });
     this.put(k.build(), 600);
+  }
+
+  /** The prison, from the outside: which is how most people prefer it. */
+  private greywater(): void {
+    const { x, z, w, d } = GREYWATER, k = new Kit(this.host.solids), C = '#9a9d9c', E = x + w / 2, WALL = 7;
+    k.finish = 'dull';
+    this.pave(x - w / 2 - 6, E + 22, z - d / 2 - 6, z + d / 2 + 6, '#77766f', 0.03);
+    // The wall, with a gate in the east side
+    k.box(w, WALL, 1.1, x, WALL / 2, z - d / 2, C); k.box(w, WALL, 1.1, x, WALL / 2, z + d / 2, C); k.box(1.1, WALL, d, x - w / 2, WALL / 2, z, C);
+    for (const s of [-1, 1]) k.box(1.1, WALL, d / 2 - 6, E, WALL / 2, z + s * (d / 4 + 3), C);
+    for (const [cx, cz, a, b] of [[x, z - d / 2, w, 1.5], [x, z + d / 2, w, 1.5], [x - w / 2, z, 1.5, d]] as const) k.box(a, 0.4, b, cx, WALL + 0.2, cz, '#6d7071', { air: true });
+    for (const s of [-1, 1]) for (let i = 0; i < 74; i++) k.ring(0.42, 0.018, x - w / 2 + 1 + i * 2.02, WALL + 0.75, z + (s * d) / 2, '#c3c8cb', 0, Math.PI / 2);
+    // Gatehouse: two blocks, a steel gate, a lit window
+    for (const s of [-1, 1]) k.box(7, 9, 6, E + 1, 4.5, z + s * 6.4, '#85888a'); k.box(7, 2.4, 7, E + 1, 7.8, z, '#85888a'); k.box(0.5, 6.4, 7, E - 0.4, 3.2, z, '#2f353c');
+    for (let i = 0; i < 7; i++) k.box(0.14, 6.2, 0.16, E + 0, 3.2, z - 3 + i, '#454d56', { air: true }); k.box(0.1, 1.2, 1.8, E + 4.55, 2, z - 6.4, '#ffe2a8', { part: 'lamp', air: true });
+    this.sign(['GREYWATER', 'LENGTH OF STAY VARIES', '#2b3138', '#e8e2cf'], 6.4, E + 4.56, 7.9, z, Math.PI / 2);
+    // Four towers
+    for (const a of [-1, 1]) for (const b of [-1, 1]) { const tx = x + (a * w) / 2, tz = z + (b * d) / 2; k.cyl(1.7, 2.1, 12, tx, 6, tz, '#8b8f90', { seg: 12 }); k.cyl(2.9, 2.6, 0.5, tx, 12.2, tz, '#5f6466', { seg: 12 }); k.cyl(2.4, 2.4, 1.6, tx, 13.6, tz, '', { seg: 12, part: 'glass' }); k.cyl(0.4, 3.1, 1.3, tx, 15.1, tz, '#3c4347', { seg: 12 }); k.ball(0.35, tx - a * 2, 12.9, tz - b * 2, '#fff3cf', 'lamp'); }
+    // Three wings off a central hall
+    k.box(26, 13, 26, x - 8, 6.5, z, '#a3a5a1'); k.cyl(2, 11, 4, x - 8, 15, z, '#4a5054', { seg: 8, ry: Math.PI / 8 });
+    for (const [bx, bz, bw, bd] of [[x - 8, z - 34, 16, 42], [x - 8, z + 34, 16, 42], [x - 44, z, 46, 16]] as const) {
+      k.box(bw, 11, bd, bx, 5.5, bz, '#94979a'); k.box(bw + 1, 0.6, bd + 1, bx, 11.3, bz, '#565b5e', { air: true });
+      const long = bd > bw, n = 12; for (let i = 0; i < n; i++) for (const f of [2.6, 5.6, 8.6]) for (const s of [-1, 1]) { const t = -0.46 + (i / (n - 1)) * 0.92; if (long) k.box(0.08, 0.8, 1.3, bx + s * (bw / 2 + 0.03), f, bz + t * bd, (i * 7 + f * 3) % 5 < 2 ? '#ffd796' : '#1b2229', { part: 'lamp', air: true }); else k.box(1.3, 0.8, 0.08, bx + t * bw, f, bz + s * (bd / 2 + 0.03), (i * 5 + f * 3) % 5 < 2 ? '#ffd796' : '#1b2229', { part: 'lamp', air: true }); }
+    }
+    // A yard, a chimney over the laundry, and a van that is always warm
+    this.pave(x + 14, E - 8, z + 12, z + 48, '#8d8a7e', 0.05); k.cyl(0.9, 1.3, 19, x + 8, 9.5, z - 46, '#7a5a4c', { seg: 14 });
+    k.box(5.6, 2.3, 2.2, E - 18, 1.6, z - 12, '#e8e6df'); k.box(5.62, 0.4, 2.22, E - 18, 1.5, z - 12, '#2f4a7a', { air: true }); for (const a of [-1.8, 1.8]) for (const b of [-1, 1]) k.cyl(0.42, 0.42, 0.3, E - 18 + a, 0.44, z - 12 + b, '#17181a', { rx: Math.PI / 2 });
+    // The bus shelter
+    k.box(5, 0.16, 2, GREYWATER.gate.x + 4, 2.7, GREYWATER.gate.z + 9, '#39424b', { air: true }); k.box(5, 2.6, 0.12, GREYWATER.gate.x + 4, 1.4, GREYWATER.gate.z + 9.9, '#9fb3bd'); k.box(3.6, 0.1, 0.5, GREYWATER.gate.x + 4, 0.55, GREYWATER.gate.z + 9.5, '#7a5a3a');
+    this.put(k.build(), 1500);
   }
 
   private mesa(): void {

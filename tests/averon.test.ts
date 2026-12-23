@@ -5,7 +5,7 @@ import { LuminosityHighPassShader } from 'three/examples/jsm/shaders/LuminosityH
 import { capBloomInput, timeOfDay } from '../src/world/cinematic';
 import { buildCar, buildTruck } from '../src/world/cars';
 import { CONTRACTS, WantedLevel, fenceCut, kerb, payFor, pickCell, roadRoute } from '../src/systems/crime';
-import { RIVALS, undercroftDoor, undercroftOpen } from '../src/systems/crime';
+import { RIVALS, undercroftDoor } from '../src/systems/crime';
 import { PROOFS, answer, coolCase, defend, evidence, isSerious, newCase, newInterview, openTrial, recordCrime, sentence, verdictOf, vote } from '../src/systems/justice';
 import { CANDIDATES, DISTRICTS, budget, countVotes, districtShare, giveMomentum, judgeAnswer, newCivics, poll, tickCivics, QUESTIONS } from '../src/systems/civics';
 import { FUEL, METRO, signal } from '../src/systems/services';
@@ -485,19 +485,20 @@ describe('AVERON city life: venues & consequences', () => {
     }
   });
 
-  it('the Undercroft opens only after all three conditions, and its door is on a pavement', () => {
+  it('nothing below the city is on the map or in the menu until you have earned it', () => {
     const s = fresh();
-    expect(undercroftOpen(s.crime)).toBe(false);
-    s.contractDone('parcel');
-    s.contractDone('parcel');
-    s.crimeEscaped(3);
-    expect(undercroftOpen(s.crime)).toBe(false);
-    s.addDirty(1200, 't');
-    s.fenceDirty();
-    expect(undercroftOpen(s.crime)).toBe(true);
+    expect(s.crime.contact).toBeFalsy();
+    expect(s.under.ready).toBe(false);
+    expect(s.getPlaces().some((p) => /undercroft/i.test(p.name + p.id))).toBe(false);
+    Object.assign(s.crime, { jobs: 5, bestStars: 3, fenced: 8000, rep: 45, whispers: ['a', 'b'] });
+    expect(s.under.ready).toBe(false); // money and nerve are not enough: people have to talk to you
+    s.crime.whispers.push('c');
+    expect(s.under.ready).toBe(true);
+    s.under.welcome();
+    expect(s.crime.inside).toBe(true);
+    expect(s.getPlaces().some((p) => p.id === 'undercroft')).toBe(true);
     const d = undercroftDoor();
     expect(cellAt(d.x, d.z)).toBeNull();
-    expect(s.getPlaces().some((p) => p.id === 'undercroft')).toBe(true);
   });
 
   it('guns, ammo and armour are bought with dirty cash first; armour soaks hits', () => {

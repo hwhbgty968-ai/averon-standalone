@@ -1,15 +1,19 @@
 // Starting a company properly, and the meetings that come with running one. No drawing and no saving in here.
 
 import { EMPLOYEE_ROLES } from './catalogs';
+import { CITY_CELLS, type ArchId, type Cell, type District } from './cityPlan';
 import type { BusinessDef, BusinessEvalResult, OwnedBusiness } from './types';
 
 export type LegalForm = 'sole' | 'ltd';
-export type SiteId = 'side' | 'high' | 'water';
+/** A block of the city, or one of the three streets from before you could pick a block. */
+export type SiteId = string;
 export type MeetingKind = 'loan' | 'investor' | 'supplier' | 'client' | 'team' | 'landlord' | 'review' | 'buyout';
 
 /** The paperwork behind a business. Ones bought before this existed have none, and run as they always did. */
 export interface Company {
   name: string;
+  /** What it is, when it was your own idea. */
+  trade?: string;
   form: LegalForm;
   site: SiteId;
   /** fitout: builders are in. staffing: waiting for the inspector, who wants to see your team. open: trading. */
@@ -25,17 +29,42 @@ export interface Company {
   contracts: { who: string; perSec: number; left: number }[];
 }
 
-export interface Plan { name: string; form: LegalForm; site: SiteId; loan: number; rate: number; invest: number; share: number }
+export interface Plan { name: string; /** What it is, when it was your own idea. */ trade?: string; form: LegalForm; site: SiteId; loan: number; rate: number; invest: number; share: number }
 
 export const FORMS: Record<LegalForm, { name: string; blurb: string; pct: number; min: number }> = {
   sole: { name: 'Sole trader', blurb: 'Quick and cheap. You keep it simple, but nobody can buy a share.', pct: 0.02, min: 20 },
   ltd: { name: 'Limited company', blurb: 'More paperwork. You can take investors, and clients trust you more.', pct: 0.08, min: 60 },
 };
-export const SITES: Record<SiteId, { name: string; blurb: string; deposit: number; rent: number; demand: number }> = {
-  side: { name: 'Side street', blurb: 'Cheap, quiet, and people have to know you are there.', deposit: 0.08, rent: 0.7, demand: 0.84 },
-  high: { name: 'High street', blurb: 'Fair rent and steady footfall.', deposit: 0.2, rent: 1.1, demand: 1.06 },
-  water: { name: 'Waterfront', blurb: 'The best address in town, and the rent to prove it.', deposit: 0.45, rent: 1.75, demand: 1.26 },
+export interface Site { name: string; blurb: string; area: string; deposit: number; rent: number; demand: number }
+export const SITES: Record<string, Site> = {
+  side: { name: 'Side street', blurb: 'Cheap, quiet, and people have to know you are there.', area: 'side', deposit: 0.08, rent: 0.7, demand: 0.84 },
+  high: { name: 'High street', blurb: 'Fair rent and steady footfall.', area: 'high', deposit: 0.2, rent: 1.1, demand: 1.06 },
+  water: { name: 'Waterfront', blurb: 'The best address in town, and the rent to prove it.', area: 'water', deposit: 0.45, rent: 1.75, demand: 1.26 },
 };
+/** What each part of the city is like to trade in. */
+export const AREAS: Record<District, { blurb: string; deposit: number; rent: number; demand: number }> = {
+  downtown: { blurb: 'Everybody walks past. Everybody pays for it.', deposit: 0.4, rent: 1.6, demand: 1.24 },
+  harbor: { blurb: 'Cheap floors, big doors, lorries at dawn.', deposit: 0.08, rent: 0.7, demand: 0.9 },
+  campus: { blurb: 'Students: always hungry, never early.', deposit: 0.16, rent: 0.95, demand: 1.06 },
+  suburb: { blurb: 'Families who come back every week for years.', deposit: 0.12, rent: 0.8, demand: 0.97 },
+  wild: { blurb: 'Lakes, day trips and very little rent.', deposit: 0.06, rent: 0.6, demand: 0.84 },
+};
+/** Some things belong in some places. */
+const FIT: Record<string, Partial<Record<District, number>>> = {
+  boutique_hotel: { downtown: 1.08, wild: 1.38 }, averon_logistics: { harbor: 1.35, downtown: 0.8 }, builder: { harbor: 1.3, suburb: 1.12, downtown: 0.86 }, garage: { harbor: 1.26, suburb: 1.1 },
+  tech_repair_studio: { campus: 1.24 }, corner_coffee_kiosk: { campus: 1.14 }, gym: { campus: 1.14, suburb: 1.08 }, nightclub: { downtown: 1.12, harbor: 1.24, suburb: 0.68 },
+  cinema: { suburb: 1.16, campus: 1.1 }, bakery: { suburb: 1.18 }, salon: { suburb: 1.16 }, neighborhood_minimart: { suburb: 1.18 }, clothes: { downtown: 1.12 }, averon_bistro: { downtown: 1.08, wild: 1.12 },
+};
+/** Blocks that bring their own crowd. */
+const PULL: Partial<Record<ArchId, number>> = { mall: 1.12, station: 1.14, stadium: 1.12, market: 1.1, fairground: 1.12, resort: 1.1, zoo: 1.08, forest: 0.86, windmill: 0.84, power: 0.88, containers: 0.92 };
+const blocks = new Map(CITY_CELLS.map((c) => [c.id, c]));
+export const blockOf = (site: SiteId): Cell | null => blocks.get(site) ?? null;
+export function siteOf(site: SiteId, type = ''): Site {
+  const c = blocks.get(site);
+  if (!c) return SITES[site] ?? SITES.high;
+  const a = AREAS[c.district], pull = PULL[c.arch] ?? 1;
+  return { name: c.name, blurb: a.blurb, area: c.district, deposit: a.deposit, rent: Math.round(a.rent * (0.6 + pull * 0.4) * 100) / 100, demand: Math.round(a.demand * pull * (FIT[type]?.[c.district] ?? 1) * 100) / 100 };
+}
 
 export const LOAN_SEC = 1800;
 /** How long the builders need, in seconds. */
@@ -45,14 +74,17 @@ export const fitoutSec = (def: BusinessDef): number => Math.round(30 + Math.min(
 export interface Costs { fitout: number; deposit: number; legal: number; total: number; team: number }
 export function startCosts(def: BusinessDef, form: LegalForm, site: SiteId): Costs {
   const legal = Math.max(FORMS[form].min, Math.round(def.foundCost * FORMS[form].pct));
-  const deposit = Math.round(def.foundCost * SITES[site].deposit);
+  const deposit = Math.round(def.foundCost * siteOf(site).deposit);
   const team = def.roleSlots.reduce((a, q) => a + (q.required ? q.minCount * (EMPLOYEE_ROLES.find((e) => e.id === q.roleId)?.hireCost ?? 0) : 0), 0);
   return { fitout: def.foundCost, deposit, legal, total: def.foundCost + deposit + legal, team };
 }
 
+/** Names people type, without anything the page would read as formatting. */
+export const plain = (s: string): string => s.replace(/\s*&\s*/g, ' and ').replace(/[<>"]/g, '').trim().slice(0, 28);
+
 export function newCompany(def: BusinessDef, p: Plan): Company {
   return {
-    name: p.name.replace(/[<>&"]/g, '').trim().slice(0, 28) || def.name, form: p.form, site: p.site, stage: 'fitout', left: fitoutSec(def),
+    name: plain(p.name) || def.name, ...(p.trade ? { trade: plain(p.trade) } : {}), form: p.form, site: p.site, stage: 'fitout', left: fitoutSec(def),
     loan: Math.round(p.loan * (1 + p.rate)), payPerSec: (p.loan * (1 + p.rate)) / LOAN_SEC, share: p.share, goods: 1, rent: 1, contracts: [],
   };
 }

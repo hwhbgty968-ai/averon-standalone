@@ -197,6 +197,9 @@ export interface LifeState {
   noBail?: boolean; // sentenced for a killing
   fledStop?: boolean; // drove away from a traffic stop: plate is known
   crime?: import('./crime').CrimeSave;
+  bonds?: import('./bonds').BondSave; // what people think of you
+  prison?: import('./prison').PrisonSave; // the sentence you are serving
+  strength?: number; // 0-100, from the gym
   arrests?: number;
   carHealth?: number; // 0-100, default 100
   insured?: boolean; // AVERON Mutual cover

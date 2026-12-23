@@ -1,6 +1,6 @@
 import { HOME_UPGRADES } from './places';
-import { BUSINESSES, EMPLOYEE_ROLES, HOUSING, RANKS, roundCent } from './catalogs';
-import { SITES, type LegalForm, type SiteId } from './company';
+import { defOf, typeOf, EMPLOYEE_ROLES, HOUSING, RANKS, roundCent } from './catalogs';
+import { siteOf, type LegalForm, type SiteId } from './company';
 import type {
   BusinessDef,
   BusinessEvalResult,
@@ -50,7 +50,7 @@ export function evaluateBusiness(
   let managerCount = 0;
 
   for (const emp of allEmployees) {
-    if (emp.businessId === def.id) {
+    if (emp.businessId === biz.id) {
       assignedTotal += 1;
       roleCounts[emp.roleId] = (roleCounts[emp.roleId] ?? 0) + 1;
       roleSkillSum[emp.roleId] = (roleSkillSum[emp.roleId] ?? 0) + emp.skillLevel;
@@ -119,7 +119,7 @@ export function evaluateBusiness(
   const satFactor = 0.65 + (effectiveSat / 100) * 0.55;
   const todFactor = getTimeOfDayFactor(opts.clockTime);
   const demandScale = Math.pow(def.revPerLevelMult, biz.level - 1);
-  const co = biz.co, site = co ? SITES[co.site] : null, open = !co || co.stage === 'open';
+  const co = biz.co, site = co ? siteOf(co.site, def.id) : null, open = !co || co.stage === 'open';
   const demandPerMin =
     (open ? 1 : 0) *
     (site?.demand ?? 1) *
@@ -191,7 +191,8 @@ export function computeMetrics(
   stockPortfolioValue: number,
   clockTime: number,
   marketIndex: number,
-  eventMult: number
+  eventMult: number,
+  custom = 1
 ): EconomyMetrics {
   let payrollPerSec = 0;
   let unassignedPayroll = 0;
@@ -219,13 +220,18 @@ export function computeMetrics(
   let businessValuation = 0;
   const businessEvals: Record<string, BusinessEvalResult> = {};
 
+  // Two of the same thing in one district share the same customers
+  const crowd: Record<string, number> = {};
+  const patch = (id: string, biz: OwnedBusiness): string => `${typeOf(id)}|${biz.co ? siteOf(biz.co.site).area : ''}`;
+  for (const [id, biz] of Object.entries(state.businesses)) if (biz.co) crowd[patch(id, biz)] = (crowd[patch(id, biz)] ?? 0) + 1;
+
   for (const [id, biz] of Object.entries(state.businesses)) {
-    const def = BUSINESSES.find((b) => b.id === id);
+    const def = defOf(id);
     if (!def) continue;
     const ev = evaluateBusiness(def, biz, state.employees, {
       clockTime,
       marketIndex,
-      eventMult,
+      eventMult: eventMult * custom * Math.pow(0.88, Math.max(0, (crowd[patch(id, biz)] ?? 1) - 1)),
       playerSat: customerSatisfaction,
       assignedWagesPerSec: wagesByBiz[id] ?? 0,
     });
