@@ -197,7 +197,7 @@ export function buildPrison(id: string, name: string, o: THREE.Vector3, mk: Mk):
     }
     h.solid(1.9, 0.85, x - 0.9, 18.9, 0.8);
     h.bars('x', 15.15, x - 2, mine ? x - 0.7 : x + 2);
-    if (mine) { h.bars('x', 15.15, x + 0.75, x + 2); h.bars('z', 15.15 - 0.7, 0, 0, 0.01, false); h.k.box(0.05, 2.7, 1.3, x + 0.78, 1.35, 14.55, '#30343b'); }
+    if (mine) { h.bars('x', 15.15, x + 0.75, x + 2); h.k.box(0.05, 2.7, 1.3, x + 0.78, 1.35, 14.55, '#30343b'); }
   }
   for (const y of [3.95]) h.k.rod([x0, y, 14.2], [x0 + cells * cw, y, 14.2], 0.03, '#d0b13a');
   for (let i = 0; i <= 28; i++) h.k.rod([x0 + i * 1.5, 3.16, 14.2], [x0 + i * 1.5, 3.95, 14.2], 0.018, '#8a7a2c');

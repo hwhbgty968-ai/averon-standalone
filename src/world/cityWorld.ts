@@ -3362,7 +3362,7 @@ export class CityWorld {
 
   /** Out through the gate, on to a bus, home. */
   public releaseFromJail(): void {
-    if (!this.interiorId) { this.jailed = false; return; }
+    if (!this.interiorId && !this.cine) { this.jailed = false; this.dress(false); return; } // the van may still be on its way
     this.freed('RELEASED', { x: GREYWATER.gate.x + 3, z: GREYWATER.gate.z });
   }
   /** Leave prison for somewhere else: over a wall, or under it. */
