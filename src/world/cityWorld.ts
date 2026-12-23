@@ -1,12 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
-import { StreetReflections } from './reflections';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { Picture } from './picture';
+import { Smooth, rungsFor } from './smooth';
 import type { QualityPreset } from '../systems/types';
 import { VENUES } from '../systems/catalogs';
 import { playSfx, setRainSound, setIndoors, startMusic, stopMusic, startSiren, stopSiren, playMurmur } from '../systems/audio';
@@ -31,7 +26,7 @@ import { CafeTerrace, Fountain, signalGeometry } from './plaza';
 import { CarFx, Springs, type CarRig } from './carFx';
 import { buildPalm, frondTexture, sideStep, type Streetscape } from './streetscape';
 import { LeafCards, leafMaterial, seeded } from './foliage';
-import { WORLD_FX, GodRayShader, GradeShader, applySky, bakeSkyEnvironment, addDamp, addSand, addTowerGlass, capBloomInput, dampness, createSkyMaterial, createWaterMaterial, createWaterNormalTexture, timeOfDay, installNearShadow } from './cinematic';
+import { WORLD_FX, applySky, bakeSkyEnvironment, addDamp, addSand, addTowerGlass, dampness, createSkyMaterial, createWaterMaterial, createWaterNormalTexture, timeOfDay, installLightSkip, installNearShadow } from './cinematic';
 import { EARTH, SHORE_Z, STEP, Solids } from './solids';
 import { Port } from './port';
 import { Outlands } from './outlands';
@@ -197,18 +192,16 @@ function pavedBox(w: number, h: number, d: number, tile = 8): THREE.BoxGeometry 
   return g;
 }
 
+/** Remembers how sharply this computer can draw, so it starts smooth next time. */
+const SHARP_KEY = 'averon_sharp_';
+
 export class CityWorld {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
-  private composer: EffectComposer | null = null;
-  private bloomPass: UnrealBloomPass | null = null;
-  private gradePass: ShaderPass | null = null;
-  private rayPass: ShaderPass | null = null;
+  private picture: Picture | null = null;
   private waterNormal!: THREE.Texture;
   private snapCam = true;
-  private aoPass: GTAOPass | null = null;
-  private mirror: StreetReflections | null = null;
   private blinkers: THREE.Mesh[] = [];
   private blockRects: { x: number; z: number; w: number; d: number }[] = [];
   public getBlockRects(): { x: number; z: number; w: number; d: number }[] {
@@ -292,6 +285,7 @@ export class CityWorld {
 
   constructor(container: HTMLElement) {
     installNearShadow();
+    installLightSkip();
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -326,52 +320,11 @@ export class CityWorld {
       this.envNight = null;
     }
 
-    // Full Max Graphics Post-Processing Stack (GTAO + StreetReflections SSR + GodRays + UnrealBloom + Vice Grade)
+    // Contact shadows, street reflections, sun rays, glow and grade, all in one go
     try {
-      const rt = new THREE.WebGLRenderTarget(window.innerWidth, window.innerHeight, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(window.innerWidth, window.innerHeight) });
-      this.composer = new EffectComposer(this.renderer, rt);
-      this.composer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-      const picture = new RenderPass(this.scene, this.camera), draw = picture.render.bind(picture);
-      picture.render = (...a: Parameters<typeof draw>) => { draw(...a); if (this.mirror?.enabled) this.mirror.keepDepth(a[0], a[2]); };
-      this.composer.addPass(picture);
-      try {
-        // Ambient occlusion: soft contact shadows under trees, benches, cars, building bases
-        this.aoPass = new GTAOPass(this.scene, this.camera, window.innerWidth, window.innerHeight);
-        this.aoPass.output = GTAOPass.OUTPUT.Default;
-        this.aoPass.updateGtaoMaterial({ radius: 2.2, distanceExponent: 1.6, thickness: 2, scale: 1.2, samples: 16 });
-        this.aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 14 });
-        this.aoPass.blendIntensity = 0.92;
-        this.aoPass.enabled = true;
-        // Contact shadows are soft, so half resolution keeps them silky and fast
-        const full = this.aoPass.setSize.bind(this.aoPass);
-        this.aoPass.setSize = (w: number, h: number) => full(Math.ceil(w / 2), Math.ceil(h / 2));
-        this.composer.addPass(this.aoPass);
-        this.mirror = new StreetReflections(this.aoPass, this.camera);
-        this.mirror.enabled = true;
-        this.composer.addPass(this.mirror);
-      } catch {
-        this.aoPass = null;
-      }
-      this.bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(window.innerWidth, window.innerHeight),
-        0.36,
-        0.55,
-        1.0
-      );
-      const glow = this.bloomPass.materialHighPassFilter;
-      glow.fragmentShader = capBloomInput(glow.fragmentShader);
-      this.rayPass = new ShaderPass(GodRayShader);
-      this.composer.addPass(this.rayPass);
-      this.bloomPass.enabled = true;
-      this.composer.addPass(this.bloomPass);
-
-      // Cinematic grade: warm highlights / teal shadows, vignette, subtle lens fringing and film grain
-      this.gradePass = new ShaderPass(GradeShader);
-      this.composer.addPass(this.gradePass);
-      this.composer.addPass(new OutputPass());
+      if (this.renderer.getContext().getExtension('EXT_color_buffer_float')) this.picture = new Picture(this.renderer, this.scene, this.camera);
     } catch {
-      this.composer = null;
-      this.bloomPass = null;
+      this.picture = null;
     }
 
     // Dynamic Gradient Sky Dome
@@ -431,26 +384,6 @@ export class CityWorld {
     this.megaUpdate = mega.update;
     this.street = mega.street;
     this.traffic = mega.traffic;
-    if (this.aoPass) {
-      const ao = this.aoPass;
-      const base = ao.render.bind(ao);
-      ao.render = (...a: Parameters<typeof base>) => {
-        // Contact shadows only read close up: skip everything far away for this extra pass
-        mega.street.setDepthPass(true);
-        const hidden: THREE.Object3D[] = [];
-        for (const o of this.leafMeshes) if (o.visible) { o.visible = false; hidden.push(o); } // cut-outs would be shaded as solid squares
-        for (const f of this.farList) if (f.o.visible && Math.hypot(f.x - this.camera.position.x, f.z - this.camera.position.z) - f.r > 90) { f.o.visible = false; hidden.push(f.o); }
-        // People have a sharp shadow of their own; here they would only leave a dark smudge around themselves
-        for (const o of [...this.carFx.soft, ...this.fountain.soft, ...this.crashScene.soft]) if (o.visible) { o.visible = false; hidden.push(o); }
-        if (this.beam?.visible) { this.beam.visible = false; hidden.push(this.beam); }
-        const folk = [this.playerGroup, ...this.walkers.map((w) => w.group), ...this.staff.map((q) => q.group), ...mega.street.closeUp(), ...this.crime.people(), ...this.port.crew(), ...this.shady.crew(), ...this.out.crew()];
-        for (const o of folk) if (o?.visible) { o.visible = false; hidden.push(o); }
-        for (const o of this.out.distant(this.camera.position)) { o.visible = false; hidden.push(o); }
-        base(...a);
-        for (const o of hidden) o.visible = true;
-        mega.street.setDepthPass(false);
-      };
-    }
     {
       const sea = new THREE.Mesh(new THREE.PlaneGeometry(8000, 3000), createWaterMaterial('#0a5f86', this.waterNormal, 22, 176));
       sea.rotation.x = -Math.PI / 2;
@@ -644,8 +577,6 @@ export class CityWorld {
   private lights!: LightPool;
   private interiorLights = new Map<string, LightSource[]>();
   private fps = 60;
-  private resScale = 1;
-  private resT = 0;
   private shadowTick = 0;
   private shadowX = 1e6;
   private shadowZ = 1e6;
@@ -660,26 +591,31 @@ export class CityWorld {
     return this.fps;
   }
 
-  /** Tracks frame rate for the FPS readout; keeps full crisp Retina resolution locked on High/Max graphics. */
+  private rungs: number[] = [1];
+  private smooth = new Smooth(1, 0);
+
+  /** Tracks the frame rate, and draws the scene a little smaller or sharper so it stays smooth. */
   public tuneResolution(frameSec: number): void {
     if (frameSec <= 0 || frameSec > 0.5) return;
     this.fps += (1 / frameSec - this.fps) * 0.06;
-    if (this.quality === 'High') return;
-    this.resT += frameSec;
-    if (this.resT < 1.6) return;
-    this.resT = 0;
-    const want = this.fps < 50 ? this.resScale - (this.fps < 35 ? 0.15 : 0.08) : this.fps > 57 ? this.resScale + 0.05 : this.resScale;
-    const next = Math.max(0.68, Math.min(1, want));
-    if (Math.abs(next - this.resScale) < 0.02) return;
-    this.resScale = next;
+    if (!this.smooth.feed(frameSec)) return;
+    try { localStorage.setItem(SHARP_KEY + this.quality, String(this.rungs[this.smooth.step])); } catch { /* storage can be unavailable */ }
     this.applyResolution();
   }
 
+  private get usesPicture(): boolean { return !!this.picture && this.quality !== 'Low'; }
+
+  /** The canvas stays put (resizing it makes a flicker); only the scene behind it changes size. */
   private applyResolution(): void {
-    const base = this.quality === 'High' ? Math.min(window.devicePixelRatio, 2) : this.quality === 'Med' ? Math.min(window.devicePixelRatio, 1.5) : 1;
-    const r = this.quality === 'High' ? base : base * this.resScale;
-    this.renderer.setPixelRatio(r);
-    this.composer?.setPixelRatio(r);
+    const r = this.rungs[this.smooth.step], screen = Math.min(window.devicePixelRatio, this.quality === 'High' ? 2 : 1.5);
+    const canvas = this.usesPicture ? screen : r;
+    if (Math.abs(this.renderer.getPixelRatio() - canvas) > 0.001) this.renderer.setPixelRatio(canvas);
+    this.picture?.setSize(window.innerWidth * r, window.innerHeight * r);
+  }
+
+  private draw(): void {
+    if (this.usesPicture) this.picture!.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 
   private addSolidBox(mesh: THREE.Object3D): void {
@@ -2223,15 +2159,14 @@ export class CityWorld {
   /** Build shaders and the police pool behind the title screen, so nothing hitches the first time it appears. */
   public warmUp(): void {
     this.crime.prewarm();
-    if (this.quality === 'High' && this.composer) this.renderer.setRenderTarget(this.composer.readBuffer);
+    if (this.usesPicture) this.renderer.setRenderTarget(this.picture!.scene3d);
     this.renderer.compile(this.scene, this.camera);
     this.renderer.setRenderTarget(null);
   }
 
   /** Redraw without moving time on (pause menu). */
   public renderStill(): void {
-    if (this.quality === 'High' && this.composer) this.composer.render();
-    else this.renderer.render(this.scene, this.camera);
+    this.draw();
   }
 
   public isSoftwareGpu(): boolean {
@@ -4310,7 +4245,7 @@ export class CityWorld {
       this.camera.aspect = window.innerWidth / window.innerHeight;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
-      if (this.composer) this.composer.setSize(window.innerWidth, window.innerHeight);
+      this.applyResolution();
     });
   }
 
@@ -4470,12 +4405,7 @@ export class CityWorld {
   public setQuality(q: QualityPreset): void {
     this.quality = q;
     this.renderer.shadowMap.enabled = q !== 'Low';
-    if (this.bloomPass) {
-      this.bloomPass.enabled = q === 'High';
-      this.bloomPass.strength = 0.36;
-    }
-    if (this.aoPass) this.aoPass.enabled = q === 'High';
-    if (this.mirror) this.mirror.enabled = q === 'High';
+    if (this.picture) this.picture.contact = this.picture.mirror = q === 'High';
     const sm = q === 'High' ? 2048 : 1024;
     for (const l of [this.sunLight, this.sunNear]) {
       l.shadow.mapSize.set(sm, sm);
@@ -4484,8 +4414,11 @@ export class CityWorld {
         (l.shadow as THREE.LightShadow).map = null;
       }
     }
-    this.resScale = 1;
-    this.resT = -2;
+    this.rungs = rungsFor(q, window.devicePixelRatio);
+    let start = 1.25; // a sensible first guess; it sharpens by itself when there is room
+    try { start = Number(localStorage.getItem(SHARP_KEY + q)) || start; } catch { /* storage can be unavailable */ }
+    const at = this.rungs.findIndex((r) => r <= start + 0.001);
+    this.smooth = new Smooth(this.rungs.length, at < 0 ? this.rungs.length - 1 : at);
     this.applyResolution();
     this.lights.setCount(q === 'High' ? 10 : q === 'Med' ? 6 : 2);
   }
@@ -4536,16 +4469,14 @@ export class CityWorld {
     WORLD_FX.uHour.value = t;
     WORLD_FX.uWet.value = this.weatherLevel;
     WORLD_FX.uDamp.value = dampness(t, this.weatherLevel);
-    if (this.gradePass) this.gradePass.uniforms.uNight.value = st.night;
-    if (this.rayPass) {
+    if (this.picture) {
       const p = this.camera.position.clone().addScaledVector(st.sunDir, 500).project(this.camera);
       const facing = look.dot(st.sunDir);
       const low = Math.max(0, 1 - st.sunDir.y * 1.5) * THREE.MathUtils.smoothstep(st.sunDir.y, -0.05, 0.05);
-      this.rayPass.uniforms.uSun.value.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5);
-      this.rayPass.uniforms.uAspect.value = this.camera.aspect;
-      this.rayPass.uniforms.uColor.value.copy(st.sun);
-      this.rayPass.uniforms.uStrength.value = this.interiorId ? 0 : THREE.MathUtils.smoothstep(facing, 0.25, 0.75) * low * 0.75 * (1 - this.weatherLevel);
-      this.rayPass.enabled = this.rayPass.uniforms.uStrength.value > 0.01;
+      this.picture.sun.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5);
+      this.picture.rayColor.copy(st.sun);
+      this.picture.rays = this.interiorId ? 0 : THREE.MathUtils.smoothstep(facing, 0.25, 0.75) * low * 0.75 * (1 - this.weatherLevel);
+      this.picture.glow = 0.3 + st.night * 0.16;
     }
 
     const targetEnv: 'golden' | 'day' | 'night' = st.night > 0.75 ? 'night' : (t > 16.6 || t < 7.4) ? 'golden' : 'day';
@@ -4555,7 +4486,6 @@ export class CityWorld {
     }
     for (const wm of this.windowMaterials) wm.emissiveIntensity = st.win;
     for (const n of this.neon) n.m.color.copy(n.c).multiplyScalar(0.5 + st.night * 3.2);
-    if (this.bloomPass) this.bloomPass.strength = 0.3 + st.night * 0.16;
     this.carLightMat?.color.setScalar(0.6 + st.night * 0.7);
     this.updateBeam(st.night);
 
@@ -5123,7 +5053,6 @@ export class CityWorld {
     this.cafe.update();
 
     // Per-frame extras: film grain clock, LED ticker, blinking beacons, river drift, boats
-    if (this.gradePass) this.gradePass.uniforms.uTime.value = this.simTime;
     this.updateTicker(clampedDt);
     const blinkOn = Math.sin(this.simTime * 3.2) > 0.1;
     for (const b of this.blinkers) b.visible = blinkOn;
@@ -5136,7 +5065,6 @@ export class CityWorld {
     // The sharp shadow by the player is redrawn every frame; the wide one now and then
     this.sunNear.shadow.autoUpdate = !this.interiorId;
     this.sunLight.shadow.needsUpdate = !this.interiorId && this.shadowTick++ % 5 === 0;
-    if (this.quality === 'High' && this.composer) this.composer.render();
-    else this.renderer.render(this.scene, this.camera);
+    this.draw();
   }
 }

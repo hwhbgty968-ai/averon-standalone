@@ -258,7 +258,6 @@ let jobLegKey = '';
 function animate(now: number): void {
   requestAnimationFrame(animate);
   world.tuneResolution((now - lastTime) / 1000);
-  ui.autoTuneGraphics((now - lastTime) / 1000);
   const dt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
   shell.tick(dt);
