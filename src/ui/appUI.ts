@@ -69,6 +69,7 @@ export class AppUI {
   public onRaces?: () => void;
   public onRadio?: () => void;
   public onToggleTouch?: () => void;
+  public onPause?: () => void;
 
   /** Job tracker: what to do next, distance, timer, hold progress and a compass arrow. */
   public updateJobHud(info: { dist: number; arrowRad: number; holdP: number; near: boolean } | null): void {
@@ -212,7 +213,11 @@ export class AppUI {
     gpsBtn.className = 'hud-btn';
     gpsBtn.textContent = 'GPS (G)';
     gpsBtn.onclick = () => this.togglePanel('GPS');
-    tr.append(phoneBtn, this.msgBtn, gpsBtn, photoBtn);
+    const pauseBtn = document.createElement('button'); // phones have no Esc key
+    pauseBtn.className = 'hud-btn touch-only';
+    pauseBtn.textContent = 'Pause & settings';
+    pauseBtn.onclick = () => this.onPause?.();
+    tr.append(phoneBtn, this.msgBtn, gpsBtn, photoBtn, pauseBtn);
 
     // Bottom Navigation Dock
     const dock = document.createElement('div');
@@ -251,8 +256,10 @@ export class AppUI {
     this.gfxBtn = document.createElement('button');
     this.gfxBtn.className = 'mini-btn';
     this.gfxBtn.textContent = 'GFX: High';
-    this.qualityIdx = 0;
-    this.world.setQuality('High');
+    // Computers start on High. Phones and tablets start on Med: full effects drain them, and High is still in the settings.
+    this.qualityIdx = window.matchMedia?.('(any-pointer: coarse)').matches && !window.matchMedia('(any-pointer: fine)').matches ? 1 : 0;
+    this.world.setQuality(this.qualityLevels[this.qualityIdx]);
+    this.gfxBtn.textContent = `GFX: ${this.qualityLevels[this.qualityIdx]}`;
     this.gfxBtn.onclick = () => {
       this.gfxPicked = true;
       this.cycleQuality();
@@ -505,7 +512,7 @@ export class AppUI {
     const prompt = this.activePanel || this.photoMode ? null : this.world.getNearestPrompt();
     if (prompt) {
       this.interactPromptEl.style.display = 'block';
-      this.interactPromptEl.textContent = prompt.label;
+      this.interactPromptEl.textContent = document.body.classList.contains('touch-on') ? prompt.label.replace(/^Press E\b/, 'Tap') : prompt.label;
     } else {
       this.interactPromptEl.style.display = 'none';
     }

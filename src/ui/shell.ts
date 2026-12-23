@@ -51,7 +51,7 @@ export class Shell {
     this.world.intro = true;
     this.hud.classList.add('hud-off');
     this.el.className = 'shell title';
-    this.el.innerHTML = `<div class="bars"></div><div class="t-in"><h1>AVERON</h1><p>Build an empire. Or take one.</p><button class="t-play">${this.hooks.hasSave ? 'Continue' : 'Start'}</button><small>Keyboard &amp; mouse, touch controls, or game controller. Press B for the menu, V for camera view, R for car radio, Esc for controls.</small></div>`;
+    this.el.innerHTML = `<div class="bars"></div><div class="t-in"><h1>AVERON</h1><p>Build an empire. Or take one.</p><button class="t-play">${this.hooks.hasSave ? 'Continue' : 'Start'}</button><small class="no-touch">Keyboard &amp; mouse, touch controls, or game controller. Press B for the menu, V for camera view, R for car radio, Esc for controls.</small><small class="touch-only">Left stick to move, drag the screen to look around. Turn your phone sideways for the best view.</small></div>`;
     const go = (): void => {
       if (this.started) return;
       this.started = true;
@@ -65,7 +65,8 @@ export class Shell {
     window.addEventListener('keydown', (e) => { if (e.code === 'Enter') go(); });
   }
 
-  private pause(): void {
+  pause(): void {
+    if (!this.started || this.paused) return;
     this.paused = true;
     this.world.unlockPointer();
     this.draw();
@@ -84,10 +85,10 @@ export class Shell {
     this.el.innerHTML = `<div class="p-card"><h2>Paused</h2>
       <label><span>Look speed</span><input type="range" min="0.3" max="2.5" step="0.1" value="${s.look}" data-k="look"></label>
       <label><span>Volume</span><input type="range" min="0" max="1" step="0.05" value="${s.volume}" data-k="volume"></label>
-      <label><span>Always look with the mouse (captures the cursor)</span><input type="checkbox" ${s.mouseLook ? 'checked' : ''} data-k="mouseLook"></label>
+      <label class="no-touch"><span>Always look with the mouse (captures the cursor)</span><input type="checkbox" ${s.mouseLook ? 'checked' : ''} data-k="mouseLook"></label>
       <label><span>Show frame rate</span><input type="checkbox" ${s.fps ? 'checked' : ''} data-k="fps"></label>
       <div class="p-row"><button data-a="gfx">Graphics: ${this.hooks.quality()}</button><button data-a="mute">Sound: ${isMuted() ? 'Off' : 'On'}</button></div>
-      <div class="p-keys"><b>Menu</b><span>B opens the menu, Tab phone, M messages, G GPS, J journal</span><b>On foot</b><span>WASD move, Shift sprint, Space jump, E interact</span><b>Boats</b><span>E beside the boat, W/S throttle, A/D steer, Shift full speed</span><b>Planes</b><span>W/S power, A/D turn, Space nose up, Shift nose down, E climb out</span><b>Fishing</b><span>F to cast, F when it bites, hold F to reel</span><b>Journal</b><span>J</span><b>Fighting</b><span>Click or Q punch, X block, R mug or rob</span><b>Guns</b><span>1 to 4 choose, right mouse aim, click fire, R reload</span><b>Driving</b><span>E take a car, Shift boost, Space handbrake, F fill up</span><b>Menus</b><span>C city, U underworld, G GPS, M messages, Tab stocks, P photo</span></div>
+      <div class="p-keys"><b class="touch-only">Touch</b><span class="touch-only">Stick moves and steers, drag the screen to look. Where it says Shift use Sprint or Boost, for Space use Jump or Drift, for F use Use</span><b>Menu</b><span>B opens the menu, Tab phone, M messages, G GPS, J journal</span><b>On foot</b><span>WASD move, Shift sprint, Space jump, E interact</span><b>Boats</b><span>E beside the boat, W/S throttle, A/D steer, Shift full speed</span><b>Planes</b><span>W/S power, A/D turn, Space nose up, Shift nose down, E climb out</span><b>Fishing</b><span>F to cast, F when it bites, hold F to reel</span><b>Journal</b><span>J</span><b>Fighting</b><span>Click or Q punch, X block, R mug or rob</span><b>Guns</b><span>1 to 4 choose, right mouse aim, click fire, R reload</span><b>Driving</b><span>E take a car, Shift boost, Space handbrake, F fill up</span><b>Menus</b><span>C city, U underworld, G GPS, M messages, Tab stocks, P photo</span></div>
       <button class="t-play" data-a="go">Resume</button></div>`;
     this.el.querySelectorAll<HTMLInputElement>('input').forEach((i) => {
       i.oninput = () => {
