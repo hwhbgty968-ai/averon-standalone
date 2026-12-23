@@ -8,6 +8,10 @@ import { isSerious, recordCrime, type Charge } from './systems/justice';
 import { JusticeFlow } from './ui/justiceFlow';
 import { Shell } from './ui/shell';
 import { CivicUI } from './ui/civicUI';
+import { PortUI } from './ui/portUI';
+import { ShadyUI } from './ui/shadyUI';
+import { FlyUI } from './ui/flyUI';
+import { COUNTY_Z, FAR_PLACES, LAND_Z } from './systems/outlands';
 import { MANHUNT } from './systems/civics';
 import { FUEL_PRICE } from './systems/services';
 import { playSfx, setEngine, unlockAudio } from './systems/audio';
@@ -38,6 +42,13 @@ const crime = world.crime;
 const court = new JusticeFlow(ui, store, world);
 const civic = new CivicUI(ui, store, world);
 ui.civic = civic;
+const port = new PortUI(ui, store, world, ui.hud);
+ui.port = port;
+const shady = new ShadyUI(ui, store, world);
+ui.shady = shady;
+const flying = new FlyUI(ui, store, world, ui.hud);
+ui.fly = flying;
+let askedOrigin = false;
 world.setOwnFuel(store.life.fuel ?? 100);
 let pendingCivic: 'debate' | 'result' | null = null;
 let seasonShown = '';
@@ -94,12 +105,13 @@ world.setCarHealth(store.getCarHealth());
 
 let lawsuitShown = false;
 world.onSceneEvent = (e) => {
-  if (e === 'paramedic_ready') ui.openDialogue('paramedic');
+  const here = world.nearCrash(); // you may have walked off, or flown
+  if (e === 'paramedic_ready') { if (here && !ui.isPanelOpen()) ui.openDialogue('paramedic'); }
   else if (e === 'fire_out') {
     store.fireCalloutFee();
-    if (!ui.isPanelOpen()) ui.openDialogue('firefighter');
+    if (here && !ui.isPanelOpen()) ui.openDialogue('firefighter');
   } else if (e === 'cleared') {
-    if (store.life.lawsuit && !lawsuitShown && !ui.isPanelOpen()) {
+    if (here && store.life.lawsuit && !lawsuitShown && !ui.isPanelOpen()) {
       lawsuitShown = true;
       ui.openDialogue('lawyer');
     }
@@ -143,6 +155,13 @@ let clockUiAccum = 0;
 let blackoutLockSec = 0;
 let jobObjectiveOn = false;
 let lastBlockId = '';
+let farAt = 'city';
+const WELCOME: Record<string, string> = {
+  far_airport: 'Flying lessons, hire planes and seats to the mountains.',
+  far_halfway: 'Fuel, sandwiches and a man called Benny.',
+  far_mesa: 'Population 212. The sign has been repainted twice, both times downwards.',
+  far_moor: 'Mind the ice. Soup at the Hot Kettle.',
+};
 let lastBlockAt = 0;
 let jobLegKey = '';
 
@@ -182,6 +201,12 @@ function animate(now: number): void {
         lastBlockAt = Date.now();
         store.toast(cell.name, DISTRICT_NAME[cell.district], 'info');
       } else if (!cell) lastBlockId = '';
+      const place = ms.playerZ < LAND_Z && ms.playerX < 1700 ? FAR_PLACES.find((p) => Math.hypot(p.x - ms.playerX, p.z - ms.playerZ) < 170)?.id ?? (ms.playerZ < COUNTY_Z ? 'county' : 'country') : 'city';
+      if (place !== farAt) {
+        if (place.startsWith('far_') && !ms.flying) store.toast(FAR_PLACES.find((p) => p.id === place)!.name, WELCOME[place], 'info');
+        else if (place === 'county' && farAt === 'country') store.toast('County line', world.crime.wanted.stars ? 'Averon police stop here. If nobody sees you now, they have lost you.' : 'Averon police have no power past this point.', 'info');
+        farAt = place;
+      }
     }
     world.setHomeInfo(store.state.housing.currentHomeId, store.state.housing.ownedHomes, store.life.homeUpgrades ?? {});
     ui.updateMessageBadge();
@@ -207,7 +232,7 @@ function animate(now: number): void {
         if (ui.busy() || world.isBusy() || ms.driving || crime.wanted.stars > 0 || crime.mission) store.crime.case.probe = 8;
         else court.summons();
       }
-      if (r.ambush) crime.ambush();
+      if (r.ambush || store.tipRevenge()) crime.ambush();
     }
     const evs = store.tickLife({ driving: ms.driving, speedKmh: ms.speedKmh });
     world.setJailed((store.life.jailSec ?? 0) > 0);
@@ -248,9 +273,9 @@ function animate(now: number): void {
       store.jobTick(dt);
       let near = false;
       if (leg.hold === 0) {
-        if (dist < 7) store.jobLegDone();
+        if (dist < (leg.r ?? 7) && (!store.job?.whole || (ms.flying && !world.air.up && (world.air.mine?.f.v ?? 9) < 4))) store.jobLegDone(); // air freight has to be set down
       } else {
-        near = dist < 3.4 && !ms.driving;
+        near = dist < 3.4 && !ms.driving && !ms.afloat && !ms.flying;
         if (near && world.isKeyDown('KeyF') && !ui.isPanelOpen()) store.jobHold(dt);
         else store.jobDecay(dt);
       }
@@ -282,13 +307,21 @@ function animate(now: number): void {
 
   if (blackoutLockSec > 0) blackoutLockSec -= dt;
   world.setImpairment(store.life.tipsy, blackoutLockSec > 0, store.life.impoundSec > 0);
+  if (!askedOrigin && !store.story.origin && !world.intro && !world.isBusy() && !ui.busy() && !court.active && !world.isJailed()) {
+    askedOrigin = true;
+    port.askOrigin();
+  }
+  port.tick(dt);
+  shady.tick(dt);
+  flying.tick(dt);
   world.update(smoothDt, store.clockTime);
   ui.updateGpsHud();
   ui.updateCrimeHud();
   ui.meetGuards();
   {
     const m = world.getMinimapState();
-    setEngine(m.driving ? Math.min(1, m.speedKmh / 130) : null);
+    const motor = m.afloat === 'ferry' ? 0.22 : m.afloat && store.myBoat !== 'sail' ? 0.06 + Math.min(0.75, m.knots / 60) : null;
+    setEngine(m.driving ? Math.min(1, m.speedKmh / 130) : m.flying && world.air.mine ? 0.25 + world.air.mine.f.thr * 0.75 : motor);
   }
   ui.updateWorldHud();
 }

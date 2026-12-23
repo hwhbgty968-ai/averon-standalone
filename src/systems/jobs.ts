@@ -5,6 +5,7 @@ export interface JobLegSpec {
   x: number;
   z: number;
   hold: number; // seconds to hold F at the spot (0 = just arrive)
+  r?: number; // how close counts as arriving (default 7 m)
 }
 
 export interface WorksiteSpec {

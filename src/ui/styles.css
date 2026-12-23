@@ -606,3 +606,65 @@ body.in-scene .hud-top-bar, body.in-scene .world-pill, body.in-scene .top-right-
   .crime-hud .chint { bottom: 148px; }
   .subtitle { bottom: 150px; }
 }
+
+/* Port, fishing and the journal */
+.fish-hud { display: none; position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%); width: 320px; max-width: 86vw; padding: 12px 14px; text-align: center; background: rgba(14,12,22,.84); border: 1px solid rgba(255,255,255,.22); border-radius: 11px; color: #fff; pointer-events: none; z-index: 7; }
+.fish-hud b { display: block; font-size: 14px; }
+.fish-hud small { display: block; margin-top: 7px; font-size: 11px; color: #c9c2cc; }
+.fish-hud.bite { background: #ff8a3c; border-color: #fff; color: #1c0d14; }
+.fish-hud.bite small { color: #3a1a10; }
+.fish-line { position: relative; height: 12px; margin-top: 10px; border-radius: 6px; background: linear-gradient(90deg, #3c6fa8 0 30%, #2fb56f 30% 85%, #d63c3c 85% 100%); }
+.fish-line em { position: absolute; top: -4px; width: 4px; height: 20px; margin-left: -2px; background: #fff; border-radius: 2px; box-shadow: 0 0 0 1px rgba(0,0,0,.5); }
+.fish-near { height: 6px; margin-top: 8px; border-radius: 4px; background: rgba(255,255,255,.16); overflow: hidden; }
+.fish-near i { display: block; height: 100%; background: #ffd27a; }
+.goal-hud { display: none; position: fixed; left: 16px; top: 74px; max-width: 230px; padding: 8px 12px; background: rgba(14,12,22,.66); border-left: 3px solid #ffd27a; border-radius: 6px; color: #fff; font-size: 12.5px; font-weight: 600; line-height: 1.35; cursor: pointer; }
+.goal-hud small { display: block; font-size: 11px; font-weight: 600; color: #ffd27a; margin-bottom: 2px; }
+.tale { margin: 9px 0 0; font-size: 13px; line-height: 1.5; color: #ece5e8; }
+body.in-scene .goal-hud, body.in-scene .fish-hud { visibility: hidden; }
+
+.crime-hud .hunt { margin-top: 7px; font-size: 12px; font-weight: 700; letter-spacing: 0; line-height: 1.3; color: #fff; white-space: nowrap; }
+.crime-hud .hunt.clean { color: #8fe0b0; }
+.crime-hud .hunt em { font-style: normal; color: #ffb36b; }
+.crime-hud .doubt { height: 4px; margin: 4px auto 2px; width: 130px; background: rgba(0,0,0,.5); border-radius: 2px; }
+.crime-hud .doubt b { display: block; height: 100%; background: #ff8a3c; border-radius: 2px; }
+
+@media (max-width: 1100px) {
+  .crime-hud .stars { left: 22px; transform: none; text-align: left; top: 14px; font-size: 24px; }
+  .crime-hud .hunt { white-space: normal; width: 210px; }
+  .crime-hud .doubt { margin-left: 0; }
+  .goal-hud { max-width: 200px; }
+}
+
+/* Back streets */
+.cups { position: relative; height: 84px; margin: 14px 40px 4px; border-radius: 9px; background: #2f5a3c; }
+.cups i { position: absolute; top: 14px; width: 46px; height: 54px; margin-left: -23px; border-radius: 9px 9px 4px 4px; background: linear-gradient(90deg, #8d2520, #d8453c 45%, #8d2520); transition: left .19s ease-in-out, top .2s; }
+.cups i.pea { top: -8px; }
+.cups i.pea::after { content: ''; position: absolute; left: 16px; top: 62px; width: 14px; height: 14px; border-radius: 50%; background: #b9d65a; }
+body.high #canvas-root { filter: saturate(1.5) contrast(1.07) brightness(1.05); }
+body.comedown #canvas-root { filter: saturate(.55) brightness(.86); }
+
+/* Cockpit */
+.fly-hud { display: none; position: absolute; left: 50%; bottom: 128px; transform: translateX(-50%); width: min(520px, 92vw); padding: 12px 16px 12px 116px; background: rgba(10, 14, 20, .72); border: 1px solid rgba(255, 255, 255, .14); border-radius: 14px; color: #dfe7ee; font-size: 13px; pointer-events: none; box-sizing: border-box; min-height: 104px; }
+.fly-hud .ah { position: absolute; left: 14px; top: 11px; width: 82px; height: 82px; border-radius: 50%; overflow: hidden; border: 2px solid #3a4552; }
+.fly-hud .ah i { position: absolute; inset: -60px; background: linear-gradient(#3f86c8 0 49.4%, #fff 49.4% 50.6%, #7a5836 50.6%); }
+.fly-hud .ah b { position: absolute; left: 16px; right: 16px; top: 38px; height: 3px; background: #ffb020; border-radius: 2px; }
+.fly-hud .fd { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; padding-right: 22px; }
+.fly-hud .fd b { font-size: 20px; font-variant-numeric: tabular-nums; color: #fff; }
+.fly-hud .fd [data-k=fld] b { font-size: 14px; }
+.fly-hud .th { position: absolute; right: 14px; top: 13px; bottom: 13px; width: 9px; border-radius: 5px; background: rgba(255, 255, 255, .12); overflow: hidden; }
+.fly-hud .th i { position: absolute; left: 0; right: 0; bottom: 0; background: #ffb020; }
+.fly-hud p { margin: 6px 22px 0 0; min-height: 17px; color: #ffcf7a; font-weight: 600; }
+.fly-hud .bad { color: #ff6a5a !important; }
+@media (max-width: 1100px) {
+  .fly-hud { left: 172px; right: 12px; width: auto; transform: none; bottom: 116px; min-height: 0; padding: 8px 26px 8px 12px; font-size: 11px; }
+  .fly-hud .ah { display: none; }
+  .fly-hud .fd { padding-right: 0; gap: 2px 10px; }
+  .fly-hud .fd b { font-size: 16px; }
+  .fly-hud p { margin: 3px 0 0; }
+}
+body:has(.fly-hud[style*="block"]) .bottom-right-controls { display: none; }
+/* One card at a time in the corner: work first, then the story */
+body:has(.job-hud[style*="block"]) .goal-hud, body:has(.crime-hud .cjob) .goal-hud { display: none !important; }
+body:has(.job-hud[style*="block"]) .gps-hud { display: none !important; }
+body:has(.panel-modal) .fly-hud, body.in-scene .fly-hud { visibility: hidden; }
+@media (max-width: 1100px) { body:has(.panel-modal.talk) .vitals-hud { visibility: hidden; } }

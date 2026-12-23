@@ -2,6 +2,10 @@ import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, QUIET_PRICE, R
 import { chargeList, evidence } from '../systems/justice';
 import type { SceneNode } from './justiceFlow';
 import type { CivicUI } from './civicUI';
+import type { PortUI } from './portUI';
+import type { ShadyUI } from './shadyUI';
+import type { FlyUI } from './flyUI';
+import { LAND_Z, ROADS, STRIPS, climate } from '../systems/outlands';
 import {
   BUSINESSES,
   CAREERS,
@@ -23,8 +27,9 @@ import type { CityWorld } from '../world/cityWorld';
 import { CONTACTS } from '../systems/phone';
 import { DISTRICT_COLOR } from '../systems/cityPlan';
 import { HOME_UPGRADES, homeEntrance } from '../systems/places';
+import { BUOYS, COVE, GULL, QUAY, WRECK } from '../systems/port';
 
-type PanelTab = 'Phone' | 'GPS' | 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'City' | 'Metro' | 'Underworld' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | 'Dialogue' | null;
+type PanelTab = 'Phone' | 'GPS' | 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'City' | 'Metro' | 'Underworld' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | 'Dialogue' | 'Port' | 'Journal' | null;
 
 export class AppUI {
   private root: HTMLElement;
@@ -213,6 +218,8 @@ export class AppUI {
       { id: 'Careers', label: 'Careers & Gigs' },
       { id: 'City', label: 'City' },
       { id: 'Underworld', label: 'Underworld' },
+      { id: 'Port', label: 'Port' },
+      { id: 'Journal', label: 'Journal (J)' },
       { id: 'BankHousing', label: 'Bank & Homes' },
       { id: 'Relationships', label: 'People' },
       { id: 'Save', label: 'Save / Backup' },
@@ -369,6 +376,10 @@ export class AppUI {
     if (this.world.isBusy() || this.activePanel) return;
     const prompt = this.world.getNearestPrompt();
     if (!prompt) return;
+    if (prompt.id === 'port_talk' && prompt.target) return this.openDialogue(prompt.target);
+    if (prompt.id === 'shady' && prompt.target) return this.shady?.talk(prompt.target);
+    if (this.fly?.interact(prompt.id, prompt.target)) return;
+    if (this.port?.interact(prompt.id, prompt.target)) return;
     if (prompt.id === 'car') {
       const driving = this.world.toggleDriveCar();
       this.store.toast(
@@ -449,6 +460,9 @@ export class AppUI {
     if (ms.driving) {
       this.speedBadge.style.display = 'block';
       this.speedBadge.textContent = `${ms.speedKmh} KM/H · ${ms.carName ?? 'GT'}`;
+    } else if (ms.afloat) {
+      this.speedBadge.style.display = 'block';
+      this.speedBadge.textContent = `${ms.knots} KNOTS`;
     } else {
       this.speedBadge.style.display = 'none';
     }
@@ -469,7 +483,19 @@ export class AppUI {
     ctx.fillRect(toX(-450), toY(72), 900 * scale, 16 * scale);
     for (const ax of [-55, -251, 229]) ctx.fillRect(toX(ax), toY(-300), 22 * scale, 600 * scale);
     ctx.fillStyle = '#1f6a9c';
-    ctx.fillRect(toX(-450), toY(176), 900 * scale, 130 * scale);
+    ctx.fillRect(toX(-1500), toY(176), 3000 * scale, 1200 * scale);
+    if (ms.playerZ > -30) { // the port, the marina and the islands
+      ctx.fillStyle = '#8f9295';
+      ctx.fillRect(toX(QUAY.x0), toY(QUAY.z0), (QUAY.x1 - QUAY.x0) * scale, (QUAY.z1 - QUAY.z0) * scale);
+      ctx.fillStyle = '#b8925f';
+      ctx.fillRect(toX(-400), toY(160), 800 * scale, 16 * scale);
+      ctx.fillRect(toX(68.5), toY(176), 3 * scale, 58 * scale);
+      ctx.fillRect(toX(46), toY(233), 48 * scale, 3 * scale);
+      for (const px of [-300, -140, 40, 290]) ctx.fillRect(toX(px - 4), toY(176), 8 * scale, 30 * scale);
+      ctx.fillStyle = '#7fa35c';
+      for (const o of [GULL, COVE, { x: WRECK.x - 15, z: WRECK.z + 9, r: 14 }]) { ctx.beginPath(); ctx.arc(toX(o.x), toY(o.z), o.r * scale, 0, Math.PI * 2); ctx.fill(); }
+      for (const b of BUOYS) { ctx.fillStyle = b.red ? '#ff5a4a' : '#5dff9a'; ctx.fillRect(toX(b.x) - 1.5, toY(b.z) - 1.5, 3, 3); }
+    }
     ctx.fillStyle = '#2f6b3a';
     ctx.fillRect(toX(-226), toY(90), 164 * scale, 70 * scale);
     ctx.fillStyle = '#7a3a3a';
@@ -491,6 +517,29 @@ export class AppUI {
       ctx.fillStyle = DISTRICT_COLOR[b.district as keyof typeof DISTRICT_COLOR] ?? '#1a2538';
       ctx.fillRect(bx, by, b.w * scale, b.d * scale);
     }
+    if (ms.playerZ < LAND_Z + 200) { // open country: ground, highways and runways
+      for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) {
+        const wx = ms.playerX + (i - 3.5) * 37.5, wz = ms.playerZ + (j - 3.5) * 37.5, c = climate(wx, wz);
+        if (wz > LAND_Z) continue;
+        ctx.fillStyle = c.desert > 0.5 ? '#6b4a30' : c.snow > 0.5 ? '#5d6b7a' : '#22442c';
+        ctx.fillRect(i * 18, j * 18, 18.5, 18.5);
+      }
+      ctx.fillStyle = '#8a8f98';
+      for (const s of STRIPS) ctx.fillRect(toX(s.x0), toY(s.z - s.w / 2), (s.x1 - s.x0) * scale, s.w * scale);
+      ctx.strokeStyle = '#d6c9a0';
+      ctx.lineWidth = 4;
+      for (const r of ROADS) {
+        ctx.beginPath();
+        r.path.forEach((p, i) => (i ? ctx.lineTo(toX(p.x), toY(p.z)) : ctx.moveTo(toX(p.x), toY(p.z))));
+        ctx.stroke();
+      }
+    }
+    if (ms.planeX !== undefined && ms.planeZ !== undefined && !ms.flying) {
+      ctx.fillStyle = '#7fd4ff';
+      ctx.beginPath();
+      ctx.arc(toX(ms.planeX), toY(ms.planeZ), 3.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.fillStyle = '#243044';
     // Draw Central Plaza & Fountain
     ctx.fillStyle = '#334155';
@@ -501,6 +550,12 @@ export class AppUI {
     ctx.fill();
 
     // Draw Hero Car blip (gold square)
+    if (ms.boatX !== undefined && ms.boatZ !== undefined && !ms.afloat) {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(toX(ms.boatX), toY(ms.boatZ), 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
     if (!ms.driving) {
       ctx.fillStyle = '#f5b942';
       ctx.fillRect(toX(ms.carX) - 3, toY(ms.carZ) - 3, 6, 6);
@@ -573,6 +628,8 @@ export class AppUI {
         this.togglePanel('City');
       } else if (e.code === 'KeyU') {
         this.togglePanel('Underworld');
+      } else if (e.code === 'KeyJ') {
+        this.togglePanel('Journal');
       } else if (e.code === 'KeyG') {
         this.togglePanel('GPS');
       } else if (e.code === 'KeyE') {
@@ -612,6 +669,10 @@ export class AppUI {
   }
 
   public civic: CivicUI | null = null;
+  public port: PortUI | null = null;
+  public shady: ShadyUI | null = null;
+  public fly: FlyUI | null = null;
+  public open(tab: 'Port' | 'Journal'): void { if (this.activePanel !== tab) this.togglePanel(tab); }
   public close(): void { if (this.activePanel && !this.scene) this.togglePanel(null); }
   public redraw(): void { if (this.activePanel && !this.scene) this.renderPanel(); }
   public openCity(tab: 'city' | 'election' | 'office'): void {
@@ -743,6 +804,8 @@ export class AppUI {
       Careers: 'Careers & Side Hustles',
       City: 'The Republic of AVERON',
       Metro: 'AVERON Metro',
+      Port: 'Port of Averon',
+      Journal: 'Your Journal',
       Underworld: 'The Underworld',
       BankHousing: 'AVERON Bank & Real Estate',
       Relationships: 'AVERON Citizens & Relationships',
@@ -775,6 +838,8 @@ export class AppUI {
     else if (this.activePanel === 'City') this.civic?.render(body);
     else if (this.activePanel === 'Metro') this.civic?.renderMetro(body);
     else if (this.activePanel === 'Underworld') this.renderUnderworld(body);
+    else if (this.activePanel === 'Port') this.port?.render(body);
+    else if (this.activePanel === 'Journal') this.port?.renderJournal(body);
     else if (this.activePanel === 'BankHousing') this.renderBankHousing(body);
     else if (this.activePanel === 'Relationships') this.renderRelationships(body);
     else if (this.activePanel === 'Save') this.renderSave(body);
@@ -910,7 +975,7 @@ export class AppUI {
     }
     body.appendChild(top);
     const q = this.gpsQuery.trim().toLowerCase();
-    const kinds = ['Homes', 'Venues', 'Landmarks', 'Work', 'People', 'Transport', 'Districts'] as const;
+    const kinds = ['Homes', 'Venues', 'Harbour', 'Landmarks', 'Work', 'People', 'Transport', 'Out of town', 'Districts'] as const;
     for (const k of kinds) {
       const rows = places.filter((p) => p.kind === k && (!q || p.name.toLowerCase().includes(q)));
       if (!rows.length) continue;
@@ -1330,12 +1395,12 @@ export class AppUI {
     const spare = gun ? this.store.crime.guns[gun.id] ?? 0 : 0;
     const arm = Math.round(this.store.crime.armour);
     const pump = this.world.fuelStop();
-    const key = [ms.driving && Math.round(ms.fuel ?? 0), pump?.id, gun?.id, g.mag, spare, g.reloading > 0, g.aiming, g.recoil > 0.5, arm, w.stars, blink, Math.round(w.evade), this.store.crime.dirty, st, m && [m.label, Math.round(m.dist), Math.round(m.time), Math.round(m.hold * 20), Math.round(arrow * 10), m.hint].join(), rob && Math.round(rob.progress * 30), mug, ms.driving].join('|');
+    const key = [ms.driving && Math.round(ms.fuel ?? 0), pump?.id, gun?.id, g.mag, spare, g.reloading > 0, g.aiming, g.recoil > 0.5, arm, w.stars, blink, cr.trail.clean, cr.trail.known, Math.round(cr.trail.doubt * 12), Math.round(w.evade), this.store.crime.dirty, st, m && [m.label, Math.round(m.dist), Math.round(m.time), Math.round(m.hold * 20), Math.round(arrow * 10), m.hint].join(), rob && Math.round(rob.progress * 30), mug, ms.driving].join('|');
     if (key === this.crimeKey) return;
     this.crimeKey = key;
     const time = m && m.time > 0 ? `${Math.floor(m.time / 60)}:${String(Math.floor(m.time % 60)).padStart(2, '0')}` : '';
     this.crimeEl.innerHTML = `
-      ${w.stars ? `<div class="stars">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= w.stars ? (blink ? 'dim' : 'on') : ''}">★</i>`).join('')}${w.searching ? `<div class="evade"><b style="width:${Math.min(100, (w.evade / w.evadeNeeded) * 100)}%"></b></div>` : ''}</div>` : ''}
+      ${w.stars ? `<div class="stars">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= w.stars ? (blink ? 'dim' : 'on') : ''}">★</i>`).join('')}${w.searching ? `<div class="evade"><b style="width:${Math.min(100, (w.evade / w.evadeNeeded) * 100)}%"></b></div>` : ''}<div class="hunt${cr.trail.clean ? ' clean' : ''}">${cr.trail.clean ? `Looking for ${cr.trail.knownName === 'on foot' ? 'someone on foot' : `the ${cr.trail.knownName}`}. They do not know this ${ms.driving ? 'car' : 'is you'}` : `Looking for ${cr.trail.knownName === 'on foot' ? 'you on foot' : `your ${cr.trail.knownName}`}`}${cr.trail.doubt > 0.08 ? `<div class="doubt"><b style="width:${Math.round(cr.trail.doubt * 100)}%"></b></div><em>An officer is staring. Back off</em>` : ''}</div></div>` : ''}
       ${this.store.crime.dirty ? `<div class="dirty">$${this.store.crime.dirty.toLocaleString()} dirty</div>` : ''}
       ${m ? `<div class="cjob"><div class="job-top"><b>${m.title}</b><span>${time}</span></div><div class="job-row">${m.dist ? `<div class="job-arrow" style="transform:rotate(${arrow}rad)">&#10148;</div>` : ''}<div><div class="job-leg">${m.label}</div><div class="job-sub">${[m.dist ? `${Math.round(m.dist)} m` : '', m.hint].filter(Boolean).join(' · ')}</div></div></div>${m.hold > 0 ? `<div class="job-bar"><i style="width:${Math.round(m.hold * 100)}%"></i></div>` : ''}</div>` : ''}
       ${st < 40 && !ms.driving ? `<div class="stam"><b style="width:${st * 2.5}%"></b></div>` : ''}
@@ -1402,7 +1467,7 @@ export class AppUI {
     } else if (this.uwTab === 'fence') {
       const cut = Math.max(0.06, fenceCut(c.rep) - (inside ? 0.08 : 0));
       row(t('Turn dirty cash into clean cash', `${inside ? 'Marlow' : 'His runner'} keeps ${Math.round(cut * 100)}%.${inside ? '' : ' It is cheaper in person at The Undercroft.'}`), 'Fence it', () => st.fenceDirty(inside ? 0.08 : 0), c.dirty <= 0 || cr.wanted.stars > 0, 'btn gold');
-      row(t('How to lose the police', 'Crimes only count if someone sees them. Break line of sight, leave the blue circle, swap cars while unseen, or lie low at home. An arrest costs you every dirty dollar.'));
+      row(t('How to lose the police', 'Crimes only count if someone sees them. Break line of sight and leave the blue circle, or change cars where no officer can see you: they keep hunting the old one. Speeding past them, getting too close, or taking a car from its driver gives you away. An arrest costs you every dirty dollar.'));
     } else if (this.uwTab === 'arms') {
       for (const g of GUNS) {
         const n = c.guns[g.id];
@@ -1598,6 +1663,9 @@ export class AppUI {
       insured: !!l.insured,
       lawsuit: l.lawsuit?.amount ?? 0,
       medCost: l.insured ? 180 : 450,
+      story: this.store.story,
+      now: Date.now(),
+      habit: this.store.life.shady?.habit ?? 0,
     };
   }
 
@@ -1658,7 +1726,16 @@ export class AppUI {
     const key = this.dlg.key;
     playSfx('click');
     let next = c.next;
+    if (c.action && this.port?.choice(c.action)) return;
     switch (c.action) {
+      case 'detox':
+        if (this.store.detox()) return this.closeDialogue();
+        next = 'start';
+        break;
+      case 'bio':
+        this.store.hearPart(key);
+        this.dlg.tree.start.choices = this.dlg.tree.start.choices.filter((q) => q.action !== 'bio');
+        break;
       case 'close':
         this.closeDialogue();
         return;

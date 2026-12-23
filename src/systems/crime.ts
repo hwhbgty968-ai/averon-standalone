@@ -2,7 +2,7 @@
 import { newCase, type CaseFile } from './justice';
 import { CITY_CELLS, CORE, LINES, WORLD_BOUNDS, type ArchId, type Cell } from './cityPlan';
 
-export type CrimeKind = 'assault' | 'knockout' | 'mugging' | 'theft' | 'carjack' | 'robbery' | 'hit_officer' | 'hit_ped' | 'ram_police' | 'fled_stop' | 'tip' | 'gunfire' | 'murder' | 'gang_kill' | 'shot_officer' | 'warrant';
+export type CrimeKind = 'deal' | 'plane' | 'assault' | 'knockout' | 'mugging' | 'theft' | 'carjack' | 'robbery' | 'hit_officer' | 'hit_ped' | 'ram_police' | 'fled_stop' | 'tip' | 'gunfire' | 'murder' | 'gang_kill' | 'shot_officer' | 'warrant';
 
 export const CRIMES: Record<CrimeKind, { heat: number; label: string }> = {
   assault: { heat: 9, label: 'Assault' },
@@ -20,6 +20,8 @@ export const CRIMES: Record<CrimeKind, { heat: number; label: string }> = {
   gang_kill: { heat: 30, label: 'Gang shooting' },
   shot_officer: { heat: 60, label: 'Officer shot' },
   warrant: { heat: 57, label: 'Warrant issued for your arrest' },
+  plane: { heat: 46, label: 'Aircraft theft' },
+  deal: { heat: 12, label: 'Buying from a dealer' },
   tip: { heat: 32, label: 'Police got a tip-off' },
 };
 CRIMES.robbery.label = 'Store robbery';
@@ -32,6 +34,74 @@ export interface EvadeCtx {
   /** Distance from the last place the police saw you. */
   fromLast: number;
   hiding: 'none' | 'indoors' | 'home';
+  /** They are looking for a car you are no longer in. */
+  clean?: boolean;
+}
+
+export interface TrailCtx {
+  /** Distance to the nearest officer with a clear view of you, or Infinity. */
+  cop: number;
+  kmh: number;
+  driving: boolean;
+  armed: boolean;
+}
+
+/**
+ * What the police actually know: which car (or that you were on foot). Change cars where nobody can see and they go on
+ * looking for the old one, unless you make it obvious or the new car gets reported.
+ */
+export class Trail {
+  /** What they are looking for, and what you are in. 'foot' is no car at all. */
+  known: string | null = null;
+  knownName = '';
+  ride = 'foot';
+  rideName = 'on foot';
+  clean = false;
+  /** 0..1: how sure an officer nearby is that it is you. */
+  doubt = 0;
+  private reports = new Map<string, number>();
+
+  /** The police have a description of whatever you are in right now. */
+  describe(): void {
+    this.known = this.ride;
+    this.knownName = this.rideName;
+    this.clean = false;
+    this.doubt = 0;
+    this.reports.set(this.ride, 0);
+  }
+
+  /** Somebody will phone this car in after a while. */
+  tell(ride: string, sec: number): void { this.reports.set(ride, Math.min(sec, this.reports.get(ride) ?? Infinity)); }
+  hot(ride = this.ride): boolean { return (this.reports.get(ride) ?? Infinity) <= 0; }
+  callIn(): number | null { const t = this.reports.get(this.ride); return t !== undefined && t > 0 ? t : null; }
+
+  /** You are now in something else. `watched` means the police saw it happen. */
+  swap(ride: string, name: string, wanted: boolean, watched: boolean): 'same' | 'watched' | 'hot' | 'clean' {
+    if (ride === this.ride) return 'same';
+    this.ride = ride;
+    this.rideName = name;
+    if (!wanted) return 'same';
+    if (watched) { this.describe(); return 'watched'; }
+    if (this.hot()) { this.describe(); return 'hot'; }
+    this.clean = true;
+    this.doubt = 0;
+    return 'clean';
+  }
+
+  /** Returns why your cover is gone, if it is. */
+  tick(dt: number, wanted: boolean, c: TrailCtx): 'reported' | 'made' | null {
+    for (const [k, t] of this.reports) if (t > 0) this.reports.set(k, Math.max(0, t - dt));
+    if (!wanted || !this.clean) return null;
+    if (this.hot()) { this.describe(); return 'reported'; }
+    const face = c.driving ? 9 : 16; // close enough to recognise you
+    const rate = c.cop < face ? 0.8 : c.armed && !c.driving && c.cop < 34 ? 1.2 : c.driving && c.kmh > 85 && c.cop < 50 ? 0.6 : -0.3;
+    this.doubt = Math.max(0, this.doubt + rate * dt);
+    if (this.doubt < 1) return null;
+    this.describe();
+    return 'made';
+  }
+
+  clear(): void { this.known = null; this.knownName = ''; this.clean = false; this.doubt = 0; }
 }
 
 /** Wanted level. Stars come from heat, and only drop by breaking line of sight and staying lost long enough. */
@@ -64,11 +134,6 @@ export class WantedLevel {
     return this.stars > 0 && this.unseen > 2.5;
   }
 
-  /** Swapping cars or clothes while nobody is watching throws the police off. */
-  disguise(): void {
-    if (this.stars > 0 && this.searching) this.evade += 8;
-  }
-
   tick(dt: number, ctx: EvadeCtx): 'none' | 'spotted' | 'escaped' {
     if (this.stars === 0) {
       this.heat = Math.max(0, this.heat - dt * 0.4);
@@ -83,7 +148,7 @@ export class WantedLevel {
     this.unseen += dt;
     if (!this.searching) return 'none';
     const rate = ctx.hiding === 'home' ? 2.5 : ctx.hiding === 'indoors' ? 1.3 : ctx.fromLast > this.radius ? 1.7 : 0.8;
-    this.evade += dt * rate;
+    this.evade += dt * (ctx.clean ? Math.max(rate, 1) * 2.4 : rate);
     if (this.evade < this.evadeNeeded) return 'none';
     this.clear();
     return 'escaped';

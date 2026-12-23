@@ -5,6 +5,7 @@ import { createSkyscraperFacadeTextures, createStreetTextures, type FacadeStyle 
 import { WORLD_FX, addSurfaceDetail, addWindowScatter, createWaterMaterial, createWaterNormalTexture } from './cinematic';
 import { Streetscape, buildBusGeometry, buildCarGeometry } from './streetscape';
 import { LeafCards, seeded } from './foliage';
+import type { Solids } from './solids';
 import { XS, ZS, isJunction, signal } from '../systems/services';
 
 type List = THREE.BufferGeometry[];
@@ -51,8 +52,11 @@ class Chunk {
 const FAC_COLORS = ['#93a4ae', '#eebfa8', '#e9e6dc', '#a5cfc4'];
 const FAC_STYLES: FacadeStyle[] = ['glass', 'stucco', 'concrete', 'deco'];
 
+/** Rough keep-out boxes: good enough for the camera and for bullets, too coarse to stop somebody walking. */
+export const COARSE = new WeakSet<THREE.Box3>();
+
 class P {
-  constructor(public ch: Chunk, public cx: number, public cz: number, public colliders: THREE.Box3[]) {}
+  constructor(public ch: Chunk, public cx: number, public cz: number, public colliders: THREE.Box3[], public solids: Solids) {}
 
   private place(g: THREE.BufferGeometry, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, ry = 0): THREE.BufferGeometry {
     _m.compose(_t.set(this.cx + x, y, this.cz + z), _q.setFromEuler(_e.set(0, ry, 0)), _s.set(sx, sy, sz));
@@ -64,6 +68,7 @@ class P {
     const g = this.place(BOX.clone(), x, y0 + h / 2, z, w, h, d, ry);
     paint(g, C(col));
     this.ch.solid.push(g);
+    this.solids.box(this.cx + x, this.cz + z, w, d, y0, y0 + h, ry);
   }
 
   fac(k: number, w: number, h: number, d: number, x: number, z: number, y0 = 0.3): void {
@@ -79,6 +84,7 @@ class P {
       }
     }
     this.ch.fac[k % 4].push(g);
+    this.solids.box(this.cx + x, this.cz + z, w, d, y0, y0 + h);
     // roof cap so the top reads as a roof
     this.box(w + 0.4, 0.5, d + 0.4, x, z, '#4b5360', y0 + h);
   }
@@ -87,24 +93,31 @@ class P {
     const g = this.place(new THREE.CylinderGeometry(rt, rb, h, seg), x, y0 + h / 2, z);
     paint(g, C(col));
     this.ch.solid.push(g);
+    this.solids.cyl(this.cx + x, this.cz + z, Math.max(rt, h > 3 ? rb * 0.95 : rb), y0, y0 + h);
   }
 
   cone(r: number, h: number, x: number, z: number, col: string, y0 = 0.3, seg = 10, ry = 0): void {
     const g = this.place(new THREE.ConeGeometry(r, h, seg), x, y0 + h / 2, z, 1, 1, 1, ry);
     paint(g, C(col));
     this.ch.solid.push(g);
+    for (let k = 0; k < 4; k++) { // a stack of shrinking slabs
+      const t = h > 12 ? k * 1.6 : (k * h) / 4, f = r * (1 - t / h), hh = h > 12 ? 1.6 : h / 4;
+      if (seg === 4) this.solids.box(this.cx + x, this.cz + z, f * 1.36, f * 1.36, y0 + t, y0 + t + hh); else this.solids.cyl(this.cx + x, this.cz + z, f * 0.96, y0 + t, y0 + t + hh);
+    }
   }
 
   sph(r: number, x: number, y: number, z: number, col: string, sy = 1): void {
     const g = this.place(new THREE.SphereGeometry(r, 12, 8), x, y, z, 1, sy, 1);
     paint(g, C(col));
     this.ch.solid.push(g);
+    this.solids.cyl(this.cx + x, this.cz + z, r * 0.8, y - r * sy * 0.8, y + r * sy * 0.8);
   }
 
   dome(r: number, x: number, z: number, col: string, y0 = 0.3): void {
     const g = this.place(new THREE.SphereGeometry(r, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), x, y0, z);
     paint(g, C(col));
     this.ch.solid.push(g);
+    this.solids.cyl(this.cx + x, this.cz + z, r * 0.98, y0, y0 + r * 0.4);
   }
 
   torus(R: number, tube: number, x: number, y: number, z: number, col: string, ry = 0): void {
@@ -122,10 +135,12 @@ class P {
     const g = this.place(base, x, y0 + 0.5 * sy, z, alongX ? w : d, sy, (alongX ? d : w) / Math.sqrt(3), alongX ? 0 : Math.PI / 2);
     paint(g, C(col));
     this.ch.solid.push(g);
+    for (let k = 0; k < 4; k++) { const f = 1 - (k + 0.4) / 4.4; this.solids.box(this.cx + x, this.cz + z, alongX ? w : d * f, alongX ? d * f : w, y0 + (k * h) / 4, y0 + ((k + 1) * h) / 4); }
   }
 
   glowBox(w: number, h: number, d: number, x: number, z: number, y0 = 0.3, ry = 0): void {
     this.ch.glow.push(this.place(BOX.clone(), x, y0 + h / 2, z, w, h, d, ry));
+    this.solids.box(this.cx + x, this.cz + z, w, d, y0, y0 + h, ry);
   }
 
   glowSph(r: number, x: number, y: number, z: number): void {
@@ -196,7 +211,9 @@ class P {
   }
 
   solidRect(x: number, z: number, w: number, d: number, h: number): void {
-    this.colliders.push(new THREE.Box3(new THREE.Vector3(this.cx + x - w / 2, 0, this.cz + z - d / 2), new THREE.Vector3(this.cx + x + w / 2, h, this.cz + z + d / 2)));
+    const b = new THREE.Box3(new THREE.Vector3(this.cx + x - w / 2, 0, this.cz + z - d / 2), new THREE.Vector3(this.cx + x + w / 2, h, this.cz + z + d / 2));
+    COARSE.add(b);
+    this.colliders.push(b);
   }
 
   house(x: number, z: number, w: number, d: number, wall: string, roof: string): void {
@@ -491,6 +508,7 @@ const B: Record<ArchId, Builder> = {
     g.setAttribute('color', new THREE.BufferAttribute(arr, 3));
     g.applyMatrix4(_m.compose(_t.set(p.cx, 0, p.cz), _q.identity(), _s.set(1, 1, 1)));
     p.ch.solid.push(g);
+    p.solids.cyl(p.cx, p.cz, 34, 0.3, 16);
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
       p.cyl(0.5, 0.7, 30, Math.cos(a) * 36, Math.sin(a) * 36, '#9aa0a8', 0.3, 6);
@@ -548,6 +566,7 @@ const B: Record<ArchId, Builder> = {
       p.tree(Math.cos(a) * rad, Math.sin(a) * rad * 0.9, 1 + r() * 0.4, i % 3 === 0);
     }
     p.box(10, 0.5, 52, 0, 0, '#8a6a4a', 1.0);
+    for (const z of [-26.6, 26.6]) p.box(8, 0.5, 1.4, 0, z, '#7a5c3e', 0.5);
     p.cyl(3, 3, 0.4, 0, 0, '#8a6a4a', 1.0, 8);
     p.cone(4, 3, 0, 0, '#a64032', 4.2, 8);
     for (const x of [-1.6, 1.6]) for (const z of [-1.6, 1.6]) p.cyl(0.15, 0.15, 3, x, z, '#6b4a3a', 1.2, 6);
@@ -722,7 +741,8 @@ export interface Traffic {
 export function buildMegaCity(
   scene: THREE.Scene,
   windowMats: THREE.MeshStandardMaterial[],
-  colliders: THREE.Box3[]
+  colliders: THREE.Box3[],
+  solids: Solids
 ): { rects: { x: number; z: number; w: number; d: number; district: string }[]; update: (dt: number, px: number, pz: number) => void; street: Streetscape; traffic: Traffic } {
   const solidMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.02, side: THREE.DoubleSide });
   addSurfaceDetail(solidMat);
@@ -748,11 +768,12 @@ export function buildMegaCity(
       ch = new Chunk();
       chunks.set(key, ch);
     }
-    const p = new P(ch, cell.cx, cell.cz, colliders);
+    const p = new P(ch, cell.cx, cell.cz, colliders, solids);
     const g = new THREE.BoxGeometry(cell.w, 0.3, cell.d);
     g.translate(cell.cx, 0.15, cell.cz);
     paint(g, C(GROUND[cell.district]));
     ch.solid.push(g);
+    solids.box(cell.cx, cell.cz, cell.w, cell.d, 0, 0.3);
     {
       const wk = 2.75;
       for (const [w, d, ox, oz] of [[cell.w + wk * 2, wk, 0, cell.d / 2 + wk / 2], [cell.w + wk * 2, wk, 0, -cell.d / 2 - wk / 2], [wk, cell.d, cell.w / 2 + wk / 2, 0], [wk, cell.d, -cell.w / 2 - wk / 2, 0]]) p.box(w, 0.17, d, ox, oz, '#c3bcae', 0);
@@ -787,6 +808,10 @@ export function buildMegaCity(
     const d = z1 - z0;
     if (w <= 0 || d <= 0) return;
     const g = flat(w, d, (x0 + x1) / 2, horizontal ? 0.055 : 0.05, (z0 + z1) / 2);
+    for (let a = horizontal ? x0 : z0, end = horizontal ? x1 : z1; a < end; a += 300) { // in lengths, so no single piece is huge
+      const b = Math.min(end, a + 300);
+      horizontal ? solids.box((a + b) / 2, (z0 + z1) / 2, b - a, d, 0.055, 0.055) : solids.box((x0 + x1) / 2, (a + b) / 2, w, b - a, 0.05, 0.05);
+    }
     const uv = g.getAttribute('uv') as THREE.BufferAttribute;
     const len = (horizontal ? w : d) / 24;
     for (let i = 0; i < 4; i++) horizontal ? uv.setXY(i, uv.getY(i), uv.getX(i) * len) : uv.setXY(i, uv.getX(i), uv.getY(i) * len);

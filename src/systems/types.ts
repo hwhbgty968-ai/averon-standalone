@@ -214,6 +214,10 @@ export interface LifeState {
   bizInsured?: boolean; // business insurance
   taxPaidTotal?: number;
   lastIncident?: string;
+  port?: import('./port').PortSave;
+  story?: import('./stories').StorySave;
+  shady?: import('./shady').ShadySave;
+  fly?: import('./outlands').FlySave;
 }
 
 export interface VenueItem {

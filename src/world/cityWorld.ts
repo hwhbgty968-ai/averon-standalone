@@ -12,7 +12,7 @@ import { playSfx, setRainSound, setIndoors, startMusic, stopMusic, startSiren, s
 import { buildHuman, fist } from './humans';
 import { HomesDistrict } from './homes';
 import { Beacon } from './beacon';
-import { buildMegaCity, type Traffic } from './megacity';
+import { buildMegaCity, COARSE, type Traffic } from './megacity';
 import { CrimeWorld, pose } from './crimeWorld';
 import { batchStatic } from './batcher';
 import { Gunplay, aimPose } from './gunplay';
@@ -20,9 +20,16 @@ import { undercroftDoor } from '../systems/crime';
 import { CityServices } from './cityServices';
 import { FUEL, METRO, XS, ZS, cityHallDoor, hasCamera, isJunction, signal, type Stop } from '../systems/services';
 import { LightPool, toSource, type LightSource } from './lightPool';
-import { buildCarGeometry, buildPalm, frondTexture, type Streetscape } from './streetscape';
+import { buildCarGeometry, buildPalm, frondTexture, sideStep, type Streetscape } from './streetscape';
 import { LeafCards, leafMaterial, seeded } from './foliage';
-import { WORLD_FX, GodRayShader, GradeShader, applySky, bakeSkyEnvironment, addDamp, capBloomInput, dampness, createSkyMaterial, createWaterMaterial, createWaterNormalTexture, timeOfDay } from './cinematic';
+import { WORLD_FX, GodRayShader, GradeShader, applySky, bakeSkyEnvironment, addDamp, capBloomInput, dampness, createSkyMaterial, createWaterMaterial, createWaterNormalTexture, timeOfDay, installNearShadow } from './cinematic';
+import { EARTH, SHORE_Z, STEP, Solids } from './solids';
+import { Port } from './port';
+import { Outlands } from './outlands';
+import { Flight } from './planes';
+import { FAR, LAND_Z } from '../systems/outlands';
+import { Shady } from './shady';
+import type { OwnBoat } from '../systems/port';
 import { WORLD_BOUNDS, cellAt, type Cell } from '../systems/cityPlan';
 import { CrashScene, type SceneEvent } from './crashScene';
 import { buildInterior, type InteriorDef } from './interiors';
@@ -46,6 +53,7 @@ interface CarAgent {
 }
 
 interface WalkerAgent {
+  side?: number;
   group: THREE.Group;
   leftArm: THREE.Object3D;
   rightArm: THREE.Object3D;
@@ -70,14 +78,25 @@ interface DroneAgent {
   phase: number;
 }
 
-interface Vehicle { group: THREE.Group; pos: THREE.Vector3; yaw: number; hp: number; own: boolean; name: string; target: boolean; fuel: number }
+/** What a witness would call a paint colour. */
+function paintName(hex: string): string {
+  const c = new THREE.Color(hex), h = { h: 0, s: 0, l: 0 };
+  c.getHSL(h, THREE.SRGBColorSpace);
+  if (h.s < 0.16) return h.l < 0.16 ? 'black' : h.l < 0.4 ? 'dark grey' : h.l < 0.78 ? 'silver' : 'white';
+  const d = h.h * 360;
+  return d < 15 || d >= 335 ? (h.l > 0.75 ? 'pink' : 'red') : d < 40 ? (h.l > 0.6 ? 'beige' : 'orange') : d < 70 ? 'yellow' : d < 165 ? 'green' : d < 195 ? 'teal' : d < 260 ? 'blue' : 'purple';
+}
+interface Vehicle { id: number; look: string; group: THREE.Group; pos: THREE.Vector3; yaw: number; hp: number; own: boolean; name: string; target: boolean; fuel: number }
 
 export interface WorldPrompt {
-  id: 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft' | 'metro' | 'cityhall';
+  id: 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft' | 'metro' | 'cityhall' | 'boat' | 'port_talk' | 'port_spot' | 'port_fish' | 'story' | 'shady' | 'plane' | 'stray' | 'far_talk';
   label: string;
   venueId?: string;
   target?: string;
 }
+
+/** How far you can fly before the chart runs out. */
+const FAR_SKY = { minX: FAR.minX, maxX: FAR.maxX, minZ: FAR.minZ, maxZ: 1100 };
 
 export interface MinimapState {
   playerX: number;
@@ -86,6 +105,14 @@ export interface MinimapState {
   carX: number;
   carZ: number;
   driving: boolean;
+  /** At the wheel of a boat, or a passenger on the ferry. */
+  afloat: 'helm' | 'ferry' | null;
+  boatX?: number;
+  boatZ?: number;
+  knots: number;
+  flying: boolean;
+  planeX?: number;
+  planeZ?: number;
   carName?: string;
   fuel?: number;
   speedKmh: number;
@@ -123,6 +150,15 @@ export const REFERENCE_SHOTS: CameraShot[] = [
   { id: 'BEACH', label: 'BEACH (Sand & Palms)', pos: new THREE.Vector3(300, 18, 168), lookAt: new THREE.Vector3(335, 3, 112), clockOverride: 17.65 },
   { id: 'NIGHT', label: 'NIGHT (Neon Skyline)', pos: new THREE.Vector3(0, 5.2, 12), lookAt: new THREE.Vector3(-8, 9, -40), clockOverride: 21.3 },
 ];
+
+/** Half-width in metres of the sharp shadow that follows the player. */
+const NEAR_SHADOW = 15;
+/** The sea goes on this far. */
+const WALK_MAX_Z = 1150;
+const PORT_NAMES: Record<string, string> = { ines: 'Captain Varga', femi: 'Femi', rosa: 'Rosa', sol: 'Sol the ferryman', wren: 'Wren', bram: 'Bram the keeper', kestrel: 'Kestrel', angler: 'the angler (F to fish)', jo: 'Mum' };
+/** Where your feet are while you swim. */
+const SWIM_Y = -1.32;
+const FEET = [[0, 0], [0.16, 0], [-0.16, 0], [0, 0.16], [0, -0.16]];
 
 /** Maps a box so its texture repeats every tw x th metres on the sides instead of stretching; the top gets plain wall. */
 function facadeBox(w: number, h: number, d: number, tw: number, th: number): THREE.BoxGeometry {
@@ -180,6 +216,9 @@ export class CityWorld {
   private skyMat: THREE.ShaderMaterial;
 
   private colliders: THREE.Box3[] = [];
+  /** Exact shapes and surface heights of everything you can walk on or into. */
+  readonly solids = new Solids();
+  private sunNear!: THREE.DirectionalLight;
   private nightLights: THREE.Light[] = [];
   private windowMaterials: THREE.MeshStandardMaterial[] = [];
 
@@ -216,6 +255,9 @@ export class CityWorld {
   private keys = new Set<string>();
   private camYaw = -0.35;
   private stride = 0;
+  private carPitch = 0;
+  private swimming = false;
+  private grounded = true;
   private camPitch = 0.14;
   private camDist = 6.4;
   private isDragging = false;
@@ -229,6 +271,7 @@ export class CityWorld {
   private simTime = 0;
 
   constructor(container: HTMLElement) {
+    installNearShadow();
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default' });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(1);
@@ -324,6 +367,17 @@ export class CityWorld {
     this.sunLight.shadow.normalBias = 0.12;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+    this.sunLight.shadow.autoUpdate = false;
+    {
+      const n = (this.sunNear = new THREE.DirectionalLight('#ffffff', 0));
+      n.castShadow = true;
+      n.shadow.mapSize.set(1024, 1024);
+      const c = n.shadow.camera;
+      c.near = 10; c.far = 700; c.left = c.bottom = -NEAR_SHADOW; c.right = c.top = NEAR_SHADOW;
+      n.shadow.bias = -0.00012;
+      n.shadow.normalBias = 0.03;
+      this.scene.add(n, n.target);
+    }
 
     this.hemiLight = new THREE.HemisphereLight('#9ab8f2', '#3a4660', 1.15);
     this.scene.add(this.hemiLight);
@@ -341,7 +395,7 @@ export class CityWorld {
     this.homes.build();
     this.gpsBeacon = new Beacon(this.scene, '#facc15');
     const preMega = new Set(this.scene.children);
-    const mega = buildMegaCity(this.scene, this.windowMaterials, this.colliders);
+    const mega = buildMegaCity(this.scene, this.windowMaterials, this.colliders, this.solids);
     const megaObjs = this.scene.children.filter((o) => !preMega.has(o));
     this.megaRects = mega.rects;
     this.megaUpdate = mega.update;
@@ -356,6 +410,10 @@ export class CityWorld {
         const hidden: THREE.Object3D[] = [];
         for (const o of this.leafMeshes) if (o.visible) { o.visible = false; hidden.push(o); } // cut-outs would be shaded as solid squares
         for (const f of this.farList) if (f.o.visible && Math.hypot(f.x - this.camera.position.x, f.z - this.camera.position.z) - f.r > 90) { f.o.visible = false; hidden.push(f.o); }
+        // People have a sharp shadow of their own; here they would only leave a dark smudge around themselves
+        const folk = [this.playerGroup, ...this.walkers.map((w) => w.group), ...this.staff.map((q) => q.group), ...mega.street.closeUp(), ...this.crime.people(), ...this.port.crew(), ...this.shady.crew(), ...this.out.crew()];
+        for (const o of folk) if (o?.visible) { o.visible = false; hidden.push(o); }
+        for (const o of this.out.distant(this.camera.position)) { o.visible = false; hidden.push(o); }
         base(...a);
         for (const o of hidden) o.visible = true;
         mega.street.setDepthPass(false);
@@ -365,20 +423,38 @@ export class CityWorld {
       const sea = new THREE.Mesh(new THREE.PlaneGeometry(8000, 3000), createWaterMaterial('#0d6d86', this.waterNormal, 22));
       sea.rotation.x = -Math.PI / 2;
       sea.position.set(0, 0.02, 316 + 1500);
+      sea.userData.solid = false;
       this.scene.add(sea);
     }
     this.buildTrafficLights();
     this.buildStreetLife();
-    this.batchScenery([...this.homes.changing, ...megaObjs]);
+    this.port = new Port({
+      scene: this.scene, solids: this.solids, key: (c) => this.keys.has(c),
+      addLamp: (x, y, z, color, power, range) => { const l = new THREE.PointLight(color, power, range, 1.4); l.position.set(x, y, z); this.scene.add(l); this.nightLights.push(l); },
+    });
+    this.port.onBump = (v) => { this.addShake(Math.min(0.3, v * 0.02)); this.onBoatBump?.(v); };
+    this.port.onFerry = (where) => { const p = Port.LAND[where]; this.putAshore(p.x, 0.55, p.z); this.onFerry?.(where); };
+    const lampAt = (x: number, y: number, z: number, color: string, power: number, range: number): void => { const l = new THREE.PointLight(color, power, range, 1.4); l.position.set(x, y, z); this.scene.add(l); this.nightLights.push(l); };
+    this.out = new Outlands({ scene: this.scene, solids: this.solids, addLamp: lampAt });
+    this.air = new Flight({
+      scene: this.scene, key: (c) => this.keys.has(c), bounds: FAR_SKY,
+      floor: (x, z, y) => this.solids.floorAt(x, z, y),
+      solid: (x, y, z, rad) => this.collidesAt(x, y, z, rad),
+    });
+    const { near, take } = this.traffic;
+    this.traffic.near = (x, z, rad, only) => near(x, z, rad, only) ?? this.out.near(x, z, rad);
+    this.traffic.take = (x, z, rad) => take(x, z, rad) ?? this.out.take(x, z, rad);
+    this.batchScenery([...this.homes.changing, ...megaObjs, this.port.root, this.out.root]);
     this.scene.traverse((o) => { if (o instanceof THREE.Mesh && o.material === leafMaterial()) this.leafMeshes.push(o); });
     this.buildRain();
-    this.crashScene = new CrashScene(this.scene, (e, k) => this.onSceneEvent?.(e, k));
+    this.crashScene = new CrashScene(this.scene, (x, z, y) => this.solids.floorAt(x, z, y, 1.2) ?? y, (e, k) => this.onSceneEvent?.(e, k));
     {
       const f = this.crashScene;
       const pos = new THREE.Vector3();
-      this.lights.sources.push({ get pos() { return pos.copy(f.fireGroup.position).setY(2.2); }, color: new THREE.Color('#ff7a2a'), get intensity() { return f.fireGroup.visible ? f.fireLight.intensity : 0; }, distance: 18, decay: 1.6, night: false });
+      this.lights.sources.push({ get pos() { return pos.copy(f.fireGroup.position).setY(f.fireGroup.position.y + 2.2); }, color: new THREE.Color('#ff7a2a'), get intensity() { return f.fireGroup.visible ? f.fireLight.intensity : 0; }, distance: 18, decay: 1.6, night: false });
     }
     this.buildAmbientTrafficAndCrowd();
+    this.planWalks();
 
     // Animated Player Avatar
     const av = this.createPedestrian(4, true);
@@ -396,8 +472,47 @@ export class CityWorld {
   }
 
   /** Weld the old centre's thousands of props together, and hand every lamp to the light pool. */
+  /** Send everyone round the walls, benches and planters instead of through them. */
+  private planWalks(): void {
+    const done = new Map<THREE.Vector3[], THREE.Vector3[]>();
+    for (const w of this.walkers) {
+      let route = done.get(w.waypoints);
+      if (!route) {
+        route = [];
+        w.waypoints.forEach((p, i) => {
+          const q = w.waypoints[(i + 1) % w.waypoints.length], way = this.solids.walk(p.x, p.z, q.x, q.z);
+          for (const s of way.length > 1 ? way.slice(0, -1) : [p]) route!.push(new THREE.Vector3(s.x, p.y, s.z));
+        });
+        done.set(w.waypoints, route);
+      }
+      let near = 0;
+      route.forEach((p, i) => { if (p.distanceToSquared(w.pos) < route![near].distanceToSquared(w.pos)) near = i; });
+      if (this.solids.blocked(w.pos.x, w.pos.z, 0.32, 0.3)) w.pos.copy(route[near]);
+      w.waypoints = route;
+      w.currentIdx = near;
+    }
+  }
+
   private batchScenery(extra: THREE.Object3D[]): void {
-    const skip = new Set<THREE.Object3D>([...extra, this.skyDome, ...this.blinkers, ...this.boats.map((b) => b.group), ...this.cars.map((c) => c.group), ...this.staff.map((q) => q.group), ...this.walkers.map((w) => w.group), ...this.drones.map((q) => q.group)]);
+    const skip = new Set<THREE.Object3D>([...extra, this.skyDome, ...this.blinkers, ...this.cars.map((c) => c.group), ...this.staff.map((q) => q.group), ...this.walkers.map((w) => w.group), ...this.drones.map((q) => q.group)]);
+    this.solids.collect(this.scene, skip);
+    this.shady = new Shady({ // needs to know where the walls are
+      scene: this.scene, solids: this.solids,
+      addLamp: (x, y, z, color, power, range) => { const l = new THREE.PointLight(color, power, range, 1.4); l.position.set(x, y, z); this.scene.add(l); this.nightLights.push(l); },
+    });
+    skip.add(this.shady.root);
+    // Everything lying flat shows shadows, and everything standing up throws one
+    const bb = new THREE.Box3(), sz = new THREE.Vector3();
+    const lit = (o: THREE.Object3D): void => {
+      if (skip.has(o) || o instanceof THREE.LOD) return;
+      if (o instanceof THREE.Mesh && !(o instanceof THREE.InstancedMesh) && o.material instanceof THREE.MeshStandardMaterial && !o.material.transparent) {
+        bb.setFromObject(o).getSize(sz);
+        if (sz.y < 1.5) o.receiveShadow = true;
+        if (sz.y > 0.3 && sz.y < 12 && bb.min.y < 6) o.castShadow = true;
+      }
+      for (const c of o.children) lit(c);
+    };
+    for (const o of this.scene.children) lit(o);
     const keep = new Set<THREE.Material>(this.windowMaterials);
     for (const q of this.signalLamps) for (const m of [q.r, q.a, q.g]) keep.add(m);
     this.batchInfo = batchStatic(this.scene, skip, keep);
@@ -421,6 +536,8 @@ export class CityWorld {
   private resScale = 1;
   private resT = 0;
   private shadowTick = 0;
+  private shadowX = 1e6;
+  private shadowZ = 1e6;
 
   /** Turn a per-frame smoothing factor (tuned at 60 fps) into one that feels the same at any frame rate. */
   private ease(f: number): number {
@@ -440,14 +557,14 @@ export class CityWorld {
     if (this.resT < 1.6) return;
     this.resT = 0;
     const want = this.fps < 50 ? this.resScale - (this.fps < 35 ? 0.15 : 0.08) : this.fps > 57 ? this.resScale + 0.05 : this.resScale;
-    const next = Math.max(0.55, Math.min(1, want));
+    const next = Math.max(0.68, Math.min(1, want));
     if (Math.abs(next - this.resScale) < 0.02) return;
     this.resScale = next;
     this.applyResolution();
   }
 
   private applyResolution(): void {
-    const base = this.quality === 'High' ? Math.min(window.devicePixelRatio, 1.5) : this.quality === 'Med' ? Math.min(window.devicePixelRatio, 1.15) : 0.85;
+    const base = this.quality === 'High' ? Math.min(window.devicePixelRatio, 1.5) : this.quality === 'Med' ? Math.min(window.devicePixelRatio, 1.35) : 0.9;
     const r = base * this.resScale;
     this.renderer.setPixelRatio(r);
     this.composer?.setPixelRatio(r);
@@ -460,11 +577,11 @@ export class CityWorld {
 
   private buildGroundRoadsAndPlaza(): void {
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(8000, 8000),
+      new THREE.PlaneGeometry(8000, 4000 - LAND_Z), // the country to the north has ground of its own
       new THREE.MeshStandardMaterial({ color: '#2b4730', roughness: 0.9, metalness: 0.02 })
     );
     ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.08;
+    ground.position.set(0, -0.08, (4000 + LAND_Z) / 2);
     ground.receiveShadow = true;
     this.scene.add(ground);
 
@@ -473,9 +590,6 @@ export class CityWorld {
     for (const hl of [
       { x: -1750, z: -400, r: 380, h: 190 },
       { x: -1700, z: -1300, r: 420, h: 220 },
-      { x: -900, z: -2250, r: 460, h: 240 },
-      { x: 300, z: -2300, r: 500, h: 260 },
-      { x: 1300, z: -2200, r: 440, h: 230 },
       { x: 1750, z: -1200, r: 400, h: 200 },
       { x: 1780, z: -150, r: 360, h: 170 },
       { x: -1800, z: 300, r: 340, h: 150 },
@@ -774,29 +888,26 @@ export class CityWorld {
     avBillboard.position.set(-72, 94, -104.6);
     this.scene.add(avBillboard);
 
-    // 4. 360-Degree Metropolitan Skyscraper Ring (24 stepped towers with mullions, podiums, spires & beacons!)
+    // 4. 360-Degree Metropolitan Skyscraper Ring (stepped towers with mullions, podiums, spires & beacons!)
     const skylineSpecs = [
       { x: -165, z: -155, w: 28, d: 26, h: 112, tone: '#1e3556', accent: '#38bdf8' },
       { x: -120, z: -162, w: 30, d: 26, h: 136, tone: '#2d3b4e', accent: '#f5b942' },
-      { x: -24, z: -158, w: 32, d: 28, h: 150, tone: '#1c3254', accent: '#38bdf8' },
+      { x: -14, z: -158, w: 32, d: 28, h: 150, tone: '#1c3254', accent: '#38bdf8' },
       { x: 26, z: -164, w: 30, d: 26, h: 132, tone: '#22454c', accent: '#38bdf8' },
       { x: 76, z: -156, w: 28, d: 26, h: 116, tone: '#263448', accent: '#f472b6' },
       { x: 126, z: -150, w: 30, d: 26, h: 102, tone: '#1f3658', accent: '#38bdf8' },
       { x: 115, z: -85, w: 28, d: 28, h: 90, tone: '#2c384a', accent: '#f5b942' },
-      { x: 120, z: -32, w: 26, d: 26, h: 78, tone: '#1e3758', accent: '#38bdf8' },
+      { x: 120, z: -41, w: 26, d: 26, h: 78, tone: '#1e3758', accent: '#38bdf8' },
       { x: 118, z: 48, w: 28, d: 26, h: 88, tone: '#24454a', accent: '#38bdf8' },
       { x: 125, z: 108, w: 30, d: 28, h: 106, tone: '#263246', accent: '#c084fc' },
-      { x: 178, z: -20, w: 34, d: 32, h: 128, tone: '#1b3152', accent: '#38bdf8' },
+      { x: 178, z: -70, w: 34, d: 32, h: 128, tone: '#1b3152', accent: '#38bdf8' },
       { x: 178, z: 44, w: 32, d: 30, h: 116, tone: '#2f3b4e', accent: '#f5b942' },
       { x: -125, z: -64, w: 28, d: 28, h: 96, tone: '#1f3658', accent: '#38bdf8' },
       { x: -128, z: 48, w: 28, d: 26, h: 86, tone: '#2f3d52', accent: '#f5b942' },
-      { x: -124, z: 108, w: 30, d: 28, h: 102, tone: '#1e3454', accent: '#38bdf8' },
-      { x: -182, z: -24, w: 34, d: 32, h: 130, tone: '#223f48', accent: '#38bdf8' },
+      { x: -182, z: -70, w: 34, d: 32, h: 130, tone: '#223f48', accent: '#38bdf8' },
       { x: -182, z: 44, w: 32, d: 30, h: 118, tone: '#283346', accent: '#f472b6' },
-      { x: -82, z: 92, w: 28, d: 24, h: 82, tone: '#2d3b4e', accent: '#38bdf8' },
-      { x: -24, z: 98, w: 30, d: 24, h: 96, tone: '#1d3454', accent: '#f5b942' },
-      { x: 34, z: 96, w: 28, d: 24, h: 90, tone: '#24424a', accent: '#38bdf8' },
-      { x: 86, z: 90, w: 28, d: 24, h: 78, tone: '#273448', accent: '#c084fc' },
+      { x: -16, z: 104, w: 30, d: 24, h: 96, tone: '#1d3454', accent: '#f5b942' },
+      { x: 34, z: 103, w: 28, d: 24, h: 90, tone: '#24424a', accent: '#38bdf8' },
     ];
 
     const spireMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', metalness: 0.78, roughness: 0.25 });
@@ -870,7 +981,6 @@ export class CityWorld {
 
 
   private waterTex: THREE.CanvasTexture | null = null;
-  private boats: { group: THREE.Group; speed: number; phase: number; baseY: number }[] = [];
 
   // District with character: a big city park (lawn, paths, pond, instanced forest) and a river waterfront (boardwalk, piers, boats).
   private buildParkAndWaterfront(): void {
@@ -908,16 +1018,34 @@ export class CityWorld {
 
     const rim = new THREE.Mesh(new THREE.CylinderGeometry(17, 17.6, 0.7, 36), new THREE.MeshStandardMaterial({ color: '#b8bfc9', roughness: 0.5 }));
     rim.position.set(pcx, 0.35, pcz);
+    rim.userData.solid = false;
+    for (let i = 0; i < 36; i++) { // a low wall all the way round, and water you wade in rather than walk on
+      const a = (i / 36) * Math.PI * 2;
+      this.solids.box(pcx + Math.cos(a) * 16.4, pcz + Math.sin(a) * 16.4, 1.5, 3.1, 0, 0.7, -a);
+    }
     this.scene.add(rim);
     const pond = new THREE.Mesh(
       new THREE.CylinderGeometry(15.6, 15.6, 0.3, 36),
       createWaterMaterial('#1c8ea0', this.waterNormal, 6)
     );
     pond.position.set(pcx, 0.62, pcz);
+    pond.userData.solid = false;
     this.scene.add(pond);
     const bridge = new THREE.Mesh(new THREE.BoxGeometry(34, 0.5, 4), new THREE.MeshStandardMaterial({ color: '#8b6a45', roughness: 0.7 }));
     bridge.position.set(pcx, 0.95, pcz);
     this.scene.add(bridge);
+    for (const s of [1, -1]) for (let i = 0; i < 2; i++) { // steps up onto it from the path
+      const st = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.8 - i * 0.36, 4), bridge.material);
+      st.position.set(pcx + s * (17.5 + i * 1.05), (0.8 - i * 0.36) / 2, pcz);
+      this.scene.add(st);
+    }
+    const bridgeRail = new THREE.MeshStandardMaterial({ color: '#6f5236', roughness: 0.75 });
+    for (const s of [1, -1]) {
+      const r = new THREE.Mesh(new THREE.BoxGeometry(34, 0.1, 0.1), bridgeRail);
+      r.position.set(pcx, 2.1, pcz + s * 1.9);
+      this.scene.add(r);
+      for (let i = 0; i <= 12; i++) { const q0 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.95, 0.1), bridgeRail); q0.position.set(pcx - 17 + i * (34 / 12), 1.62, pcz + s * 1.9); this.scene.add(q0); }
+    }
 
     const TREES = 130;
     const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.45, 0.6, 3.2, 6), new THREE.MeshStandardMaterial({ color: '#5a3b24', roughness: 0.9 }), TREES);
@@ -979,16 +1107,25 @@ export class CityWorld {
     board.receiveShadow = true;
     this.scene.add(board);
     const railMat = new THREE.MeshStandardMaterial({ color: '#cfd6e0', metalness: 0.6, roughness: 0.35 });
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(800, 0.14, 0.14), railMat);
-    rail.position.set(0, 1.5, 175.6);
-    this.scene.add(rail);
-    const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.1, 0.1, 1.5, 6), railMat, 100);
-    for (let i = 0; i < 100; i++) {
-      m4.compose(new THREE.Vector3(-396 + i * 8, 1.0, 175.6), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1));
-      posts.setMatrixAt(i, m4);
+    // The railing stops wherever you can walk out over the water: piers, the marina and the port
+    const gaps = [[-304.2, -295.8], [-144.2, -135.8], [35.8, 44.2], [68.3, 71.7], [95, 245], [285.8, 294.2]];
+    let from = -400;
+    const postAt: number[] = [];
+    for (const [a, b] of [...gaps, [400, 400]]) {
+      const len = a - from;
+      for (const y of [0.98, 1.5]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(len, 0.1, 0.1), railMat);
+        rail.position.set(from + len / 2, y, 175.6);
+        this.scene.add(rail);
+      }
+      const n = Math.max(1, Math.round(len / 4));
+      for (let i = 0; i <= n; i++) postAt.push(from + (len * i) / n);
+      from = b;
     }
+    const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.08, 1.05, 6), railMat, postAt.length);
+    postAt.forEach((x, i) => posts.setMatrixAt(i, m4.makeTranslation(x, 1.02, 175.6)));
     this.scene.add(posts);
-    for (const pxx of [-300, -140, 40, 150, 290]) {
+    for (const pxx of [-300, -140, 40, 290]) {
       const pier = new THREE.Mesh(new THREE.BoxGeometry(8, 0.5, 32), wood);
       pier.position.set(pxx, 0.25, 190);
       this.scene.add(pier);
@@ -1020,28 +1157,8 @@ export class CityWorld {
     );
     river.rotation.x = -Math.PI / 2;
     river.position.set(0, 0.04, 246);
+    river.userData.solid = false;
     this.scene.add(river);
-
-    const hullMat = new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.4 });
-    const accents = ['#ef4444', '#2563eb', '#f59e0b', '#10b981', '#a855f7', '#0ea5e9'];
-    for (let i = 0; i < 9; i++) {
-      const grp = new THREE.Group();
-      const big = i % 3 === 0;
-      const hull = new THREE.Mesh(new THREE.BoxGeometry(big ? 14 : 7, big ? 2.4 : 1.4, big ? 4.4 : 2.6), hullMat);
-      hull.position.y = 0.7;
-      grp.add(hull);
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(big ? 6 : 3, big ? 2.2 : 1.4, big ? 3.4 : 2), new THREE.MeshStandardMaterial({ color: accents[i % accents.length], roughness: 0.4 }));
-      cab.position.set(big ? -1 : -0.4, big ? 2.6 : 1.9, 0);
-      grp.add(cab);
-      const light = new THREE.Mesh(new THREE.SphereGeometry(0.28, 6, 6), lampMat);
-      light.position.set(big ? 7 : 3.5, 1.6, 0);
-      grp.add(light);
-      grp.position.set(-360 + i * 85 + rnd() * 30, 0.2, 215 + rnd() * 70);
-      const east = rnd() > 0.5;
-      grp.rotation.y = east ? 0 : Math.PI;
-      this.scene.add(grp);
-      this.boats.push({ group: grp, speed: (east ? 1 : -1) * (3 + rnd() * 3), phase: rnd() * 6, baseY: 0.2 });
-    }
   }
 
   // Outer districts with their own character: Stadium (north-east), Industrial yard (north-west), Beach (south-east).
@@ -1590,6 +1707,20 @@ export class CityWorld {
     return this.stamina;
   }
 
+  /** Police id of the car you left nearby. */
+  public nearCarRide(): string {
+    const v = [this.taken, this.ownCar].find((q) => q && Math.hypot(q.pos.x - this.playerPos.x, q.pos.z - this.playerPos.z) < 60);
+    return v ? `car${v.id}` : '';
+  }
+
+  /** New number plates for whichever car you left nearby. Returns what it looks like, or null if none is close. */
+  public replate(doIt: boolean): string | null {
+    const near = [this.taken, this.ownCar].find((v) => v && v.hp > 0 && Math.hypot(v.pos.x - this.playerPos.x, v.pos.z - this.playerPos.z) < 60);
+    if (!near) return null;
+    if (doIt) near.id = ++this.carIds;
+    return near.look;
+  }
+
   public inTakenCar(): boolean {
     return this.isDriving && !this.cur.own;
   }
@@ -1604,12 +1735,14 @@ export class CityWorld {
     }
   }
 
+  private carIds = 0;
   private makeTaken(at: { x: number; z: number; ry: number; color: string }, suv: boolean, sports: boolean, name: string, target = false): Vehicle {
     const group = this.createSculptedCar(at.color, sports, suv);
     group.position.set(at.x, 0.02, at.z);
     group.rotation.y = at.ry;
     this.scene.add(group);
-    return { group, pos: new THREE.Vector3(at.x, 0.02, at.z), yaw: at.ry, hp: 100, own: false, name, target, fuel: 30 + Math.random() * 65 };
+    const look = target ? 'marked car' : `${paintName(at.color)} ${suv ? 'SUV' : 'sedan'}`;
+    return { id: ++this.carIds, look, group, pos: new THREE.Vector3(at.x, 0.02, at.z), yaw: at.ry, hp: 100, own: false, name, target, fuel: 30 + Math.random() * 65 };
   }
 
   private useVehicle(v: Vehicle): void {
@@ -1664,13 +1797,16 @@ export class CityWorld {
         const v = this.isDriving ? this.heroCarPos : this.interiorId ? this.outside : this.playerPos;
         return {
           x: v.x, y: v.y, z: v.z, yaw: this.isDriving ? this.heroCarYaw : this.playerYaw, driving: this.isDriving, speed: this.isDriving ? this.heroCarSpeed : 0,
+          ride: this.isDriving ? `car${this.cur.id}` : this.port?.mode === 'helm' ? 'boat' : this.air?.flying ? 'plane' : 'foot',
+          rideName: this.isDriving ? this.cur.look : this.port?.mode === 'helm' ? 'boat' : this.air?.flying ? 'light aircraft' : 'on foot',
           inCar: this.isDriving ? (this.cur.target ? 'target' : this.cur.own ? 'own' : 'taken') : '',
-          indoors: this.interiorId ? (this.interiorId.startsWith('home:') || this.interiorId === 'underworld' ? 'home' : 'indoors') : 'none',
+          indoors: this.interiorId ? (this.interiorId.startsWith('home:') || this.interiorId === 'underworld' ? 'home' : 'indoors') : this.air?.up && this.playerPos.y > 25 ? 'indoors' : 'none', // up there, nobody can lay a hand on you
         };
       },
       camera: () => { this.camera.getWorldDirection(look); return { x: this.camera.position.x, z: this.camera.position.z, dx: look.x, dz: look.z }; },
       lineClear: (ax, az, bx, bz, y) => this.clearView(new THREE.Vector3(ax, y, az), bx, y, bz, 0.05) >= 1,
-      blocked: (x, z, r) => this.collidesAt(x, 0.3, z, r),
+      blocked: (x, z, r) => { const y = this.solids.floorAt(x, z, 0.1); return y === null || this.collidesAt(x, Math.max(0.1, y), z, r); },
+      ground: (x, z) => this.standY(x, z),
       gait: (h, sw) => this.applyGait(h.leftArm, h.rightArm, h.leftLeg, h.rightLeg, sw),
       police: () => this.makePoliceModel(),
       key: (c) => this.keys.has(c),
@@ -1697,7 +1833,7 @@ export class CityWorld {
       },
       slowPlayer: (sec) => { this.slowT = sec; },
       shoveCar: (dx, dz, hard) => {
-        if (!this.collidesAt(this.heroCarPos.x + dx, 0.02, this.heroCarPos.z + dz, 1.2)) { this.heroCarPos.x += dx; this.heroCarPos.z += dz; }
+        if (!this.collidesAt(this.heroCarPos.x + dx, this.heroCarPos.y, this.heroCarPos.z + dz, 1.2)) { this.heroCarPos.x += dx; this.heroCarPos.z += dz; }
         if (hard) {
           const kmh = Math.abs(this.heroCarSpeed) * 3.8;
           if (kmh > 30 && this.impactCooldown <= 0) {
@@ -1709,6 +1845,7 @@ export class CityWorld {
       },
       night: () => WORLD_FX.uNight.value,
       quiet: () => this.guns.ammo.quiet(),
+      armed: () => !!this.guns.gun && !this.isDriving,
       wallAt: (o, d, max) => this.clearView(o, o.x + d.x * max, o.y + d.y * max, o.z + d.z * max, 0, 0.05) * max,
       crowdRay: (o, d, min, max) => {
         const flat = d.x * d.x + d.z * d.z || 1e-6;
@@ -1776,7 +1913,7 @@ export class CityWorld {
 
   public selectWeapon(id: 'sidewinder' | 'longhorn' | 'hornet' | null): void {
     if (this.frozen || this.cine) return;
-    if (id && (this.interiorId || this.isDriving)) return;
+    if (id && (this.interiorId || this.isDriving || this.port.mode !== 'ashore' || this.air.flying)) return;
     if (id && this.guns.gun?.id === id) id = null; // same key again puts it away
     this.guns.equip(id);
     if (!id && !this.mouseLook) this.unlockPointer();
@@ -1785,7 +1922,7 @@ export class CityWorld {
 
   /** Gun out, on foot, outdoors and in control. */
   private armedNow(): boolean {
-    return !!this.guns.gun && !this.isDriving && !this.interiorId && !this.frozen && !this.cine && this.activeShotIdx < 0;
+    return !!this.guns.gun && this.port.mode === 'ashore' && !this.air.flying && !this.isDriving && !this.interiorId && !this.frozen && !this.cine && this.activeShotIdx < 0;
   }
 
   public get locked(): boolean {
@@ -1839,7 +1976,7 @@ export class CityWorld {
   /** The pump you are parked at, if any. */
   public fuelStop(): Stop | null {
     if (!this.isDriving || Math.abs(this.heroCarSpeed) > 3) return null;
-    return FUEL.find((f) => Math.abs(f.x - this.heroCarPos.x) < 8 && Math.abs(f.z - this.heroCarPos.z) < 4.6) ?? null;
+    return FUEL.find((f) => Math.abs(f.x - this.heroCarPos.x) < 8 && Math.abs(f.z - this.heroCarPos.z) < 4.6) ?? (this.out.pump(this.heroCarPos.x, this.heroCarPos.z) ? { ...FUEL[0], x: this.heroCarPos.x, z: this.heroCarPos.z } : null);
   }
   public pump(dt: number): number {
     const add = Math.min(100 - this.cur.fuel, dt * 16);
@@ -1926,6 +2063,8 @@ export class CityWorld {
   /** Fade into a set, put the player on their mark, then call back when the room is showing. */
   public enterStage(kind: 'interview' | 'court' | 'debate', title: string, then: () => void): void {
     this.cine = null;
+    this.port.ashore();
+    this.air.abandon();
     this.stageBack = this.interiorId ? this.outside.clone().setY(0.32) : (this.isDriving ? this.heroCarPos : this.playerPos).clone().setY(0.32);
     if (kind !== 'debate') this.crime.reset('You were arrested');
     if (this.isDriving) this.haltCar(true);
@@ -2043,6 +2182,8 @@ export class CityWorld {
   /** Taken to the clinic after being beaten down. */
   public sendToClinic(): void {
     if (this.stage) return;
+    this.port.ashore();
+    this.air.abandon();
     this.cine = null;
     this.crime.reset('You were knocked out');
     if (this.isDriving) this.haltCar(true);
@@ -2092,9 +2233,11 @@ export class CityWorld {
 
   public teleportPlayer(x: number, z: number): void {
     if (this.stage) return;
+    this.port.ashore();
+    this.air.abandon();
     if (this.interiorId) this.leaveInterior(new THREE.Vector3(x, 0.32, z), 0);
     if (this.isDriving) this.toggleDriveCar();
-    this.playerPos.set(x, 0.32, z);
+    this.playerPos.set(x, Math.max(this.solids.floorAt(x, z, 0.6) ?? 0.32, (z > SHORE_Z ? this.solids.hill(x, z) : null) ?? -1), z);
     this.snapCam = true;
   }
 
@@ -2198,9 +2341,17 @@ export class CityWorld {
     if (!this.crashScene) return;
     const atCar = this.isDriving || this.playerPos.distanceTo(this.heroCarPos) < 25;
     const pos = (atCar ? this.heroCarPos : this.playerPos).clone();
-    pos.y = 0;
+    pos.y = this.solids.floorAt(pos.x, pos.z, pos.y) ?? pos.y;
+    this.crashAt.copy(pos);
     this.crashScene.start({ pos, yaw: atCar ? this.heroCarYaw : this.playerYaw, fire: opts.fire && atCar, injured: opts.injured });
   }
+
+  /** Still at the scene, on foot and able to talk? */
+  public nearCrash(): boolean {
+    const p = this.playerPos, at = this.crashAt;
+    return !this.air.flying && this.port.mode === 'ashore' && !this.interiorId && Math.hypot(p.x - at.x, p.z - at.z) < 40;
+  }
+  private crashAt = new THREE.Vector3();
 
   public isCrashSceneActive(): boolean {
     return !!this.crashScene?.active;
@@ -2403,17 +2554,168 @@ export class CityWorld {
       this.interiorLights.set(venueId, src);
     }
     for (const c of d.colliders) this.colliders.push(c);
+    this.solids.collect(d.group, new Set(d.npcs.map((n) => n.person.group))); // tables, stools, beds and shelves
     this.interiors.set(venueId, d);
     return d;
   }
 
+  // ---------- Afloat ----------
+  port!: Port;
+  shady!: Shady;
+  out!: Outlands;
+  air!: Flight;
+  /** Where the main story wants you next, if it is a place and not a person. */
+  public storySpot: { x: number; z: number; r: number; label: string } | null = null;
+  public onBoatBump: ((speed: number) => void) | null = null;
+  public onFerry: ((where: 'island' | 'city') => void) | null = null;
+
+  private putAshore(x: number, y: number, z: number): void {
+    this.playerPos.set(x, y, z);
+    this.playerVelY = 0;
+    this.grounded = false;
+    this.playerGroup.rotation.set(0, this.playerYaw, 0, 'YXZ');
+    this.snapCam = true;
+  }
+
+  public playerAt(): { x: number; z: number } { return this.isDriving ? this.heroCarPos : this.playerPos; }
+
+  public boatPrompt(): string | null {
+    if (this.port.mode === 'helm') return 'Press E — Leave the helm';
+    if (this.port.mode === 'ferry') return 'Press E — Skip the crossing';
+    return null;
+  }
+
+  /** Get on or off your boat. */
+  public useBoat(): 'on' | 'off' | null {
+    if (this.port.mode === 'ashore') {
+      if (!this.port.takeHelm()) return null;
+      this.guns.equip(null);
+      this.swimming = false; this.swimTilt = 0;
+      this.camYaw = this.port.mine!.yaw + Math.PI;
+      this.camPitch = 0.26;
+      this.snapCam = true;
+      return 'on';
+    }
+    const at = this.port.leave();
+    if (at) this.putAshore(at.x, at.y, at.z);
+    return 'off';
+  }
+
+  public takeFerry(from: 'city' | 'island'): void {
+    this.guns.equip(null);
+    this.port.sail(from);
+    this.camYaw = from === 'city' ? Math.PI * 0.85 : 0.4;
+    this.camPitch = 0.24;
+    this.snapCam = true;
+  }
+
+  /** Cast a line from where you stand (null winds it in). */
+  public setFishing(on: boolean): void {
+    if (!on) return this.port.setCast(null);
+    this.playerYaw = this.camYaw + Math.PI;
+    const p = this.playerPos;
+    this.port.setCast({ yaw: this.camYaw + Math.PI }, p.x, p.z);
+  }
+
+  /** At the wheel, or a passenger on the ferry: ride with the boat and look around freely. */
+  private boatFrame(dt: number): void {
+    const v = this.port.vessel!;
+    this.playerPos.copy(this.port.stand);
+    this.playerGroup.position.copy(this.port.stand);
+    this.playerGroup.quaternion.copy(this.port.standQ);
+    if (this.port.fishing) this.playerGroup.rotateY(this.camYaw + Math.PI - v.yaw);
+    this.playerGroup.visible = true;
+    this.playerYaw = v.yaw;
+    this.port.poseCrew({ group: this.playerGroup, leftArm: this.playerLA, rightArm: this.playerRA, leftLeg: this.playerLL, rightLeg: this.playerRL });
+    if (!this.isDragging && !this.port.fishing && Math.abs(v.v) > 2) { // drift back behind the boat
+      const to = v.yaw + Math.PI + (this.port.mode === 'ferry' ? -0.5 : 0), d = Math.atan2(Math.sin(to - this.camYaw), Math.cos(to - this.camYaw));
+      this.camYaw += d * Math.min(1, dt * 1.3);
+    }
+    const fov = 58 + Math.min(14, Math.abs(v.v) * 0.5);
+    this.camera.fov += (fov - this.camera.fov) * this.ease(0.08);
+    this.camera.updateProjectionMatrix();
+    const dist = this.port.fishing ? Math.min(8, this.port.camDist) : this.port.camDist * Math.max(0.6, Math.min(1.8, this.camDist / 6.5));
+    const t = new THREE.Vector3(v.x, this.port.stand.y + 1.3, v.z).lerp(new THREE.Vector3(this.port.stand.x, this.port.stand.y + 1.3, this.port.stand.z), 0.5);
+    const pitch = Math.max(0.03, this.camPitch);
+    const to = new THREE.Vector3(t.x + Math.sin(this.camYaw) * Math.cos(pitch) * dist, t.y + Math.sin(pitch) * dist, t.z + Math.cos(this.camYaw) * Math.cos(pitch) * dist);
+    to.lerpVectors(t, to, Math.max(0.35, this.clearView(t, to.x, to.y, to.z)));
+    to.y = Math.max(0.9, to.y);
+    this.camera.position.lerp(to, this.snapCam ? 1 : this.ease(0.3));
+    this.snapCam = false;
+    this.camera.lookAt(t);
+    if (this.shake > 0.001) { this.camera.rotateX((Math.random() - 0.5) * this.shake * 0.12); this.camera.rotateY((Math.random() - 0.5) * this.shake * 0.12); this.shake *= 1 - this.ease(0.14); }
+  }
+
+  /** A coach or a plane seat: fade out here, fade in there. */
+  public travel(title: string, x: number, z: number, done: () => void): void {
+    if (this.isDriving) this.toggleDriveCar();
+    this.startCine({ title, dur0: 1.5, dur1: 1.2, mid: () => { this.teleportPlayer(x, z); this.camYaw = Math.PI; this.placeCameraBehind(); done(); } });
+  }
+
+  /** Into or out of your aeroplane. */
+  public usePlane(): 'on' | 'off' | null {
+    if (!this.air.flying) {
+      if (!this.air.board()) return null;
+      this.guns.equip(null);
+      this.camYaw = this.air.mine!.f.yaw + Math.PI;
+      this.camPitch = 0.2;
+      this.snapCam = true;
+      return 'on';
+    }
+    const at = this.air.leave();
+    if (!at) return null;
+    this.putAshore(at.x, this.solids.floorAt(at.x, at.z, 1) ?? 0.05, at.z);
+    return 'off';
+  }
+
+  /** Thrown clear of a wreck, or left swimming beside it. */
+  public bailOut(): void {
+    const f = this.air.mine?.f, x = f?.x ?? this.playerPos.x, z = f?.z ?? this.playerPos.z;
+    this.air.abandon();
+    this.air.bring(null);
+    this.addShake(0.9);
+    this.putAshore(x, Math.max(this.solids.floorAt(x, z, 60) ?? -0.5, -0.5), z);
+  }
+
+  /** In the pilot's seat: the camera hangs behind and banks a little with you. */
+  private flightFrame(dt: number): void {
+    const f = this.air.mine!.f, p = this.air.spec;
+    this.playerPos.set(f.x, f.y, f.z);
+    this.playerGroup.position.copy(this.playerPos);
+    this.playerGroup.visible = false;
+    this.playerYaw = f.yaw;
+    if (!this.isDragging) {
+      const to = f.yaw + Math.PI, d = Math.atan2(Math.sin(to - this.camYaw), Math.cos(to - this.camYaw));
+      this.camYaw += d * Math.min(1, dt * (f.ground ? 2 : 2.8));
+      this.camPitch += (0.17 - f.pitch * 0.45 - this.camPitch) * Math.min(1, dt * 1.6);
+    }
+    this.camera.fov += (58 + Math.min(16, f.v * 0.14) - this.camera.fov) * this.ease(0.08);
+    this.camera.updateProjectionMatrix();
+    const dist = (p.length * 1.25 + 4) * Math.max(0.6, Math.min(2.2, this.camDist / 6.5)), pitch = Math.max(-0.5, Math.min(1.3, this.camPitch));
+    const t = new THREE.Vector3(f.x, f.y + p.length * 0.16, f.z);
+    const to = new THREE.Vector3(t.x + Math.sin(this.camYaw) * Math.cos(pitch) * dist, t.y + Math.sin(pitch) * dist, t.z + Math.cos(this.camYaw) * Math.cos(pitch) * dist);
+    to.y = Math.max(to.y, (this.solids.floorAt(to.x, to.z, to.y) ?? 0) + 0.8);
+    this.camera.position.copy(to);
+    this.snapCam = false;
+    this.camera.lookAt(t);
+    this.camera.rotateZ(f.roll * 0.22);
+    if (f.stalled && !f.ground) this.shake = Math.max(this.shake, 0.12);
+    if (this.shake > 0.001) { this.camera.rotateX((Math.random() - 0.5) * this.shake * 0.12); this.camera.rotateY((Math.random() - 0.5) * this.shake * 0.12); this.shake *= 1 - this.ease(0.14); }
+  }
+
+  /** The player can see this: are they in the water? */
+  public isSwimming(): boolean { return this.swimming; }
+
   private walkBounds(): { minX: number; maxX: number; minZ: number; maxZ: number } {
     const d = this.interiorId ? this.interiors.get(this.interiorId) : null;
     if (d) return this.jailed && d.cell ? d.cell : d.bounds;
-    return { minX: WORLD_BOUNDS.minX, maxX: WORLD_BOUNDS.maxX, minZ: WORLD_BOUNDS.minZ, maxZ: WORLD_BOUNDS.maxZ };
+    const out = this.playerPos.z < LAND_Z; // open country is wider than the city
+    return { minX: out ? FAR.minX : WORLD_BOUNDS.minX, maxX: out ? FAR.maxX : WORLD_BOUNDS.maxX, minZ: FAR.minZ, maxZ: WALK_MAX_Z };
   }
 
   private activateInterior(venueId: string, spawn?: THREE.Vector3): void {
+    this.port.ashore();
+    this.air.abandon();
     const d = this.getInterior(venueId);
     if (!d) return;
     for (const o of this.interiors.values()) o.group.visible = o === d;
@@ -2603,6 +2905,8 @@ export class CityWorld {
   /** Fade out, appear in the police cell. */
   public sendToJail(): void {
     if (this.cine) return;
+    this.port.ashore();
+    this.air.abandon();
     this.crime.reset('You were arrested');
     if (this.isDriving) {
       this.isDriving = false;
@@ -3488,10 +3792,11 @@ export class CityWorld {
     this.heroCarGroup.position.copy(this.heroCarPos);
     this.heroCarGroup.rotation.y = this.heroCarYaw;
     this.scene.add(this.heroCarGroup);
-    this.ownCar = this.cur = { group: this.heroCarGroup, pos: this.heroCarPos, yaw: this.heroCarYaw, hp: 100, own: true, name: 'AVERON GT', target: false, fuel: 100 };
+    this.ownCar = this.cur = { id: 0, look: 'AVERON GT', group: this.heroCarGroup, pos: this.heroCarPos, yaw: this.heroCarYaw, hp: 100, own: true, name: 'AVERON GT', target: false, fuel: 100 };
     this.setupCrime();
     this.buildUndercroftDoor();
     this.services = new CityServices(this.scene, this.street, this.colliders, this.lights.sources);
+    for (const o of this.services.statics) this.solids.collect(o, new Set());
     batchStatic(this.scene, new Set(), new Set(this.windowMaterials), 170, this.services.statics);
     this.services.onBurst = () => playSfx('firework');
 
@@ -3670,8 +3975,33 @@ export class CityWorld {
     if (this.isDriving) {
       return { id: 'car', label: `Press E — Exit ${this.cur.own ? 'AVERON GT Supercar' : 'vehicle'}` };
     }
+    {
+      const q = this.storySpot;
+      if (q && Math.hypot(this.playerPos.x - q.x, this.playerPos.z - q.z) < q.r && this.port.mode !== 'ferry') return { id: 'story', label: `Press E — ${q.label}` };
+      const b = this.boatPrompt();
+      if (b) return { id: 'boat', label: b };
+      const f = this.air.mine?.f;
+      if (this.air.flying) return f && f.ground && f.v < 2 ? { id: 'plane', label: 'Press E — Climb out' } : null;
+    }
+    {
+      const who = this.crime.wanted.stars ? null : this.shady.person(this.playerPos.x, this.playerPos.z);
+      if (who) return { id: 'shady', label: `Press E — Talk to ${who.role === 'lurker' ? `the ${who.name.toLowerCase()}` : who.name}`, target: who.id };
+    }
+    if (this.playerPos.z < LAND_Z) {
+      const p = this.playerPos, who = this.out.person(p.x, p.z), t = this.out.stray;
+      if (who) return { id: 'far_talk', label: `Press E — Talk to ${who.name}`, target: who.id };
+      if (this.air.near(p.x, p.z, p.y)) return { id: 'plane', label: `Press E — Fly the ${this.air.spec.name}` };
+      if (!t.taken && Math.hypot(t.x - p.x, t.z - p.z) < 5.5) return { id: 'stray', label: 'Press E — Steal this aeroplane' };
+    }
     const reach = this.carInReach();
     if (reach && reach.kind !== 'parked') return { id: 'car', label: reach.label };
+    if (this.playerPos.z > 150) {
+      const p = this.playerPos;
+      if (this.port.nearMine(p.x, p.z)) return { id: 'boat', label: `Press E — ${this.swimming ? 'Climb aboard' : 'Take the helm'}` };
+      const who = this.port.person(p.x, p.z), s = this.port.spot(p.x, p.z);
+      if (who) return { id: 'port_talk', label: `Press E — Talk to ${PORT_NAMES[who.spec.id]}`, target: who.spec.id };
+      if (s) return { id: s.id.startsWith('fish') ? 'port_fish' : 'port_spot', label: s.label, target: s.id };
+    }
     for (const vz of this.venueZones) {
       if (Math.hypot(this.playerPos.x - vz.pos.x, this.playerPos.z - vz.pos.z) < vz.radius) {
         return { id: 'venue', label: vz.label, venueId: vz.venueId };
@@ -3701,14 +4031,22 @@ export class CityWorld {
   }
 
   public toggleDriveCar(): boolean {
+    if (this.port.mode !== 'ashore' || this.air.flying) return false;
     if (this.isDriving) {
       this.isDriving = false;
       this.heroCarSpeed = 0;
-      this.playerPos.set(
-        this.heroCarPos.x + Math.cos(this.heroCarYaw) * 2.8,
-        0.32,
-        this.heroCarPos.z - Math.sin(this.heroCarYaw) * 2.8
-      );
+      { // step out of whichever side is clear
+        const cx = Math.cos(this.heroCarYaw), cz = -Math.sin(this.heroCarYaw), sx = Math.sin(this.heroCarYaw), sz = Math.cos(this.heroCarYaw);
+        let at = [this.heroCarPos.x + cx * 1.9, this.heroCarPos.z + cz * 1.9];
+        for (const [a, b] of [[1.75, 0], [-1.75, 0], [1.75, -2], [-1.75, -2], [0, -3.2], [0, 3.2]]) {
+          const x = this.heroCarPos.x + cx * a + sx * b, z = this.heroCarPos.z + cz * a + sz * b;
+          if (this.collidesAt(x, this.heroCarPos.y, z) || this.solids.floorAt(x, z, this.heroCarPos.y) === null || this.street.carContact(x, z, 0.3)) continue;
+          at = [x, z];
+          break;
+        }
+        this.playerPos.set(at[0], this.standY(at[0], at[1], this.heroCarPos.y), at[1]);
+        this.playerVelY = 0;
+      }
       this.playerGroup.visible = true;
       return false;
     }
@@ -3738,7 +4076,6 @@ export class CityWorld {
       this.taken = v;
       this.useVehicle(v);
       if (reach.kind !== 'parked') this.crime.ejectDriver(v.pos.x - Math.cos(v.yaw) * 1.9, v.pos.z + Math.sin(v.yaw) * 1.9);
-      this.crime.wanted.disguise(); // a car they are not looking for
       this.crime.commit(reach.kind === 'parked' ? 'theft' : 'carjack');
       playSfx('door');
     }
@@ -3761,6 +4098,13 @@ export class CityWorld {
       fuel: this.cur.fuel,
       carName: this.cur.own ? 'GT' : this.cur.target ? 'MARKED CAR' : 'STOLEN',
       driving: this.isDriving,
+      afloat: this.port.mode === 'ashore' ? null : this.port.mode,
+      boatX: this.port.mine?.x,
+      boatZ: this.port.mine?.z,
+      knots: Math.round(Math.abs(this.port.vessel?.v ?? 0) * 1.94),
+      flying: this.air.flying,
+      planeX: this.air.mine?.f.x,
+      planeZ: this.air.mine?.f.z,
       speedKmh: Math.round(Math.abs(this.heroCarSpeed) * 3.8),
       objX: this.objective?.x,
       objZ: this.objective?.z,
@@ -3800,14 +4144,22 @@ export class CityWorld {
   public updateLightingForClockTime(clockTime: number): void {
     const t = ((clockTime % 24) + 24) % 24;
     const st = timeOfDay(t);
-    // Centre the shadow map just ahead of the camera and snap it to texels so edges do not crawl
+    // The wide shadow only moves in big steps, so building shadows stay put instead of crawling as you walk
     const look = this.camera.getWorldDirection(new THREE.Vector3());
-    const texel = 250 / this.sunLight.shadow.mapSize.x;
-    const fx = Math.round((this.focusX + look.x * 55) / texel) * texel;
-    const fz = Math.round((this.focusZ + look.z * 55) / texel) * texel;
-    this.sunLight.target.position.set(fx, 0, fz);
-    this.sunLight.position.set(fx + st.lightDir.x * 380, st.lightDir.y * 380, fz + st.lightDir.z * 380);
+    const wx = this.focusX + look.x * 45, wz = this.focusZ + look.z * 45;
+    if (Math.abs(wx - this.shadowX) > 14 || Math.abs(wz - this.shadowZ) > 14) {
+      this.shadowX = Math.round(wx); this.shadowZ = Math.round(wz);
+      this.shadowTick = 0;
+    }
+    this.sunLight.target.position.set(this.shadowX, 0, this.shadowZ);
+    this.sunLight.position.set(this.shadowX + st.lightDir.x * 380, st.lightDir.y * 380, this.shadowZ + st.lightDir.z * 380);
     this.sunLight.target.updateMatrixWorld();
+    {
+      const nx = this.focusX + look.x * 5, nz = this.focusZ + look.z * 5;
+      this.sunNear.target.position.set(nx, 0, nz);
+      this.sunNear.position.set(nx + st.lightDir.x * 360, st.lightDir.y * 360, nz + st.lightDir.z * 360);
+      this.sunNear.target.updateMatrixWorld();
+    }
     this.skyDome.position.copy(this.camera.position);
     applySky(this.skyMat, st);
     this.skyMat.uniforms.uTime.value = this.simTime;
@@ -3849,15 +4201,95 @@ export class CityWorld {
 
   }
 
-  private collidesAt(x: number, y: number, z: number, halfW = 0.55): boolean {
+  private swimTilt = 0;
+
+  /** Feet on the ground: walk up kerbs and steps, drop off edges, jump, and swim once there is no ground. */
+  private settle(dt: number, moving: boolean): void {
+    const p = this.playerPos;
+    const jump = this.keys.has('Space') && !this.impLocked && !this.frozen;
+    let floor: number | null = 0.02;
+    if (!this.interiorId) {
+      // The highest thing under any part of the feet counts, so you do not slip into a gap or wobble on an edge
+      const reach = this.swimming ? 0.7 - p.y : this.grounded ? STEP : 0.25;
+      floor = null;
+      for (const [ox, oz] of FEET) {
+        const f = this.solids.floorAt(p.x + ox, p.z + oz, p.y, reach);
+        if (f !== null && (floor === null || f > floor)) floor = f;
+      }
+    }
+    if (!this.interiorId && p.z > SHORE_Z) { // never stuck underneath a hill
+      const hill = this.solids.hill(p.x, p.z);
+      if (hill !== null && hill > p.y + 1.1 && hill > 0) { p.y = floor = hill; this.playerVelY = 0; }
+    }
+    if (floor === null && p.y < 0.3) { // in the water
+      if (!this.swimming) { this.swimming = true; playSfx('splash'); this.onSplash?.(p.x, p.z); }
+      this.grounded = false;
+      this.playerVelY = 0;
+      const bob = Math.sin(this.simTime * 1.9) * 0.05;
+      this.swimTilt += ((moving ? 1.22 : 0.12) - this.swimTilt) * this.ease(0.08);
+      p.y += (SWIM_Y + this.swimTilt * 0.86 + bob - p.y) * this.ease(0.12);
+      const t = this.simTime * (moving ? 5.2 : 2.4);
+      if (moving) { // front crawl
+        this.playerLA.rotation.x = -1.6 + Math.sin(t) * 1.5; this.playerRA.rotation.x = -1.6 - Math.sin(t) * 1.5;
+        this.playerLL.rotation.x = Math.sin(t * 2) * 0.28; this.playerRL.rotation.x = -Math.sin(t * 2) * 0.28;
+      } else { // treading water
+        this.playerLA.rotation.x = -0.5 + Math.sin(t) * 0.3; this.playerRA.rotation.x = -0.5 - Math.sin(t) * 0.3;
+        this.playerLL.rotation.x = Math.sin(t * 1.4) * 0.35; this.playerRL.rotation.x = -Math.sin(t * 1.4) * 0.35;
+      }
+      return;
+    }
+    const ground = floor ?? EARTH;
+    if (this.swimming) { // hauled out onto the dock
+      this.swimming = false;
+      this.swimTilt = 0;
+      p.y = ground;
+      this.grounded = true;
+      playSfx('splash');
+    }
+    if (jump && this.grounded) { this.playerVelY = 9.2; this.grounded = false; }
+    const drop = p.y - ground;
+    if (this.grounded && drop < STEP) { // small steps up and down are smoothed, not snapped
+      this.playerVelY = 0;
+      p.y += (ground - p.y) * this.ease(Math.abs(drop) < 0.02 ? 1 : 0.34);
+      return;
+    }
+    this.playerVelY -= 24 * dt;
+    p.y += this.playerVelY * dt;
+    this.grounded = p.y <= ground;
+    if (this.grounded) { p.y = ground; this.playerVelY = 0; }
+  }
+  /** Somebody went into the sea. */
+  public onSplash: ((x: number, z: number) => void) | null = null;
+
+  /** Is something solid in the way here? Half-widths over 1 m mean a vehicle. */
+  private collidesAt(x: number, y: number, z: number, halfW = 0.36): boolean {
+    const car = halfW > 1;
+    if (this.solids.blocked(x, z, y, car ? halfW * 0.95 : x > 1700 ? 0.24 : Math.min(halfW, 0.34), car ? 1.4 : 1.7, x > 1700 ? 0.3 : STEP)) return true;
     const box = new THREE.Box3(
-      new THREE.Vector3(x - halfW, y + 0.15, z - halfW),
-      new THREE.Vector3(x + halfW, y + 2.2, z + halfW)
+      new THREE.Vector3(x - halfW, y + 0.45, z - halfW),
+      new THREE.Vector3(x + halfW, y + 1.75, z + halfW)
     );
     for (const c of this.colliders) {
-      if (box.intersectsBox(c)) return true;
+      if (box.intersectsBox(c) && !COARSE.has(c)) return true;
     }
     return false;
+  }
+
+  /** Height to stand at here, for people who are not the player. */
+  private standY(x: number, z: number, from = 0.2): number {
+    return this.solids.floorAt(x, z, from) ?? EARTH;
+  }
+
+  /** Nobody walks through anybody: how far to step aside for the person at (px, pz). */
+  private personContact(x: number, z: number): { x: number; z: number } | null {
+    let ox = 0, oz = 0;
+    const add = (px: number, pz: number): void => {
+      const dx = x - px, dz = z - pz, d = Math.hypot(dx, dz);
+      if (d < 0.62 && d > 1e-3) { ox += (dx / d) * (0.62 - d); oz += (dz / d) * (0.62 - d); }
+    };
+    this.street.eachPerson(add);
+    for (const w of this.walkers) if (!w.away) add(w.group.position.x, w.group.position.z);
+    return ox || oz ? { x: ox, z: oz } : null;
   }
 
   public update(dt: number, clockTime: number): void {
@@ -3878,6 +4310,11 @@ export class CityWorld {
     this.traffic.obstacle.x = this.isDriving || !this.interiorId ? this.focusX : 1e6;
     this.traffic.obstacle.z = this.focusZ;
     if (!this.cine && !this.frozen && !this.intro) this.crime.update(clampedDt);
+    this.shady.update(clampedDt, this.camera.position, this.playerPos.x, this.playerPos.z, ((clockTime % 24) + 24) % 24, WORLD_FX.uNight.value, this.crime.wanted.stars > 0);
+    this.port.update(clampedDt, this.camera.position, this.playerPos.x, this.playerPos.z, WORLD_FX.uNight.value, this.weatherLevel, this.frozen || this.impLocked || !!this.cine);
+    this.out.update(clampedDt, this.camera.position, this.focusX, this.focusZ, WORLD_FX.uNight.value, (h, sw) => this.applyGait(h.leftArm, h.rightArm, h.leftLeg, h.rightLeg, sw));
+    this.air.update(clampedDt, this.camera.position, this.weatherLevel, this.frozen || this.impLocked || !!this.cine);
+    if (this.air.up) (this.scene.fog as THREE.FogExp2).density *= 1 - 0.5 * Math.min(1, this.playerPos.y / 160); // clearer air up high
     this.updateRobbery(clampedDt);
     this.updateGuns(clampedDt);
     this.services.facing = this.camYaw + Math.PI;
@@ -3910,6 +4347,10 @@ export class CityWorld {
         this.updateCine(clampedDt);
       } else if (this.stage) {
         this.stageCam();
+      } else if (this.port.mode !== 'ashore') {
+        this.boatFrame(clampedDt);
+      } else if (this.air.flying) {
+        this.flightFrame(clampedDt);
       } else if (this.isDriving) {
         // Arcade-smooth supercar driving physics!
         const lockedDrive = this.impLocked || this.frozen || this.carWrecked ? 0 : 1;
@@ -3943,16 +4384,20 @@ export class CityWorld {
         this.carSlip *= Math.pow(this.keys.has('Space') ? 0.22 : 0.012 + this.weatherLevel * 0.06, clampedDt);
         const dx = (Math.sin(this.heroCarYaw) * this.heroCarSpeed + Math.cos(this.heroCarYaw) * this.carSlip) * clampedDt;
         const dz = (Math.cos(this.heroCarYaw) * this.heroCarSpeed - Math.sin(this.heroCarYaw) * this.carSlip) * clampedDt;
-        const nx = Math.max(WORLD_BOUNDS.minX + 5, Math.min(WORLD_BOUNDS.maxX - 5, this.heroCarPos.x + dx));
-        const nz = Math.max(WORLD_BOUNDS.minZ + 5, Math.min(WORLD_BOUNDS.maxZ - 5, this.heroCarPos.z + dz));
+        const wide = this.heroCarPos.z < LAND_Z ? FAR : WORLD_BOUNDS;
+        const nx = Math.max(wide.minX + 5, Math.min(wide.maxX - 5, this.heroCarPos.x + dx));
+        const nz = Math.max(FAR.minZ + 5, Math.min(WALK_MAX_Z, this.heroCarPos.z + dz));
         const spd0 = Math.abs(this.heroCarSpeed);
         let hit = false;
-        if (!this.collidesAt(nx, 0.02, this.heroCarPos.z, 1.35)) this.heroCarPos.x = nx;
+        const cy = this.heroCarPos.y;
+        const drivable = (x: number, z: number): boolean => !this.collidesAt(x, cy, z, 1.35) && this.solids.floorAt(x, z, cy) !== null;
+        const wedged = !drivable(this.heroCarPos.x, this.heroCarPos.z);
+        if (wedged || drivable(nx, this.heroCarPos.z)) this.heroCarPos.x = nx;
         else {
           this.heroCarSpeed *= -0.2;
           hit = true;
         }
-        if (!this.collidesAt(this.heroCarPos.x, 0.02, nz, 1.35)) this.heroCarPos.z = nz;
+        if (wedged || drivable(this.heroCarPos.x, nz)) this.heroCarPos.z = nz;
         else {
           this.heroCarSpeed *= -0.2;
           hit = true;
@@ -3966,7 +4411,7 @@ export class CityWorld {
             const t = c ? null : this.traffic.near(cx, cz, 2.5) ?? (() => { for (const k of this.cars) if (k.y < 1 && Math.hypot(k.posX - cx, k.fixedZ - cz) < 2.5) return { x: k.posX, z: k.fixedZ }; return null; })();
             if (t) { const ex = cx - t.x, ez = cz - t.z, d = Math.hypot(ex, ez) || 0.01; c = { x: ex / d, z: ez / d, depth: 2.5 - d }; }
             if (!c) continue;
-            if (!this.collidesAt(this.heroCarPos.x + c.x * c.depth, 0.02, this.heroCarPos.z + c.z * c.depth, 1.2)) {
+            if (!this.collidesAt(this.heroCarPos.x + c.x * c.depth, cy, this.heroCarPos.z + c.z * c.depth, 1.2)) {
               this.heroCarPos.x += c.x * c.depth;
               this.heroCarPos.z += c.z * c.depth;
             }
@@ -3983,8 +4428,13 @@ export class CityWorld {
           this.impactCooldown = 1.5;
         }
 
+        // Ride on whatever is under the wheels: road, kerb or quay
+        const under = (o: number): number => this.solids.floorAt(this.heroCarPos.x + Math.sin(this.heroCarYaw) * o, this.heroCarPos.z + Math.cos(this.heroCarYaw) * o, cy) ?? cy;
+        const yF = under(1.35), yB = under(-1.35);
+        this.heroCarPos.y += (Math.max((yF + yB) / 2, under(0)) - 0.03 - this.heroCarPos.y) * this.ease(0.28);
+        this.carPitch += (Math.atan2(yB - yF, 2.7) - this.carPitch) * this.ease(0.25);
         this.heroCarGroup.position.copy(this.heroCarPos);
-        this.heroCarGroup.rotation.set((throttle > 0 ? -1 : throttle < 0 ? 1 : 0) * 0.012, this.heroCarYaw, steer * Math.min(1, Math.abs(this.heroCarSpeed) / 24) * 0.045, 'YXZ');
+        this.heroCarGroup.rotation.set(this.carPitch + (throttle > 0 ? -1 : throttle < 0 ? 1 : 0) * 0.012, this.heroCarYaw, steer * Math.min(1, Math.abs(this.heroCarSpeed) / 24) * 0.045, 'YXZ');
         this.playerPos.copy(this.heroCarPos);
 
         // Dynamic chase camera with speed FOV kick!
@@ -4020,7 +4470,7 @@ export class CityWorld {
         if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveR += 1;
         if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveR -= 1;
         if ((moveF !== 0 || moveR !== 0) && this.impTipsy > 20) moveR += Math.sin(this.simTime * 2.3) * this.impTipsy * 0.012;
-        if (this.impLocked || this.frozen) {
+        if (this.impLocked || this.frozen || this.port.fishing) {
           moveF = 0;
           moveR = 0;
         }
@@ -4031,7 +4481,7 @@ export class CityWorld {
           moveF /= len;
           moveR /= len;
           const sprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && !this.winded;
-          const speed = (sprinting ? 9.6 : 5.8) * (this.slowT > 0 ? 0.22 : 1) * (this.crime.punchAnim > 0 || this.crime.blocking ? 0.35 : 1) * (this.guns.aiming ? 0.5 : 1);
+          const speed = (this.swimming ? (sprinting ? 3.6 : 2.5) : sprinting ? 9.6 : 5.8) * (this.slowT > 0 ? 0.22 : 1) * (this.crime.punchAnim > 0 || this.crime.blocking ? 0.35 : 1) * (this.guns.aiming ? 0.5 : 1);
           const fwdX = -Math.sin(this.camYaw);
           const fwdZ = -Math.cos(this.camYaw);
           const rightX = Math.cos(this.camYaw);
@@ -4041,17 +4491,20 @@ export class CityWorld {
           const dz = (fwdZ * moveF + rightZ * moveR) * speed * clampedDt;
 
           // If the player is already overlapping a collider (stuck), let them walk out freely
-          const stuck = this.collidesAt(this.playerPos.x, this.playerPos.y, this.playerPos.z);
+          const feet = this.swimming ? 0.1 : this.playerPos.y; // a swimmer can climb onto a dock, not through its side
+          const stuck = this.collidesAt(this.playerPos.x, feet, this.playerPos.z);
           const wb = this.walkBounds();
           const nextX = Math.max(wb.minX, Math.min(wb.maxX, this.playerPos.x + dx));
-          if (stuck || !this.collidesAt(nextX, this.playerPos.y, this.playerPos.z)) this.playerPos.x = nextX;
+          if (stuck || !this.collidesAt(nextX, feet, this.playerPos.z)) this.playerPos.x = nextX;
           const nextZ = Math.max(wb.minZ, Math.min(wb.maxZ, this.playerPos.z + dz));
-          if (stuck || !this.collidesAt(this.playerPos.x, this.playerPos.y, nextZ)) this.playerPos.z = nextZ;
+          if (stuck || !this.collidesAt(this.playerPos.x, feet, nextZ)) this.playerPos.z = nextZ;
           const solid = this.interiorId ? null : this.street.carContact(this.playerPos.x, this.playerPos.z, 0.25);
           if (solid && this.playerPos.y < 1) { // step around parked cars, palms and posts
             this.playerPos.x += solid.x * solid.depth;
             this.playerPos.z += solid.z * solid.depth;
           }
+          const body = this.interiorId ? null : this.personContact(this.playerPos.x, this.playerPos.z);
+          if (body && !this.collidesAt(this.playerPos.x + body.x, feet, this.playerPos.z + body.z)) { this.playerPos.x += body.x; this.playerPos.z += body.z; }
           if (this.crime.punchAnim <= 0) this.playerYaw = Math.atan2(dx, dz);
 
           // Animate player arms & legs smoothly!
@@ -4079,16 +4532,12 @@ export class CityWorld {
             else { this.playerRA.rotation.x *= 0.4; fist(this.playerRA, 0.8); }
           } else if (this.crime.blocking) { pose(me, 0, false); me.leftArm.rotation.x = me.rightArm.rotation.x = -1.25; }
           else if (this.crime.punchAnim > 0) pose(me, this.crime.punchAnim / 0.3, Math.floor(this.simTime * 2.6) % 2 === 0);
+          else if (this.port.fishing) { this.playerYaw = this.camYaw + Math.PI; pose(me, 0, false); me.leftArm.rotation.x = -0.75; me.rightArm.rotation.x = -0.85; for (const a of [me.leftArm, me.rightArm]) { const l = a.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x = -0.8; } }
         }
 
-        const groundY = this.playerPos.z > 13 || this.playerPos.z < -13 ? 0.32 : 0.02;
-        if (this.keys.has('Space') && this.playerPos.y <= groundY + 0.05) this.playerVelY = 9.2;
-        this.playerVelY -= 24 * clampedDt;
-        this.playerPos.y = Math.max(groundY, this.playerPos.y + this.playerVelY * clampedDt);
-        if (this.playerPos.y <= groundY) this.playerVelY = 0;
-
+        this.settle(clampedDt, isMoving);
         this.playerGroup.position.copy(this.playerPos);
-        this.playerGroup.rotation.y = this.playerYaw;
+        this.playerGroup.rotation.set(this.swimming ? this.swimTilt : 0, this.playerYaw, 0, 'YXZ');
         this.playerGroup.visible = true;
 
         this.thirdPersonCam(0.18);
@@ -4148,7 +4597,9 @@ export class CityWorld {
         }
         if (!waiting) w.pos.addScaledVector(dir, w.speed * mult * clampedDt);
         if (!w.group.visible) continue;
-        w.group.position.copy(w.pos);
+        w.side = sideStep(w.pos.x, w.pos.z, dir.x, dir.z, this.focusX, this.focusZ, w.side ?? 0, clampedDt);
+        w.group.position.set(w.pos.x + dir.z * w.side, 0, w.pos.z - dir.x * w.side);
+        w.group.position.y = this.standY(w.group.position.x, w.group.position.z, 0.32);
         w.group.rotation.y = Math.atan2(dir.x, dir.z);
         const swing = waiting ? 0 : Math.sin(this.simTime * 7 + w.phase) * 0.42;
         this.applyGait(w.leftArm, w.rightArm, w.leftLeg, w.rightLeg, swing);
@@ -4187,17 +4638,10 @@ export class CityWorld {
       this.waterTex.offset.x += clampedDt * 0.004;
       this.waterTex.offset.y += clampedDt * 0.0015;
     }
-    for (const bt of this.boats) {
-      bt.group.position.x += bt.speed * clampedDt;
-      if (bt.group.position.x > 400) bt.group.position.x = -400;
-      if (bt.group.position.x < -400) bt.group.position.x = 400;
-      bt.group.position.y = bt.baseY + Math.sin(this.simTime * 1.4 + bt.phase) * 0.12;
-      bt.group.rotation.z = Math.sin(this.simTime * 1.1 + bt.phase) * 0.025;
-    }
-
     this.lights.update(clampedDt, this.interiorId ? this.playerPos : this.camera.position, WORLD_FX.uNight.value, this.interiorId ? this.interiorLights.get(this.interiorId) ?? [] : null);
-    this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = !this.interiorId && this.shadowTick++ % (this.quality === 'High' ? 2 : 3) === 0;
+    // The sharp shadow by the player is redrawn every frame; the wide one now and then
+    this.sunNear.shadow.autoUpdate = !this.interiorId;
+    this.sunLight.shadow.needsUpdate = !this.interiorId && this.shadowTick++ % 5 === 0;
     if (this.quality === 'High' && this.composer) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
   }

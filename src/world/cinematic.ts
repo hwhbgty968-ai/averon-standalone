@@ -10,7 +10,7 @@ export const WORLD_FX = {
   uHour: { value: 12 },
 };
 
-const NOISE = `
+export const NOISE = `
 float cfH(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * .1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float cfN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
   return mix(mix(cfH(i), cfH(i+vec2(1,0)), f.x), mix(cfH(i+vec2(0,1)), cfH(i+vec2(1,1)), f.x), f.y); }
@@ -326,4 +326,34 @@ export function addWindowScatter(m: THREE.MeshStandardMaterial, cols: number, ro
           float on = step(.62 - fl * .22, k); float tint = cfH(id * 1.7 + b);
           totalEmissiveRadiance *= on * (.35 + .9 * fract(k * 37.)) * mix(vec3(1.,.72,.42), vec3(.72,.86,1.), step(.72, tint)); }`);
   };
+}
+
+/**
+ * Two sun shadows instead of one: a wide one for the city, and a small, very sharp one that follows the player and is
+ * redrawn every single frame, so nobody drags a blocky, late shadow behind them. The second light adds no light itself.
+ */
+export function installNearShadow(): void {
+  const src = THREE.ShaderChunk.lights_fragment_begin;
+  if (src.includes('nearK')) return;
+  const from = src.indexOf('#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )');
+  const call = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+  const to = src.indexOf(call, from) + call.length;
+  if (from < 0 || to < call.length) return;
+  const one = (k: string): string => `getShadow( directionalShadowMap[ ${k} ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ ${k} ] )`;
+  THREE.ShaderChunk.lights_fragment_begin = src.slice(0, from) + `#if UNROLLED_LOOP_INDEX == 0
+		#if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1
+		if ( directLight.visible && receiveShadow ) {
+			vec2 nearD = abs( vDirectionalShadowCoord[ 1 ].xy - 0.5 );
+			float nearK = 1. - smoothstep( .4, .49, max( nearD.x, nearD.y ) );
+			float shade = 1.;
+			if ( nearK < 1. ) { directionalLightShadow = directionalLightShadows[ 0 ]; shade = ${one('0')}; }
+			if ( nearK > 0. ) { directionalLightShadow = directionalLightShadows[ 1 ]; shade = mix( shade, ${one('1')}, nearK ); }
+			directLight.color *= shade;
+		}
+		#elif defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+		directionalLightShadow = directionalLightShadows[ i ];
+		directLight.color *= ( directLight.visible && receiveShadow ) ? ${one('i')} : 1.0;
+		#endif
+		${call}
+		#endif` + src.slice(to);
 }

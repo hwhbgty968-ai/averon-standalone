@@ -26,6 +26,10 @@ import {
 import { computeMetrics, getUpgradeCost } from './economy';
 import { playSfx } from './audio';
 import { WORKSITES, HUSTLE_ROUTES, incomeTax, type JobLegSpec } from './jobs';
+import { BOATS, FERRY_FARE, FISH, HIRE_SEC, ROD_PRICE, RUNS, catchValue, isNight, newPort, type Fish, type OwnBoat, type PortSave } from './port';
+import { AIR_RUNS, COURSE_PRICE, FAKE_PRICE, FAR_PLACES, PLANE_HIRE_SEC, newFly, planeSpec, runLegs, type FlySave, type PlaneId, type StripId } from './outlands';
+import { STUFF, TREATMENT, dropRun, newShady, pickpocketTakes, take, wearOff, type ShadySave, type StuffId } from './shady';
+import { BIOS, ORIGINS, STEPS, newStory, storiesHeard, type Ending, type OriginId, type StorySave } from './stories';
 import type {
   EconomyMetrics,
   LifeState,
@@ -66,6 +70,14 @@ function createDefaultLife(): LifeState {
   };
 }
 
+const LETTERS = [
+  '"If you find this, the soup recipe is wrong. It needs two onions. I am sorry I shouted. P."',
+  '"To whoever: I am nine. I have a dog. Do you have a dog?"',
+  '"Day 12. The parrot has learned my wife\'s laugh. I can go on."',
+  '"I threw this in so that something of mine would travel. Say hello to wherever it is."',
+  '"She said yes. I had to tell somebody. The sea was closest."',
+];
+
 export interface ActiveJob {
   kind: 'career' | 'hustle';
   id: string;
@@ -81,6 +93,12 @@ export interface ActiveJob {
   holdProg: number;
   energy: number;
   hunger: number;
+  /** Paid in dirty cash, and only if you finish. */
+  dirty?: boolean;
+  /** Somebody already told the police. */
+  hot?: boolean;
+  /** All or nothing: no part pay for half a job. */
+  whole?: boolean;
 }
 
 export interface CrashImpact {
@@ -323,6 +341,10 @@ export class GameStore {
     if (l.health < 30) out.push({ label: 'UNWELL', kind: 'bad' });
     if (l.impoundSec > 0) out.push({ label: `CAR IMPOUNDED ${Math.ceil(l.impoundSec)}s`, kind: 'bad' });
     if (l.licensePoints > 0) out.push({ label: `LICENSE ${l.licensePoints}/3 pts`, kind: 'warn' });
+    const sh = l.shady;
+    if (sh?.high) out.push({ label: `HIGH ${sh.high}s`, kind: 'warn' });
+    else if (sh?.crash) out.push({ label: 'COMING DOWN', kind: 'bad' });
+    if (sh && sh.habit > 50) out.push({ label: 'HOOKED', kind: 'bad' });
     if (out.length === 0) out.push({ label: 'FEELING GOOD', kind: 'good' });
     return out;
   }
@@ -370,7 +392,7 @@ export class GameStore {
     // Neglect has consequences
     if (l.hunger <= 15) l.health = clamp(l.health - 0.05);
     if (l.energy <= 8) l.health = clamp(l.health - 0.03);
-    if (l.hunger > 60 && l.energy > 40 && l.tipsy < 25) l.health = clamp(l.health + 0.015);
+    if (l.hunger > 60 && l.energy > 40 && l.tipsy < 25) l.health = clamp(l.health + (this.story.origin === 'medic' ? 0.03 : 0.015));
     if (l.hunger <= 0 && this.wageTickCounter % 30 === 0) {
       this.toast('Starving', 'You are starving. Your business suffers (-30% income). Eat something!', 'error');
     }
@@ -684,7 +706,7 @@ export class GameStore {
   }
 
   public hospitalFactor(): number {
-    return HEALTH_COST[this.civics.policy.health];
+    return HEALTH_COST[this.civics.policy.health] * (this.story.origin === 'medic' ? 0.5 : 1);
   }
 
   // ------------- Underworld: dirty cash, respect, injuries -------------
@@ -696,6 +718,7 @@ export class GameStore {
   }
 
   public addDirty(amount: number, what: string): void {
+    if (this.story.origin === 'runaway') amount = Math.round(amount * 1.15);
     this.crime.dirty += amount;
     this.toast(what, `+$${amount.toLocaleString()} dirty cash. Take it to the fence before the police take it off you.`, 'success');
     playSfx('coin');
@@ -993,6 +1016,9 @@ export class GameStore {
       for (const m of METRO) out.push({ id: m.id, name: `Metro: ${m.name}`, kind: 'Transport', x: m.x, z: m.z + 2 });
       for (const f of FUEL) out.push({ id: f.id, name: f.name, kind: 'Transport', x: f.x, z: f.z });
     }
+    out.push({ id: 'port_office', name: 'Port of Averon', kind: 'Harbour', x: 113, z: 203 }, { id: 'port_marina', name: 'Marina and boat hire', kind: 'Harbour', x: 80, z: 171.5 }, { id: 'port_market', name: "Rosa's Fish Market", kind: 'Harbour', x: 141, z: 191 }, { id: 'port_ferry', name: 'Gull Island ferry', kind: 'Harbour', x: 239, z: 205 },
+      { id: 'sea_gull', name: 'Gull Island (by sea)', kind: 'Harbour', x: -345, z: 553 }, { id: 'sea_cove', name: 'Smugglers Cove (by sea)', kind: 'Harbour', x: 592, z: 662 }, { id: 'sea_wreck', name: 'Wreck of the Marigold (by sea)', kind: 'Harbour', x: 120, z: 812 });
+    for (const f of FAR_PLACES) out.push({ ...f, kind: 'Out of town' });
     if (undercroftOpen(this.crime)) {
       const d = undercroftDoor();
       out.push({ id: 'undercroft', name: 'The Undercroft', kind: 'Venues', x: d.x, z: d.z + 3 });
@@ -1285,7 +1311,7 @@ export class GameStore {
       const hd = hid ? homeDoor(hid) : null;
       if (hid && hd) place = { id: hid, name: HOUSING.find((h) => h.id === hid)?.name ?? hid, kind: 'Homes', x: hd.x, z: hd.z };
     }
-    if (!place) place = findPlaceByText(t, this.getPlaces());
+    if (!place) place = findPlaceByText(t, this.getPlaces().filter((p) => !p.id.startsWith('sea_'))); // cabs do not float
     if (!place) {
       this.queueReply('cab', "Where to? Say a place, like 'take me to the Business Centre' or 'take me home'.");
       return;
@@ -1696,6 +1722,13 @@ export class GameStore {
       this.emit();
       return;
     }
+    const run = RUNS.find((r) => r.id === j.id);
+    if (run || j.dirty || j.whole) {
+      if (frac < 1) { this.toast(j.title, 'Out of time. No delivery, no pay.', 'warning'); this.emit(); return; }
+      if (run) this.port.runs++;
+      if (j.whole) this.fly.runs++;
+      if (j.dirty) { this.life.hustleTimes = [...(this.life.hustleTimes ?? []), Date.now()]; return this.addDirty(j.base, j.title); }
+    }
     let gross = j.base * frac * j.fatigue;
     if (j.kind === 'hustle' && j.id === 'express_delivery') gross += 20;
     if (frac >= 1 && j.timeLeft > j.timeTotal * 0.3) gross *= 1.1; // punctuality bonus
@@ -1731,6 +1764,350 @@ export class GameStore {
     );
     this.save();
     this.emit();
+  }
+
+  // ------------- The port -------------
+
+  public get port(): PortSave { return (this.life.port ??= newPort()); }
+  public get story(): StorySave { return (this.life.story ??= newStory()); }
+
+  private earn(amount: number): void {
+    this.state.cash = roundCent(this.state.cash + amount);
+    this.state.lifetimeEarnings = roundCent(this.state.lifetimeEarnings + amount);
+  }
+
+  /** The boat waiting at the end of the pontoon. */
+  public get myBoat(): OwnBoat | null { const p = this.port; return p.hired ?? (p.active && p.boats[p.active] ? p.active : null); }
+  public hirePrice(id: OwnBoat): number { return Math.round((BOATS.find((b) => b.id === id)?.rent ?? 0) * (this.story.origin === 'dock' ? 0.75 : 1)); }
+
+  public hireBoat(id: OwnBoat): boolean {
+    const b = BOATS.find((q) => q.id === id)!;
+    if (!this.payFor(this.hirePrice(id), 'Boat hire')) return false;
+    this.port.hired = id;
+    this.port.hireSec = HIRE_SEC;
+    this.toast('Boat hire', `${b.name} is yours for ten minutes. It is tied up at the end of the pontoon.`, 'success');
+    this.save(); this.emit();
+    return true;
+  }
+
+  public buyBoat(id: OwnBoat): boolean {
+    const b = BOATS.find((q) => q.id === id)!;
+    if (this.port.boats[id] || !this.payFor(b.price, b.name)) return false;
+    this.port.boats[id] = true;
+    this.port.active = id;
+    this.port.hired = null;
+    this.toast('She is yours', `${b.name} is tied up at the end of the pontoon.`, 'success');
+    this.pushNews('Port', 'New boat in the marina', `A local entrepreneur has taken delivery of the ${b.name}.`);
+    this.save(); this.emit();
+    return true;
+  }
+
+  public useOwnBoat(id: OwnBoat): void { if (this.port.boats[id]) { this.port.active = id; this.port.hired = null; this.save(); this.emit(); } }
+
+  /** Once a second. Returns true when a hire boat has to go back. */
+  public tickPort(afloat: boolean, sailing: boolean): boolean {
+    const p = this.port;
+    if (sailing) this.life.mood = clamp(this.life.mood + 0.12);
+    if (!p.hired) return false;
+    if (p.hireSec > 0 && --p.hireSec === 60) this.toast('Wren, on the radio', 'One minute left on your hire. Bring her home when you can.', 'info');
+    if (p.hireSec > 0 || afloat) return false;
+    p.hired = null;
+    this.toast('Boat hire', 'Your time was up, so Wren has taken the boat back in.', 'info');
+    this.save(); this.emit();
+    return true;
+  }
+
+  public payFerry(): boolean { return this.payFor(FERRY_FARE, 'Ferry ticket'); }
+
+  public buyRod(): void {
+    if (this.port.rod || !this.payFor(ROD_PRICE, 'Fishing rod')) return;
+    this.port.rod = true;
+    this.toast('Fishing rod', 'Stand at the end of a pier, or stop your boat at sea, and press F.', 'success');
+    this.save(); this.emit();
+  }
+
+  public fishCount(): number { return this.port.landed - (this.port.sold ?? 0); }
+  public holdSize(): number { return BOATS.find((b) => b.id === this.myBoat)?.hold ?? 8; }
+
+  /** A fish on deck. Returns false when there is no room for it. */
+  public landFish(f: Fish, kg: number): boolean {
+    const p = this.port;
+    if (this.fishCount() >= this.holdSize()) { this.toast('No room', 'Your cool box is full. Sell your catch at Rosa\'s market.', 'warning'); return false; }
+    p.hold[f.id] = Math.round(((p.hold[f.id] ?? 0) + kg) * 10) / 10;
+    p.landed++;
+    const record = kg > (p.best[f.id] ?? 0);
+    if (record) p.best[f.id] = kg;
+    this.life.mood = clamp(this.life.mood + 2 + f.fight * 5);
+    this.life.energy = clamp(this.life.energy - 0.5 - f.fight * 2);
+    this.toast(`${f.name}, ${kg} kg`, f.id === 'boot' ? 'Size nine. Well worn.' : `Worth about $${Math.round(f.price * kg)}.${record && kg > f.kg[0] * 1.2 ? ' Your biggest yet!' : ''}`, 'success');
+    playSfx('splash');
+    this.save(); this.emit();
+    return true;
+  }
+
+  public catchWorth(): number { return catchValue(this.port.hold, (this.story.origin === 'dock' ? 1.2 : 1) * (this.myBoat === 'trawler' ? 1.15 : 1)); }
+
+  public sellCatch(): void {
+    const v = this.catchWorth(), n = this.fishCount();
+    if (n <= 0) return;
+    this.earn(v);
+    this.port.hold = {};
+    this.port.sold = this.port.landed;
+    this.toast('Rosa', `${n} fish on the scales. +$${v.toFixed(2)}`, 'success');
+    playSfx('buy');
+    this.save(); this.emit();
+  }
+
+  public eatCatch(): void {
+    if (this.fishCount() <= 0 || this.life.hunger > 90) return;
+    const id = Object.keys(this.port.hold).find((k) => k !== 'boot');
+    if (!id) return;
+    const kg = FISH.find((f) => f.id === id)!.kg[0];
+    this.port.hold[id] = Math.round((this.port.hold[id] - Math.max(kg, 0.5)) * 10) / 10;
+    if (this.port.hold[id] <= 0) delete this.port.hold[id];
+    this.port.sold = Math.min(this.port.landed, (this.port.sold ?? 0) + 1);
+    if (this.fishCount() === 0) this.port.hold = {}; // that was the last one
+    this.life.hunger = clamp(this.life.hunger + 30);
+    this.toast('Grilled on the quay', 'Rosa cooks one for you with lemon and salt.', 'success');
+    this.save(); this.emit();
+  }
+
+  public startPortRun(id: string): boolean {
+    const r = RUNS.find((q) => q.id === id);
+    if (!r) return false;
+    const why = this.canWork() ?? (r.boat && !this.myBoat ? 'You need a boat for this. Hire or buy one from Wren at the marina.' : r.night && !isNight(this.clockTime) ? 'Come back after dark, between 20:00 and 05:00.' : null);
+    if (why) { this.toast('Not now', why, 'warning'); return false; }
+    const tired = Math.max(0.4, 1 - 0.15 * this.getJobCooldownInfo().hustlesRecent);
+    this.job = { kind: 'hustle', id: r.id, title: r.name, site: 'Port', legs: r.legs.map((x) => ({ ...x })), legIdx: 0, doneLegs: 0, timeLeft: r.time, timeTotal: r.time, base: r.dirty ? Math.round(r.pay * tired) : r.pay, fatigue: tired, holdProg: 0, energy: r.energy, hunger: 5, dirty: r.dirty };
+    this.toast(r.name, `${r.boat ? 'Take your boat and follow' : 'Follow'} the marker.${tired < 1 ? ` You have worked a lot lately: pay is ${Math.round(tired * 100)}%.` : ''}`, 'info');
+    this.emit();
+    return true;
+  }
+
+  /** The patrol launch found something it should not have. */
+  public caughtAtSea(): void {
+    this.job = null;
+    const fine = this.chargeUpTo(600);
+    this.crime.busts++;
+    this.toast('Harbour patrol', `They put the cargo over the side and wrote you a fine. -$${fine.toFixed(0)}`, 'error');
+    this.save(); this.emit();
+  }
+
+  public foundCrate(): void {
+    const p = this.port, r = Math.random();
+    p.crates++;
+    this.life.mood = clamp(this.life.mood + 3);
+    if (r < 0.62) { const v = 25 + Math.floor(Math.random() * 110); this.earn(v); this.toast('Floating crate', `${['Tinned peaches', 'Brass fittings', 'Good rope', 'A box of wristwatches', 'Dry tea'][p.crates % 5]}. The harbour pays you $${v} for it.`, 'success'); }
+    else if (r < 0.8) { this.addDirty(150 + Math.floor(Math.random() * 200), 'Unmarked crate'); return; }
+    else this.toast('A bottle with a letter in it', LETTERS[p.crates % LETTERS.length], 'info');
+    this.save(); this.emit();
+  }
+
+  // ------------- Stories -------------
+
+  public chooseOrigin(id: OriginId): void {
+    this.story.origin = id;
+    if (id === 'heir') this.earn(1500);
+    if (id === 'dock') this.port.rod = true;
+    this.save(); this.emit();
+  }
+
+  /** You heard the next part of somebody's story. */
+  public hearPart(key: string): void {
+    const s = this.story, b = BIOS[key];
+    if (!b) return;
+    const n = (s.heard[key] = (s.heard[key] ?? 0) + 1);
+    s.at[key] = Date.now();
+    this.life.mood = clamp(this.life.mood + 3);
+    if (n >= 3) {
+      this.life.mood = clamp(this.life.mood + 8);
+      s.items.push(`From ${b.name}`);
+      this.toast(b.name, b.thanks, 'success');
+      const total = storiesHeard(s);
+      if (total === Object.keys(BIOS).length * 3) { this.earn(5000); this.toast('Everybody\'s friend', 'You have heard every story in Averon. The city chips in $5,000 to say thank you.', 'success'); }
+    }
+    this.save();
+  }
+
+  /** Finish the current step of the main story. */
+  public advanceStory(ending?: Ending): void {
+    const s = this.story, step = STEPS[s.step];
+    if (!step) return;
+    if (step.gives) { s.items.push(step.gives); this.toast('You keep it', step.gives, 'info'); }
+    if (ending) {
+      s.ending = ending;
+      if (ending === 'money') { this.earn(60_000); this.life.mood = clamp(this.life.mood - 25); }
+      if (ending === 'truth') { this.life.mood = 100; this.earn(5000); }
+      if (ending === 'law') { this.life.mood = clamp(this.life.mood + 25); this.life.licensePoints = 0; this.earn(5000); }
+      this.pushNews('City', ending === 'money' ? 'Ashworth cancels engagements' : 'The truth about the Marigold', ending === 'money' ? 'No reason was given.' : 'Nineteen years on, Edmund Ashworth has admitted what was in her hold.');
+    }
+    s.step++;
+    if (s.step >= STEPS.length) {
+      this.port.boats.sail = true;
+      this.port.active = 'sail';
+      this.port.hired = null;
+      this.life.mood = 100;
+      this.toast('The Little Marigold', 'The sailing boat is yours to keep. She is at the end of the pontoon.', 'success');
+      playSfx('cheer');
+    }
+    this.save(); this.emit();
+  }
+
+  public originInfo(): (typeof ORIGINS)[number] | null { return ORIGINS.find((o) => o.id === this.story.origin) ?? null; }
+
+  // ------------- The back streets -------------
+
+  public get shady(): ShadySave { return (this.life.shady ??= newShady()); }
+
+  public gain(n: number): void { this.earn(n); playSfx('coin'); this.save(); this.emit(); }
+  public lose(n: number): void { this.chargeUpTo(n); this.life.mood = clamp(this.life.mood - 6); this.save(); this.emit(); }
+  public pickpocketed(): number { const n = Math.min(this.state.cash, pickpocketTakes(this.state.cash)); if (n > 0) this.lose(n); return n; }
+
+  /** Dealers take dirty money first. */
+  public buyStuff(id: StuffId): boolean {
+    const q = STUFF[id], c = this.crime;
+    if (c.dirty >= q.price) c.dirty -= q.price;
+    else if (!this.payFor(q.price, q.name)) return false;
+    take(this.shady, this.life, id);
+    this.toast(q.name, q.blurb, 'info');
+    this.save(); this.emit();
+    return true;
+  }
+
+  public tickShady(): ReturnType<typeof wearOff> { return this.life.shady ? wearOff(this.life.shady, this.life) : null; }
+
+  public startDrop(dealer: string): boolean {
+    const why = this.canWork();
+    if (why) { this.toast('Not now', why, 'warning'); return false; }
+    const d = dropRun(dealer === 'grey' ? 'cut' : dealer === 'tick' ? 'west' : ''), tired = Math.max(0.4, 1 - 0.15 * this.getJobCooldownInfo().hustlesRecent);
+    this.job = { kind: 'hustle', id: 'drop', title: 'A favour', site: 'The alleys', legs: d.legs, legIdx: 0, doneLegs: 0, timeLeft: 240, timeTotal: 240, base: Math.round(d.pay * tired), fatigue: tired, holdProg: 0, energy: 5, hunger: 3, dirty: true, hot: d.hot };
+    this.emit();
+    return true;
+  }
+
+  public tipOff(dealer: string): void {
+    const s = this.shady;
+    s.gone[dealer] = 480;
+    if (++s.tips > 1) s.ambushIn = 60 + Math.floor(Math.random() * 120);
+    this.gain(150);
+  }
+
+  /** Friends of whoever you reported. True on the second they arrive. */
+  public tipRevenge(): boolean {
+    const s = this.shady;
+    if (!s.ambushIn) return false;
+    if (--s.ambushIn > 0) return false;
+    delete s.ambushIn;
+    return true;
+  }
+
+  public detox(): boolean {
+    if (!this.payFor(TREATMENT, 'Clinic programme')) return false;
+    Object.assign(this.shady, { habit: 0, crash: 0, high: 0 });
+    this.life.health = clamp(this.life.health + 10);
+    this.toast('City Clinic', 'A long talk, a cup of tea and a plan. The cravings are gone.', 'success');
+    this.save(); this.emit();
+    return true;
+  }
+
+  // ------------- Out of town, and up in the air -------------
+
+  public get fly(): FlySave { return (this.life.fly ??= newFly()); }
+
+  /** A meal, a bed, a bandage. */
+  public treat(cost: number, what: string, b: { hunger?: number; energy?: number; mood?: number; health?: number }): boolean {
+    if (!this.payFor(cost, what)) return false;
+    for (const k of ['hunger', 'energy', 'mood', 'health'] as const) this.life[k] = clamp(this.life[k] + (b[k] ?? 0));
+    this.save(); this.emit();
+    return true;
+  }
+  public passTime(mins: number): void {
+    const next = this.clockTime + mins / 60;
+    this.clockTime = next % 24;
+    if (next >= 24) this.newDay();
+  }
+
+  public buyCourse(): boolean { if (!this.payFor(COURSE_PRICE, 'Flying course')) return false; this.fly.licence = 'course'; this.save(); return true; }
+  public passTheory(): void { this.fly.licence = 'theory'; this.save(); }
+  public passTest(): void {
+    this.fly.licence = 'real';
+    this.toast('Pilot\'s licence', 'You can hire or buy an aeroplane from Odalys, next door at Averon Field.', 'success');
+    this.pushNews('City', 'New pilot at Averon Field', 'Residents near the runway have been told not to worry.');
+    this.save(); this.emit();
+  }
+  public buyFakeLicence(): boolean {
+    if (this.crime.dirty >= FAKE_PRICE) this.crime.dirty -= FAKE_PRICE;
+    else if (!this.payFor(FAKE_PRICE, 'A card with your photo on it')) return false;
+    this.fly.licence = 'fake';
+    this.save(); this.emit();
+    return true;
+  }
+  public loseFakeLicence(): void { this.fly.licence = 'none'; this.save(); }
+  private canFly(): boolean { return this.fly.licence === 'real' || this.fly.licence === 'fake'; }
+
+  public hirePlane(id: PlaneId): boolean {
+    if (!this.canFly() || !this.payFor(planeSpec(id).rent, 'Aircraft hire')) return false;
+    Object.assign(this.fly, { active: id, hired: true, hireSec: PLANE_HIRE_SEC, at: 'averon', health: 100 });
+    this.save(); this.emit();
+    return true;
+  }
+  public buyPlane(id: PlaneId): boolean {
+    if (!this.payFor(planeSpec(id).price, planeSpec(id).name)) return false;
+    this.fly.planes[id] = true;
+    Object.assign(this.fly, { active: id, hired: false, hireSec: 0, at: 'averon', health: 100 });
+    this.toast('Yours', `The ${planeSpec(id).name} is on the apron at Averon Field.`, 'success');
+    this.save(); this.emit();
+    return true;
+  }
+  /** One of yours, brought round to Averon Field. */
+  public usePlane(id: PlaneId): void {
+    const f = this.fly;
+    if (!f.planes[id]) return;
+    Object.assign(f, { health: f.active === id && !f.hired ? f.health : 100, active: id, hired: false, hireSec: 0, at: 'averon' });
+    this.save();
+  }
+  public planeAt(at: StripId): void { this.fly.at = at; this.save(); }
+  public wearPlane(n: number): void { this.fly.health = Math.max(1, this.fly.health - n); }
+  public planeRepair(): number { const f = this.fly; return f.active ? Math.max(50, Math.round((100 - f.health) * planeSpec(f.active).price * 0.0011)) : 0; }
+  public repairPlane(): boolean { if (!this.payFor(this.planeRepair(), 'Aircraft repair')) return false; Object.assign(this.fly, { health: 100, at: 'averon' }); this.save(); return true; }
+  public landed(sink: number, runway: boolean): void {
+    const f = this.fly;
+    f.landings++;
+    if (runway) f.best = Math.min(f.best, sink);
+    if (sink > 3.6) this.wearPlane(4);
+    this.life.mood = clamp(this.life.mood + (sink < 1.2 ? 4 : 1));
+    this.save();
+  }
+  public wreckPlane(): void {
+    const f = this.fly;
+    if (!f.active) return;
+    if (f.hired) {
+      const bill = this.chargeUpTo(Math.round(planeSpec(f.active).price * 0.08));
+      this.toast('Odalys Reyes', `Insurance covers most of it. You owe the rest: -$${bill.toLocaleString()}.`, 'error');
+      Object.assign(f, { active: null, hired: false, hireSec: 0, health: 100 });
+    } else Object.assign(f, { health: 0, at: 'averon' }); // hers to mend, when you can pay
+    this.save(); this.emit();
+  }
+  /** Once a second. Says "over" when the hire runs out. */
+  public tickFly(flying: boolean): 'over' | null {
+    const f = this.life.fly;
+    if (!f) return null;
+    if (flying) f.mins += 1 / 60;
+    if (!f.hired) return null;
+    f.hireSec--;
+    if (f.hireSec < 0 && flying && f.hireSec % 60 === 0 && f.active) this.chargeUpTo(Math.round(planeSpec(f.active).rent / 6));
+    if (f.hireSec === 0) { if (!flying) Object.assign(f, { active: null, hired: false }); return 'over'; }
+    if (f.hireSec < 0 && !flying) Object.assign(f, { active: null, hired: false });
+    return null;
+  }
+  public startAirRun(id: string): boolean {
+    const r = AIR_RUNS.find((q) => q.id === id), why = this.canWork();
+    if (!r) return false;
+    if (why) { this.toast('Not now', why, 'warning'); return false; }
+    const tired = Math.max(0.55, 1 - 0.1 * this.getJobCooldownInfo().hustlesRecent), t = r.time + 90;
+    this.job = { kind: 'hustle', id: r.id, title: r.name, site: 'Air work', legs: runLegs(r), legIdx: 0, doneLegs: 0, timeLeft: t, timeTotal: t, base: r.dirty ? Math.round(r.pay * tired) : r.pay, fatigue: tired, holdProg: 0, energy: 7, hunger: 4, dirty: r.dirty, whole: true };
+    this.emit();
+    return true;
   }
 
   public getBailCost(): number {
@@ -2401,6 +2778,7 @@ export class GameStore {
       return;
     }
 
+    if (this.story.origin === 'heir') gain = Math.round(gain * 1.5);
     rel.affinity = Math.min(100, rel.affinity + gain);
     rel.interactions += 1;
     if (rel.stage !== 'Spouse') {

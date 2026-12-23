@@ -1,4 +1,9 @@
+import { BIOS, currentStep, nextPart, type StorySave } from './stories';
+
 export interface DialogueCtx {
+  story?: StorySave;
+  now?: number;
+  habit?: number;
   tipsy: number;
   hunger: number;
   cash: number;
@@ -159,6 +164,77 @@ const TALKS: Record<string, Talk> = {
     service: 'View rooms and rates',
     topics: [{ label: 'Anything to do around here?', reply: 'The river boardwalk at sunset is lovely. And the pub on the strip has live music on weekends.' }],
   },
+  jo: {
+    name: 'Jo Carrow (Mum)',
+    intro: 'Sit, sit. I was just counting them in.',
+    topics: [
+      { label: 'How is the boat?', reply: 'Vain. She likes a clean deck and a following wind. Do not tell her she is small.' },
+      { label: 'Do you ever dream about it?', reply: 'Less. I used to be in the engine room. Now I mostly dream that I have forgotten to buy milk. You have no idea how happy that makes me.' },
+      { label: 'I am glad you are here.', reply: 'I counted the boats every night for nineteen years, love. Now I can stop at one.' },
+    ],
+  },
+  ines: {
+    name: 'Captain Varga (Harbour master)',
+    intro: 'Mind the ropes. If you have a boat and an hour to spare, I have work. If you have neither, admire the view and stay behind the yellow line.',
+    topics: [
+      { label: 'What is out there?', reply: 'Gull Island and its lighthouse to the south-west. A cove to the east that I officially know nothing about. And the reef to the south, with the Marigold on it. Red buoys on your left going out, green on your right.' },
+      { label: 'Any advice at sea?', reply: 'Slow down before you turn. Shallow water is pale water. And if the patrol launch comes alongside, be polite. They are bored, and boredom makes people thorough.' },
+    ],
+    extra: [{ label: 'Do you have any work for me?', action: 'port_work' }],
+  },
+  femi: {
+    name: 'Femi (Dockhand)',
+    intro: 'Careful, that one swings. Welcome to the loud end of the city!',
+    topics: [
+      { label: 'What does the big ship carry?', reply: 'The Meridian Star? Today it is bicycles, tinned peaches and something in a cold box that nobody will explain. She turns round in two days.' },
+      { label: 'Need a hand?', reply: 'Always. Ask Captain Varga for the quayside shift. No boat needed, just legs.' },
+    ],
+    extra: [{ label: 'Sign me up for a shift.', action: 'port_work' }],
+  },
+  rosa: {
+    name: 'Rosa (Fishmonger)',
+    intro: 'Fresh this morning, love. Or are you selling?',
+    topics: [
+      { label: 'What bites around here?', reply: 'Off the piers, mackerel, bass and flounder. Further out, cod, and tuna if your arms are up to it. Round the wreck there are groupers the size of a dog. And come out at night for lantern squid. They glow.' },
+      { label: 'How do I land a big one?', reply: 'Strike when the float goes under. Then hold to reel, and let go when it runs. The line will tell you. Fight it and you lose it. That goes for people too.' },
+    ],
+    extra: [{ label: 'Buy my catch, or sell me a rod.', action: 'port_market' }],
+  },
+  sol: {
+    name: 'Sol (Ferryman)',
+    intro: 'Morning. Or evening. It is all the same tide. Gull Island, is it?',
+    topics: [{ label: 'What is on the island?', reply: 'A lighthouse, a cottage, a bench with the best view in Averon, and a man who could use a visitor. Half a minute each way in my hands.' }],
+    extra: [{ label: 'One for Gull Island, please ($8).', action: 'ferry' }],
+  },
+  wren: {
+    name: 'Wren (Boat hire)',
+    intro: 'Hello! Rowing boat to motor yacht, and I will only laugh at your parking a little.',
+    topics: [
+      { label: 'Is it hard to drive?', reply: 'W to go, S to slow and back up, A and D to steer. Hold Shift for full throttle. She keeps sliding when you turn, so think early. Press E to step off when you are alongside something.' },
+      { label: 'What if I get lost?', reply: 'Look for the cranes. If you can see the cranes, you can get home. If the boat is out of reach, ask me and I will bring her back round.' },
+    ],
+    extra: [{ label: 'Show me the boats.', action: 'port_boats' }],
+  },
+  bram: {
+    name: 'Bram (Lighthouse keeper)',
+    intro: 'Wipe your feet. There is tea, if you do not mind it strong enough to stand on.',
+    topics: [{ label: 'May I look around?', reply: 'As long as you like. The bench on the west side is the best seat. Stay off the south rocks when it blows.' }],
+    gift: { label: 'Bring him a newspaper ($4)', cost: 4, mood: 8, reply: 'Today\'s! They usually reach me when the news has already sorted itself out. Thank you.' },
+  },
+  kestrel: {
+    name: 'Kestrel',
+    intro: 'You were not followed. I checked. Say what you came to say.',
+    topics: [
+      { label: 'What is this place?', reply: 'A nature reserve. We conserve privacy.' },
+      { label: 'What about the patrol?', reply: 'One launch, blue stripe, same loop all night. Keep a good hundred metres from it while you carry anything of mine and it will never know your name.' },
+    ],
+    extra: [{ label: 'I am looking for quiet work.', action: 'port_work' }],
+  },
+  angler: {
+    name: 'Walter (Angler)',
+    intro: 'Shh. You will wake them.',
+    topics: [{ label: 'Can I fish here?', reply: 'Of course. Get a rod from Rosa under the red roof, stand at the end of the pier and press F. Then the secret is to want nothing.' }],
+  },
 };
 
 export function getTalkTree(key: string, ctx: DialogueCtx): DialogueTree | null {
@@ -175,7 +251,16 @@ export function getTalkTree(key: string, ctx: DialogueCtx): DialogueTree | null 
   const tree: DialogueTree = {};
   const drunk = ctx.tipsy >= 70 && t.introDrunk;
   const startChoices: DialogueChoice[] = [];
+  const step = ctx.story ? currentStep(ctx.story) : null;
+  if (step?.who === key) startChoices.push({ label: `★ ${step.goal}`, action: 'story' });
   if (t.service) startChoices.push({ label: t.service, action: 'menu' });
+  if (ctx.story && BIOS[key]) {
+    const n = nextPart(ctx.story, key, ctx.now ?? Date.now());
+    if (n !== null) {
+      startChoices.push({ label: BIOS[key].ask[n], action: 'bio', next: 'bio' });
+      tree.bio = { speaker: t.name, text: BIOS[key].parts[n], choices: [{ label: n === 2 ? 'Thank you for telling me.' : 'Go on, another time.', next: 'start' }, bye] };
+    }
+  }
   t.topics.forEach((tp, i) => {
     startChoices.push({ label: tp.label, next: `t${i}` });
     tree[`t${i}`] = { speaker: t.name, text: tp.reply, choices: [{ label: 'Anything else?', next: 'start' }, bye] };
@@ -185,6 +270,7 @@ export function getTalkTree(key: string, ctx: DialogueCtx): DialogueTree | null 
     tree['gift'] = { speaker: t.name, text: t.gift.reply, choices: [{ label: 'Anything else?', next: 'start' }, bye] };
   }
   for (const c of t.extra ?? []) startChoices.push(c);
+  if (key === 'doctor' && (ctx.habit ?? 0) > 5) startChoices.push({ label: 'I want to stop using. ($300)', action: 'detox' });
   startChoices.push(bye);
   tree['start'] = { speaker: t.name, text: drunk ? t.introDrunk! : t.intro, choices: startChoices };
   return tree;

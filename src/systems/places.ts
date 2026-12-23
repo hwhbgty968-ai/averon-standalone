@@ -3,7 +3,7 @@
 export interface Place {
   id: string;
   name: string;
-  kind: 'Homes' | 'Venues' | 'Work' | 'Landmarks' | 'People' | 'Transport' | 'Districts';
+  kind: 'Homes' | 'Venues' | 'Work' | 'Landmarks' | 'People' | 'Transport' | 'Districts' | 'Harbour' | 'Out of town';
   x: number;
   z: number;
 }
@@ -92,6 +92,10 @@ export function findPlaceByText(text: string, places: Place[]): Place | null {
     [/\b(maya|architect)\b/, 'p_maya'],
     [/\b(tech|campus)\b/, 'w_tech'],
     [/\b(depot|transport)\b/, 'w_transport'],
+    [/\b(marina|boat hire|boats?)\b/, 'port_marina'],
+    [/\b(fish|rosa)\b/, 'port_market'],
+    [/\b(ferry|island)\b/, 'port_ferry'],
+    [/\b(port|harbour|harbor|docks?|quay)\b/, 'port_office'],
   ];
   for (const [re, id] of alias) if (re.test(t)) return places.find((p) => p.id === id) ?? null;
   let best: Place | null = null;

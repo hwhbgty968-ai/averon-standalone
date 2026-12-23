@@ -123,7 +123,7 @@ export class CrashScene {
   private smokePos = new THREE.Vector3();
   private fireTarget = new THREE.Vector3();
 
-  constructor(private scene: THREE.Scene, onEvent: (e: SceneEvent, kind?: string) => void) {
+  constructor(private scene: THREE.Scene, private ground: (x: number, z: number, y: number) => number, onEvent: (e: SceneEvent, kind?: string) => void) {
     this.onEvent = onEvent;
     this.fireGroup = new THREE.Group();
     const flameVert = `
@@ -247,6 +247,7 @@ export class CrashScene {
     const add = (kind: 'fire' | 'ambulance', target: THREE.Vector3, dir: number): void => {
       const m = kind === 'fire' ? makeFireTruck() : makeAmbulance();
       const start = target.clone().add(new THREE.Vector3(dir * 85, 0, 0));
+      start.y = this.ground(start.x, start.z, o.pos.y);
       m.group.position.copy(start);
       m.group.rotation.y = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
       this.scene.add(m.group);
@@ -264,8 +265,9 @@ export class CrashScene {
       h.group.scale.setScalar(1.0);
       const sideX = v.kind === 'fire' ? 1 : -1;
       const toward = this.opts!.pos;
-      h.group.position.set(v.target.x + (v.kind === 'fire' ? 3.4 * sideX : 3.2 * sideX) * (i === 0 ? 1 : 1.5), 0.02, v.target.z + (i ? -1.6 : 1.4));
-      h.group.lookAt(toward.x, 0, toward.z);
+      h.group.position.set(v.target.x + (v.kind === 'fire' ? 3.4 * sideX : 3.2 * sideX) * (i === 0 ? 1 : 1.5), 0, v.target.z + (i ? -1.6 : 1.4));
+      h.group.position.y = this.ground(h.group.position.x, h.group.position.z, toward.y);
+      h.group.lookAt(toward.x, h.group.position.y, toward.z);
       h.group.userData.kind = v.kind;
       h.group.userData.arms = [h.leftArm, h.rightArm];
       h.group.userData.legs = [h.leftLeg, h.rightLeg];
@@ -327,6 +329,8 @@ export class CrashScene {
       if (d > 0.6) {
         const speed = Math.min(26, Math.max(4, d * 1.4)) * (v.leaving ? 1.1 : 1);
         v.group.position.addScaledVector(to.normalize(), Math.min(d, speed * dt));
+        const y = this.ground(v.group.position.x, v.group.position.z, v.group.position.y);
+        v.group.position.y += (y - v.group.position.y) * Math.min(1, dt * 9);
         v.group.rotation.y = Math.atan2(to.x, to.z);
       } else if (!v.leaving && !v.arrived) {
         v.arrived = true;
@@ -346,8 +350,8 @@ export class CrashScene {
       this.fireLevel = Math.max(0, 1 - hosing / 8);
       const ff = this.crew.find((c) => c.userData.kind === 'fire');
       if (ff) {
-        this.nozzle.set(ff.position.x, 1.6, ff.position.z);
-        const tgt = new THREE.Vector3(this.fireTarget.x, 1.2, this.fireTarget.z);
+        this.nozzle.set(ff.position.x, ff.position.y + 1.6, ff.position.z);
+        const tgt = new THREE.Vector3(this.fireTarget.x, this.fireTarget.y + 1.2, this.fireTarget.z);
         this.spray.forEach((dd, i) => {
           const ph = ((this.t * 1.6 + i / this.spray.length) % 1);
           dd.visible = true;
@@ -379,7 +383,7 @@ export class CrashScene {
     if (this.leaveAt > 0 && this.t >= this.leaveAt) {
       for (const v of this.vehicles) v.leaving = true;
       for (const c of this.crew) c.visible = false;
-      if (this.vehicles.every((v) => v.group.position.distanceTo(v.start) < 1.5)) this.clear(false);
+      if (this.vehicles.every((v) => Math.hypot(v.group.position.x - v.start.x, v.group.position.z - v.start.z) < 1.5)) this.clear(false);
     }
   }
 

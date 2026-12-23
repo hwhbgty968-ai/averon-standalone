@@ -2,6 +2,7 @@
 export type Sfx =
   | 'punch'
   | 'whoosh'
+  | 'screech' | 'splash' | 'reel' | 'gull' | 'foghorn'
   | 'shot'
   | 'shot_quiet'
   | 'shotgun'
@@ -216,6 +217,24 @@ export function playSfx(name: Sfx): void {
       break;
     case 'gavel':
       for (const t of [0, 0.32]) { noise(c, t, 0.08, 0.6, 1400); tone(c, 210, t, 0.1, 'sine', 0.4, 110); }
+      break;
+    case 'splash':
+      noise(c, 0, 0.5, 0.4, 1500, 180);
+      noise(c, 0.12, 0.7, 0.16, 4200, 900);
+      break;
+    case 'reel':
+      for (let i = 0; i < 6; i++) noise(c, i * 0.055, 0.02, 0.16, 5200, 2200);
+      break;
+    case 'gull':
+      for (const t of [0, 0.28, 0.52]) tone(c, 1150, t, 0.2, 'triangle', 0.05, 760);
+      break;
+    case 'foghorn':
+      tone(c, 92, 0, 1.7, 'sawtooth', 0.16, 88);
+      tone(c, 138, 0, 1.7, 'sine', 0.14, 132);
+      break;
+    case 'screech':
+      tone(c, 980, 0, 0.22, 'sawtooth', 0.05, 620);
+      noise(c, 0, 0.3, 0.2, 3200, 900);
       break;
     case 'whoosh':
       noise(c, 0, 0.13, 0.12, 2400, 700);

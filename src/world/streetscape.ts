@@ -77,6 +77,20 @@ export function buildCarGeometry(kind: 'sedan' | 'suv'): { body: THREE.BufferGeo
   return { body: mergeGeometries(parts, false)!, lights: mergeGeometries(li, false)! };
 }
 
+/**
+ * People step around you instead of walking through you. Returns how far to the right (metres) somebody at (x, z)
+ * heading along (hx, hz) should now be walking to pass the person at (px, pz).
+ */
+export function sideStep(x: number, z: number, hx: number, hz: number, px: number, pz: number, now: number, dt: number): number {
+  const dx = px - x, dz = pz - z;
+  let want = 0;
+  if (Math.abs(dx) < 4 && Math.abs(dz) < 4) {
+    const along = dx * hx + dz * hz, right = dx * hz - dz * hx;
+    if (along > -0.9 && along < 3.2 && Math.abs(right) < 0.95) want = right > 0 ? right - 0.95 : right + 0.95;
+  }
+  return now + Math.max(-2.4 * dt, Math.min(2.4 * dt, want - now));
+}
+
 /** City bus (long, glazed) or delivery van. */
 export function buildBusGeometry(bus: boolean): THREE.BufferGeometry {
   const L = bus ? 11 : 6.2, W = bus ? 2.5 : 2.1, H = bus ? 3.05 : 2.6;
@@ -175,7 +189,7 @@ export class Streetscape {
   private women!: THREE.InstancedMesh;
   private close = new Map<number, Human>();
   private spare = new Map<number, Human[]>();
-  private pState: { cell: Cell; t: number; dir: number; sp: number; off: number; x: number; z: number; ry: number; panic: number; gone: number }[] = [];
+  private pState: { cell: Cell; t: number; dir: number; sp: number; off: number; x: number; z: number; ry: number; panic: number; gone: number; side?: number }[] = [];
   private near: Cell[] = [];
   private dummy = new THREE.Object3D();
 
@@ -426,6 +440,19 @@ export class Streetscape {
   }
 
   /** Solid things a moving car can hit: parked cars, palms and lamp posts. Pushes back as {x, z, soft}. */
+  /** Benches, bins and planters set out along the pavements. */
+  private furnContact(x: number, z: number, body: number, f: (dx: number, dz: number, d: number) => void): void {
+    this.spotsNear(x, z, ['furn'], 5, (_k, s) => {
+      const c = Math.cos(s.ry), q = Math.sin(s.ry), dx = x - s.x, dz = z - s.z, lx = dx * c - dz * q, lz = dx * q + dz * c;
+      for (const [bx, bz, hw, hd] of [[0, -0.05, 0.86, 0.24], [1.5, -0.05, 0.25, 0.25], [-1.75, -0.05, 0.56, 0.26]]) {
+        const ex = lx - Math.max(bx - hw, Math.min(bx + hw, lx)), ez = lz - Math.max(bz - hd, Math.min(bz + hd, lz));
+        let d = Math.hypot(ex, ez), nx = ex / (d || 1), nz = ez / (d || 1);
+        if (d < 1e-4) { nx = 0; nz = lz < bz ? -1 : 1; d = Math.abs(lz - bz) - hd; }
+        if (d < body) f(nx * c + nz * q, -nx * q + nz * c, body - d);
+      }
+    });
+  }
+
   public carContact(x: number, z: number, body = 0.95): { x: number; z: number; depth: number } | null {
     let out: { x: number; z: number; depth: number } | null = null;
     this.spotsNear(x, z, ['sedan', 'suv', 'palm', 'lamp'], 4, (k, s) => {
@@ -437,6 +464,7 @@ export class Streetscape {
         if (d < need && (!out || need - d > out.depth)) out = { x: dx / d, z: dz / d, depth: need - d };
       }
     });
+    this.furnContact(x, z, body, (nx, nz, depth) => { if (!out || depth > out.depth) out = { x: nx, z: nz, depth }; });
     return out;
   }
 
@@ -478,6 +506,9 @@ export class Streetscape {
       else if (t < w + h) { x = c.cx + w / 2; z = c.cz - h / 2 + t - w; ry = 0; }
       else if (t < 2 * w + h) { x = c.cx + w / 2 - (t - w - h); z = c.cz + h / 2; ry = -Math.PI / 2; }
       else { x = c.cx - w / 2; z = c.cz + h / 2 - (t - 2 * w - h); ry = Math.PI; }
+      const hx = Math.sin(ry) * p.dir, hz = Math.cos(ry) * p.dir;
+      p.side = sideStep(x, z, hx, hz, px, pz, p.side ?? 0, dt);
+      x += hz * p.side; z -= hx * p.side;
       d.position.set(x, 0.17, z); d.rotation.set(0, p.dir > 0 ? ry : ry + Math.PI, 0); d.scale.setScalar(0.96 + (i % 7) * 0.02); d.updateMatrix();
       p.x = x; p.z = z; p.ry = d.rotation.y;
       const ph = p.t * (p.panic > 0 ? 2.4 : 3.9) * p.dir + i, away = Math.hypot(x - px, z - pz);
@@ -498,6 +529,8 @@ export class Streetscape {
   }
 
   private walking = 0;
+  /** The fully modelled people around the player right now. */
+  public closeUp(): THREE.Object3D[] { return [...this.close.values()].map((h) => h.group); }
   /** Somebody from the crowd comes close: bring out the full person. */
   private meet(i: number): Human {
     const id = i % 60, h = this.spare.get(id)?.pop() ?? buildHuman(id, false);
