@@ -10,6 +10,7 @@ import {
 import { ShotFx, aimPose, buildGun, gunArm, letGo } from './gunplay';
 import { falloff } from '../systems/inventory';
 import type { CarRig } from './carFx';
+import { Blood, COMBO, FORCE, IMPACT, MOVE_SEC, fall, guard, reel, rise, strike, unwind, type Move } from './fight';
 import { buildHuman, fist, type Human, type Uniform } from './humans';
 
 /** What the crime layer needs from the city. */
@@ -40,6 +41,8 @@ export interface CrimeHost {
   quiet: () => boolean;
   /** A gun in your hand, out where people can see it. */
   armed: () => boolean;
+  say: (who: string, text: string) => void;
+  shake: (k: number) => void;
 }
 export interface CrimeReport { kind: CrimeKind; witnesses: number; cop: boolean; gun: boolean; car: boolean }
 
@@ -69,8 +72,18 @@ export interface Fighter {
   /** Has your wallet: how much was in it. Catching a thief is not a crime. */
   loot: number;
   home: number; // index of the police car they came from
+  /** The punch they are throwing: seconds in, and whether it has arrived. */
+  blow: { move: Move; t: number; done: boolean; flip: boolean } | null;
+  /** What just hit them. */
+  hurt: { move: Move; t: number; side: number } | null;
+  full: number;
+  up: number;
+  cover: number;
   /** Somebody in particular, not one of the crowd: never reused for anyone else. */
   one?: boolean;
+  /** Short-tempered enough to swing back, if we know them. */
+  wild?: boolean;
+  name?: string;
 }
 
 interface CopCar {
@@ -121,6 +134,11 @@ export class CrimeWorld {
   private comboT = 0;
   private punchCd = 0;
   punchAnim = 0;
+  /** Your own punch, on its way. */
+  private mine: { move: Move; t: number; sec: number; f: Fighter | null; done: boolean; flip: boolean } | null = null;
+  private myHurt: { move: Move; t: number; side: number } | null = null;
+  readonly blood: Blood;
+  private shoutCd = 0;
   private boxed = 0;
   private spawnT = 0;
   private blockT = 0;
@@ -187,6 +205,8 @@ export class CrimeWorld {
 
   constructor(private host: CrimeHost) {
     this.fx = new ShotFx(host.scene);
+    this.blood = new Blood((x, z) => host.ground(x, z));
+    host.scene.add(this.blood.root);
   }
 
   private arm(f: Fighter): Fighter {
@@ -371,9 +391,10 @@ export class CrimeWorld {
       const uni = wear ?? (role === 'cop' ? COP : role === 'thug' ? { jacket: ['#26262b', '#3b1f1f', '#20302a'][idx % 3], pants: '#1b1d22' } : undefined);
       const h = buildHuman(idx, false, uni);
       this.host.scene.add(h.group);
-      f = { h, role, mood, x, z, yaw: 0, hp, t: 0, swing: 0, stagger: 0, atk: 0, phase: Math.random() * 6, vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, gun: null, loot: 0 };
+      f = { h, role, mood, x, z, yaw: 0, hp, t: 0, swing: 0, stagger: 0, atk: 0, phase: Math.random() * 6, vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, gun: null, loot: 0, blow: null, hurt: null, full: hp, up: 0, cover: 0 };
     }
-    Object.assign(f, { mood, x, z, one: !!wear, hp, t: 0, swing: 0, stagger: 0, atk: 0.8 + Math.random(), vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, loot: 0 });
+    Object.assign(f, { mood, x, z, one: !!wear, hp, t: 0, swing: 0, stagger: 0, atk: 0.8 + Math.random(), vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, loot: 0, blow: null, hurt: null, full: hp, up: 0, cover: 0, wild: undefined, name: undefined });
+    Blood.clean(f.h);
     if (f.gun) f.gun.visible = false;
     f.h.group.visible = true;
     f.h.group.rotation.set(0, f.yaw, 0);
@@ -432,37 +453,90 @@ export class CrimeWorld {
   punch(): number | null {
     const p = this.host.player();
     if (p.driving || p.indoors !== 'none' || this.punchCd > 0) return null;
-    this.combo = this.comboT > 0 ? (this.combo + 1) % 3 : 0;
-    const heavy = this.combo === 2;
-    this.comboT = 0.9;
-    this.punchCd = heavy ? 0.62 : 0.36;
-    this.punchAnim = heavy ? 0.42 : 0.28;
-    const f = this.closest(2.2, (q) => q.mood !== 'down' && (q.role === 'thug' || q.role === 'cop' || q.mood === 'fight'), p.yaw) ?? this.closest(1.9, (q) => q.mood === 'fight') ?? this.reach(2.1, p.yaw);
+    this.combo = this.comboT > 0 ? (this.combo + 1) % COMBO.length : 0;
+    const move = COMBO[this.combo], sec = MOVE_SEC[move];
+    this.comboT = sec + 0.8;
+    this.punchCd = sec * 0.86 + (move === 'hook' || move === 'upper' ? 0.3 : 0); // big ones leave you open
+    this.punchAnim = sec;
+    const f = this.closest(2.4, (q) => q.mood !== 'down' && (q.role === 'thug' || q.role === 'cop' || q.mood === 'fight'), p.yaw) ?? this.closest(2.1, (q) => q.mood === 'fight') ?? this.reach(2.2, p.yaw);
+    this.mine = { move, t: 0, sec, f, done: false, flip: false };
     playSfx('whoosh');
-    if (!f) return p.yaw;
-    const yaw = Math.atan2(f.x - p.x, f.z - p.z);
-    const caught = f.loot > 0;
-    this.hit(f, (heavy ? 22 : 12) * punchMult(this.strength), yaw, heavy ? 5.5 : 2);
-    if (f.role === 'cop') this.commit('hit_officer', true);
-    else if (f.role === 'civ' && !caught) this.commit(f.hp <= 0 ? 'knockout' : 'assault');
-    return yaw;
+    return f ? Math.atan2(f.x - p.x, f.z - p.z) : p.yaw;
   }
 
-  private hit(f: Fighter, dmg: number, yaw: number, push: number): void {
+  /** The moment your fist gets there. People move: it may find nothing. */
+  private stepMine(dt: number): void {
+    if (this.myHurt && (this.myHurt.t += dt) > 0.5) this.myHurt = null;
+    const m = this.mine;
+    if (!m) return;
+    m.t += dt;
+    if (m.t >= m.sec) { this.mine = null; return; }
+    if (m.done || m.t < m.sec * IMPACT[m.move]) return;
+    m.done = true;
+    const f = m.f, p = this.host.player();
+    if (!f || f.mood === 'down' || f.mood === 'gone' || Math.hypot(f.x - p.x, f.z - p.z) > FORCE[m.move].reach + 0.35) return;
+    const yaw = Math.atan2(f.x - p.x, f.z - p.z), caught = f.loot > 0, q = FORCE[m.move];
+    // People who know what they are doing cover up, and then it is their turn
+    if (f.mood === 'fight' && f.role !== 'civ' && m.move !== 'hook' && m.move !== 'upper' && Math.random() < 0.3) {
+      f.cover = 0.55; f.hp -= q.dmg * 0.2; f.atk = Math.min(f.atk, 0.3); f.vx += Math.sin(yaw) * 0.8; f.vz += Math.cos(yaw) * 0.8;
+      playSfx('step'); this.host.shake(0.008);
+      return;
+    }
+    this.hit(f, q.dmg * punchMult(this.strength), yaw, q.push, m.move);
+    this.host.shake(0.012 + q.dmg * 0.0022);
+    if (f.role === 'cop') this.commit('hit_officer', true);
+    else if (f.role === 'civ' && !caught) { this.commit(f.hp <= 0 ? 'knockout' : 'assault'); this.standUp(f); }
+  }
+  /** Your body while all this is going on. Returns false when there is nothing to show. */
+  pose(h: Human, t: number): boolean {
+    if (this.mine) strike(h, this.mine.move, this.mine.t / this.mine.sec, t, this.mine.flip);
+    else if (this.blocking) guard(h, t, true);
+    else if (this.comboT > 0 || (this.myHurt && this.attackers.size)) guard(h, t);
+    else if (!this.myHurt) return false;
+    if (this.myHurt) reel(h, this.myHurt.move, this.myHurt.t / 0.5, this.myHurt.side);
+    return true;
+  }
+
+  /** Now and then somebody decides that this is not going to happen in front of them. */
+  private standUp(victim: Fighter): void {
+    if (this.shoutCd > 0 || this.fighters.filter((q) => q.mood === 'fight').length > 3) return;
+    this.shoutCd = 7;
+    const r = Math.random(), p = this.host.player();
+    if (r > 0.4) { if (r < 0.8) this.host.say('Bystander', SHOCK[Math.floor(Math.random() * SHOCK.length)]); return; }
+    const t = this.host.takePerson(p.x, p.z, 11);
+    if (!t) return;
+    const n = this.spawn('civ', t.x, t.z, 'fight', t.wear ? 60 : 44, t.idx, t.wear);
+    n.yaw = t.ry; n.atk = 1.2;
+    this.host.say('Bystander', BRAVE[Math.floor(Math.random() * BRAVE.length)]);
+    void victim;
+  }
+
+  private hit(f: Fighter, dmg: number, yaw: number, push: number, move: Move | null = null): void {
     f.hp -= dmg;
-    f.stagger = 0.45;
+    const light = move === 'jab' || move === 'cross';
+    f.stagger = light ? 0.16 : 0.45;
     f.grab = 0;
-    f.atk = Math.max(f.atk, 0.7);
+    f.atk = Math.max(f.atk, light ? 0.12 : 0.7);
+    if (move !== 'jab') f.blow = null; // it is hard to finish a punch you have stopped thinking about
     f.vx += Math.sin(yaw) * push;
     f.vz += Math.cos(yaw) * push;
-    playSfx('punch');
+    const left = f.hp / f.full, side = move === 'hook' ? 1 : Math.random() < 0.5 ? 1 : -1, y = this.host.ground(f.x, f.z);
+    if (move) {
+      playSfx('punch');
+      f.hurt = { move, t: 0, side };
+      if (move !== 'jab' && move !== 'shove') this.blood.spray(f.x, y + 1.52, f.z, yaw + side * 0.5, dmg / 40);
+      if (left < 0.8) this.blood.face(f.h, left <= 0.05 ? 3 : left < 0.45 ? 2 : 1);
+    } else {
+      this.blood.spray(f.x, y + 1.15, f.z, yaw, 0.55);
+      if (f.hp <= 0) this.blood.spot(f.x - Math.sin(f.yaw) * 0.8, f.z - Math.cos(f.yaw) * 0.8, y, 0.85);
+    }
     if (f.loot > 0 && f.hp <= 14) { const n = f.loot; f.loot = 0; f.hp = 0; this.thief = null; this.onCaughtThief(n); }
     if (f.hp <= 0) {
-      f.mood = 'down';
-      f.t = 0;
+      if (f.mood !== 'down') { f.mood = 'down'; f.t = 0; f.up = 0; if (move) this.blood.spot(f.x + Math.sin(yaw) * 0.9, f.z + Math.cos(yaw) * 0.9, y, 0.28); }
     } else if (f.role === 'civ' && f.mood !== 'fight') {
-      f.mood = Math.random() < 0.3 ? 'fight' : 'flee';
+      f.mood = f.wild ?? Math.random() < 0.3 ? 'fight' : 'flee';
       f.t = 0;
+      if (this.shoutCd <= 0) { this.shoutCd = 5; this.host.say(f.name ?? 'Stranger', f.mood === 'fight' ? MAD[Math.floor(Math.random() * MAD.length)] : SCARED[Math.floor(Math.random() * SCARED.length)]); }
     }
   }
 
@@ -539,10 +613,9 @@ export class CrimeWorld {
     let want = f.yaw;
 
     if (f.mood === 'down') {
-      g.rotation.x += (-Math.PI / 2 - g.rotation.x) * Math.min(1, dt * 7);
       if (f.dead) { if (f.t > 40 && d > 22 || f.t > 120) return this.drop(f); }
       else if (f.t > (f.role === 'cop' ? 11 : 16)) {
-        if (f.role === 'civ' || f.role === 'cop') { f.mood = f.role === 'cop' ? 'fight' : 'flee'; f.hp = 30; f.t = 0; }
+        if (f.role === 'civ' || f.role === 'cop') { if ((f.up += dt / 1.5) >= 1) { f.up = 0; f.mood = f.role === 'cop' ? 'fight' : 'flee'; f.hp = 30; f.t = 0; } }
         else if (d > 40) return this.drop(f);
       }
     } else {
@@ -592,14 +665,32 @@ export class CrimeWorld {
           f.atk -= dt;
           if (f.atk <= 0) {
             f.atk = 1.15 + Math.random() * 0.9;
-            f.swing = 0.3;
-            playSfx('punch');
-            this.onHurt(this.blocking ? 1.5 : f.role === 'thug' ? 6 : 4, f.role === 'thug' ? 'a gang member' : 'an angry local');
+            const r = Math.random();
+            f.blow = { move: r < 0.4 ? 'jab' : r < 0.7 ? 'cross' : r < 0.9 ? 'hook' : 'upper', t: 0, done: false, flip: Math.random() < 0.25 };
+            playSfx('whoosh');
           }
         }
       } else if (f.role === 'thug' && d < 13 && !p.driving) {
         for (const q of this.fighters) if (q.role === 'thug' && q.mood === 'idle') { q.mood = 'fight'; q.t = 0; }
       }
+    }
+
+    if (f.hurt && (f.hurt.t += dt) > 0.5) f.hurt = null;
+    if (f.blow) { // you can see it coming: get back, or get your hands up
+      const b = f.blow, sec = MOVE_SEC[b.move] * 1.35;
+      b.t += dt;
+      speed *= 0.3;
+      if (!b.done && b.t >= sec * IMPACT[b.move]) {
+        b.done = true;
+        if (d < FORCE[b.move].reach && !p.driving) {
+          const full = FORCE[b.move].dmg * (f.role === 'thug' ? 0.58 : 0.4);
+          playSfx('punch');
+          this.myHurt = { move: this.blocking ? 'jab' : b.move, t: 0, side: Math.random() < 0.5 ? 1 : -1 };
+          if (!this.blocking && b.move !== 'jab') this.blood.spray(p.x, p.y + 1.5, p.z, f.yaw, 0.2);
+          this.onHurt(this.blocking ? full * 0.2 : full, f.role === 'thug' ? 'a gang member' : 'an angry local');
+        }
+      }
+      if (b.t >= sec) f.blow = null;
     }
 
     f.yaw += wrap(want - f.yaw) * Math.min(1, dt * 9);
@@ -624,10 +715,15 @@ export class CrimeWorld {
     f.phase += speed * dt * 1.9;
     this.host.gait(f.h, speed > 0.2 ? Math.sin(f.phase) * Math.min(0.85, 0.3 + speed * 0.08) : 0);
     f.swing = Math.max(0, f.swing - dt);
+    unwind(f.h);
     letGo(f.h);
+    if (f.mood === 'down') { g.rotation.x = f.up > 0 ? rise(f.h, f.up) : fall(f.h, f.t, Math.floor(f.full + f.phase)); return; }
     if (f.gun?.visible) fist(f.h.leftArm, 0.8);
-    if (f.armed && f.mood !== 'down' && (f.role === 'thug' ? f.mood === 'fight' : f.swing > 0 || f.atk < 0.9)) aimPose(f.h, f.swing * 3);
-    else if (f.mood === 'fight' && f.role !== 'cop' && d < 7) pose(f.h, f.swing / 0.3, false);
+    if (f.armed && (f.role === 'thug' ? f.mood === 'fight' : f.swing > 0 || f.atk < 0.9)) aimPose(f.h, f.swing * 3);
+    else if (f.blow) strike(f.h, f.blow.move, f.blow.t / (MOVE_SEC[f.blow.move] * 1.35), f.phase, f.blow.flip);
+    else if (f.mood === 'fight' && f.role !== 'cop' && d < 3.4) { const legs = [f.h.leftLeg, f.h.rightLeg].map((l) => [l.rotation.x, (l.userData.lower as THREE.Object3D).rotation.x]); guard(f.h, this.time + f.full); if (speed > 0.4) [f.h.leftLeg, f.h.rightLeg].forEach((l, i) => { l.rotation.x = legs[i][0]; (l.userData.lower as THREE.Object3D).rotation.x = legs[i][1]; }); }
+    if ((f.cover = Math.max(0, f.cover - dt)) > 0 && !f.blow) guard(f.h, this.time, true);
+    if (f.hurt) reel(f.h, f.hurt.move, f.hurt.t / 0.5, f.hurt.side);
     if (f.mood === 'held') { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = 0.55; }
     if (f.role === 'cop' && f.grab > 0.05) { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = -1.35; }
   }
@@ -1091,6 +1187,9 @@ export class CrimeWorld {
     this.punchAnim = Math.max(0, this.punchAnim - dt);
     this.comboT = Math.max(0, this.comboT - dt);
     this.bumpCd = Math.max(0, this.bumpCd - dt);
+    this.shoutCd = Math.max(0, this.shoutCd - dt);
+    this.stepMine(dt);
+    this.blood.update(dt);
     this.runOver();
     this.pickAttackers();
     for (const f of [...this.fighters]) this.stepFighter(f, dt);
@@ -1099,7 +1198,12 @@ export class CrimeWorld {
   }
 }
 
-/** Guard stance, and a straight punch when k goes 1 -> 0. */
+const MAD = ['Right. RIGHT. Hold my shopping.', 'You hit me? You hit ME?', 'Oh, you have picked the wrong morning.', 'I did four years of judo and I have been waiting.', 'My mother hits harder than that!', 'Come here. Come HERE.'];
+const SCARED = ['Ow! What did I do?', 'Help! Somebody!', 'Take it, take it, whatever it is!', 'My nose! That is my actual nose!', 'You are insane!'];
+const SHOCK = ['Leave them alone!', 'I am ringing the police!', 'Did you SEE that?', 'What is wrong with you?', 'Oh my days.'];
+const BRAVE = ['Oi! Try that with somebody who is looking!', 'Enough! You want one? Have one with me!', 'Not on my street.', 'Pick on ME, then!'];
+
+/** Hands up, for anything that only needs the stance (holding a rod, and so on). */
 export function pose(h: Human, k: number, left: boolean): void {
   const low = (m: THREE.Object3D, r: number): void => { const l = m.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x = r; };
   const jab = k > 0 ? Math.sin(Math.min(1, k) * Math.PI) : 0;

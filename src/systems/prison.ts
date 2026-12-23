@@ -109,3 +109,30 @@ export const SCARES = [
   { who: 'Three men by the weights', text: 'The conversation stops as you walk past. One of them is holding a dumb-bell the way you would hold a bottle. "Somebody says you talk to guards."', talk: '"I talk to everybody," you say. "It is how I found out about your appeal." There is a pause. "What about my appeal?"' },
   { who: 'A very calm man', text: 'He has your letter. The one from outside. He has not opened it. "What is this worth to you?" he says.', talk: '"Read it," you say. "Then you will be as bored as I am." He laughs, slightly, and gives it back.' },
 ];
+
+// ---------------------------------------------------------------- Free will
+export type Zone = 'cell' | 'wing' | 'workshop' | 'laundry' | 'canteen' | 'gym' | 'yard' | 'office' | 'max';
+/** Which part of Greywater a spot is in, measured from the middle of it. */
+export function zoneAt(x: number, z: number): Zone {
+  if (x > 14.8) return z > 8.6 ? 'max' : 'office';
+  if (x < -24.7 && z > 15.1) return 'cell';
+  if (z > 4.7) return 'wing';
+  if (x > 0.4) return z > -5.4 ? 'gym' : 'yard';
+  if (x < -14.4) return 'workshop';
+  return z < -13.4 ? 'laundry' : 'canteen';
+}
+/** Nothing stops you being anywhere. This is only how much they mind. */
+export function minds(slot: Slot, zone: Zone): 'no' | 'nag' | 'drag' {
+  if (zone === 'office') return 'drag';
+  if (slot === 'lock') return zone === 'cell' ? 'no' : 'drag';
+  if (slot === 'roll') return zone === 'cell' || zone === 'wing' ? 'no' : 'drag';
+  if (slot === 'work') return zone === 'workshop' || zone === 'laundry' ? 'no' : 'nag';
+  return 'no';
+}
+export const CONDUCT = { ignored: -5, slow: -2, dragged: -12, shove: -8, inmate: -9, guard: -30, riot: -45, caught: -20 } as const;
+export function behave(p: PrisonSave, by: number): void { p.conduct = Math.max(0, Math.min(100, p.conduct + by)); }
+/** Pulling out of a guard's grip. */
+export const shrugOff = (strength: number, rnd: () => number = Math.random): boolean => rnd() < 0.24 + strength * 0.004;
+/** Enough people have to think you are worth getting hurt for. */
+export const RIOT_NAME = 30;
+export const canRiot = (p: PrisonSave): boolean => p.name >= RIOT_NAME && !p.max;

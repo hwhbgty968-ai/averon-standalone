@@ -8,6 +8,8 @@ export interface Person {
   rightArm: THREE.Object3D;
   leftLeg: THREE.Object3D;
   rightLeg: THREE.Object3D;
+  body?: THREE.Object3D;
+  head?: THREE.Object3D;
 }
 
 export interface InteriorNpc {
@@ -22,6 +24,8 @@ export interface InteriorNpc {
   chatterAt: number;
   /** Floating overhead nameplate sprite (highlighted with a gold star when active for a lore quest). */
   badge?: THREE.Sprite;
+  /** Moved by something else: only the talking is done here. */
+  live?: boolean;
   badgeQuest?: boolean;
 }
 

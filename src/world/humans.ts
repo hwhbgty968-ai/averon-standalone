@@ -13,6 +13,9 @@ export interface Human {
   rightArm: THREE.Object3D;
   leftLeg: THREE.Object3D;
   rightLeg: THREE.Object3D;
+  /** Turns and leans everything above and below it. */
+  body?: THREE.Object3D;
+  head?: THREE.Object3D;
 }
 
 export interface Uniform {
@@ -937,13 +940,21 @@ export function buildHuman(idx: number, isPlayer: boolean, uniform?: Uniform): H
   const [ll, ll2] = limb(-1, J.hip, J.knee);
   const [rl, rl2] = limb(1, J.hip, J.knee);
   const head = bone(J.head, body);
+  // Where the tip of the nose is, measured off this particular face the first time somebody needs to know
+  Object.defineProperty(head.userData, 'face', { configurable: true, get: () => {
+    let best: V3 = [0, J.head[1] + 0.09, 0];
+    for (let i = 0; i < S.p.length; i += 3) if (Math.abs(S.p[i]) < 0.012 && S.p[i + 1] > J.head[1] + 0.03 && S.p[i + 2] > best[2]) best = [S.p[i], S.p[i + 1], S.p[i + 2]];
+    const face = { nose: [0, best[1] - J.head[1], best[2] - J.head[2]] };
+    Object.defineProperty(head.userData, 'face', { value: face, writable: true, configurable: true });
+    return face;
+  } });
   const fingers = (s: number, low: THREE.Bone): [THREE.Bone, THREE.Bone] => {
     const u = bone([J.wrist[0] * s - 0.003 * s - J.elbow[0] * s, J.wrist[1] - 0.076 * (S.k / 0.1) - J.elbow[1], J.wrist[2] - J.elbow[2] + 0.02], low), t = bone([-0.004 * s, -0.038 * (S.k / 0.1), 0], u);
     low.userData.fist = (k: number): void => { u.rotation.z = -1.25 * k * s; t.rotation.z = -1.5 * k * s; };
     return [u, t];
   };
   root.add(new Figure(key, (lod) => tailor(look, lod, S), [body, la, la2, ra, ra2, ll, ll2, rl, rl2, head, ...fingers(-1, la2), ...fingers(1, ra2)]));
-  return { group, leftArm: la, rightArm: ra, leftLeg: ll, rightLeg: rl };
+  return { group, leftArm: la, rightArm: ra, leftLeg: ll, rightLeg: rl, body, head };
 }
 
 /** Colours of somebody, so the distant crowd matches who they turn out to be up close. */

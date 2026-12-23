@@ -10,7 +10,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { QualityPreset } from '../systems/types';
 import { VENUES } from '../systems/catalogs';
 import { playSfx, setRainSound, setIndoors, startMusic, stopMusic, startSiren, stopSiren, playMurmur } from '../systems/audio';
-import { buildHuman, fist, redress } from './humans';
+import { buildHuman, fist, redress, type Human } from './humans';
 import { HomesDistrict } from './homes';
 import { Beacon } from './beacon';
 import { buildMegaCity, COARSE, type Traffic } from './megacity';
@@ -39,6 +39,7 @@ import { Port } from './port';
 import { Outlands } from './outlands';
 import { Flight } from './planes';
 import { FAR, LAND_Z } from '../systems/outlands';
+import { strike as throwIt, unwind } from './fight';
 import { Shady } from './shady';
 import { Roadworks } from './roadworks';
 import { squeezed, strike, swerve, under as holeUnder, type Hole, type RoadSave } from '../systems/roads';
@@ -459,7 +460,7 @@ export class CityWorld {
         for (const o of this.leafMeshes) if (o.visible) { o.visible = false; hidden.push(o); } // cut-outs would be shaded as solid squares
         for (const f of this.farList) if (f.o.visible && Math.hypot(f.x - this.camera.position.x, f.z - this.camera.position.z) - f.r > 90) { f.o.visible = false; hidden.push(f.o); }
         // People have a sharp shadow of their own; here they would only leave a dark smudge around themselves
-        for (const o of [...this.carFx.soft, ...this.fountain.soft, ...this.crashScene.soft, ...this.crime.fx.soft, ...this.heist.fx.soft, ...(this.works?.soft ?? [])]) if (o.visible) { o.visible = false; hidden.push(o); }
+        for (const o of [...this.carFx.soft, ...this.fountain.soft, ...this.crashScene.soft, ...this.crime.fx.soft, ...this.crime.blood.soft, ...this.heist.fx.soft, ...(this.works?.soft ?? [])]) if (o.visible) { o.visible = false; hidden.push(o); }
         if (this.beam?.visible) { this.beam.visible = false; hidden.push(this.beam); }
         const folk = [this.playerGroup, ...this.walkers.map((w) => w.group), ...this.staff.map((q) => q.group), ...mega.street.closeUp(), ...this.crime.people(), ...this.port.crew(), ...this.shady.crew(), ...this.out.crew(), ...this.heist.crew(), ...(this.works?.crew() ?? [])];
         for (const o of folk) if (o?.visible) { o.visible = false; hidden.push(o); }
@@ -516,6 +517,7 @@ export class CityWorld {
     const av = this.createPedestrian(4, true);
     this.playerGroup = av.group;
     this.playerLA = av.leftArm;
+    this.playerBody = av.body; this.playerHead = av.head;
     this.playerRA = av.rightArm;
     this.playerLL = av.leftLeg;
     this.playerRL = av.rightLeg;
@@ -2225,6 +2227,8 @@ export class CityWorld {
       night: () => WORLD_FX.uNight.value,
       quiet: () => this.guns.ammo.quiet(),
       armed: () => !!this.guns.gun && !this.isDriving,
+      say: (who, text) => { this.chatterOut = { who, text }; },
+      shake: (k) => this.addShake(k),
       wallAt: (o, d, max) => this.clearView(o, o.x + d.x * max, o.y + d.y * max, o.z + d.z * max, 0, 0.05) * max,
       crowdRay: (o, d, min, max) => {
         const flat = d.x * d.x + d.z * d.z || 1e-6;
@@ -2849,6 +2853,15 @@ export class CityWorld {
     });
   }
 
+  private playerBody?: THREE.Object3D;
+  private playerHead?: THREE.Object3D;
+  /** Fists, blocks and blows, keeping your feet under you if you are walking. */
+  private fightPose(me: Human, moving: boolean): boolean {
+    const legs = [me.leftLeg, me.rightLeg].map((l) => [l.rotation.x, (l.userData.lower as THREE.Object3D).rotation.x]);
+    if (!this.crime.pose(me, this.simTime)) return false;
+    if (moving) [me.leftLeg, me.rightLeg].forEach((l, i) => { l.rotation.x = legs[i][0]; (l.userData.lower as THREE.Object3D).rotation.x = legs[i][1]; });
+    return true;
+  }
   private throwPunch(): void {
     if (this.frozen || this.cine || this.impLocked || this.activeShotIdx >= 0 || this.slowT > 0 || this.stamina < 0.06) return;
     const yaw = this.heist.live ? this.heist.punch(this.playerYaw) : this.crime.punch();
@@ -4462,16 +4475,7 @@ export class CityWorld {
     this.policeTimer = 7;
   }
 
-  private createPedestrian(idx: number, isPlayer = false): {
-    group: THREE.Group;
-    leftArm: THREE.Object3D;
-    rightArm: THREE.Object3D;
-    leftLeg: THREE.Object3D;
-    rightLeg: THREE.Object3D;
-  } {
-    const h = buildHuman(idx, isPlayer);
-        return h;
-  }
+  private createPedestrian(idx: number, isPlayer = false): Human { return buildHuman(idx, isPlayer); }
 
   private buildAmbientTrafficAndCrowd(): void {
     // 1. DRIVABLE Hero Glossy Black GT Supercar!
@@ -5378,7 +5382,8 @@ export class CityWorld {
           if (this.stamina <= 0) this.winded = true;
           else if (this.stamina > 0.3) this.winded = false;
           this.slowT = Math.max(0, this.slowT - clampedDt);
-          const me = { group: this.playerGroup, leftArm: this.playerLA, rightArm: this.playerRA, leftLeg: this.playerLL, rightLeg: this.playerRL };
+          const me = { group: this.playerGroup, leftArm: this.playerLA, rightArm: this.playerRA, leftLeg: this.playerLL, rightLeg: this.playerRL, body: this.playerBody, head: this.playerHead };
+          unwind(me);
           if (this.heist.crouch) { // down behind the counter
             for (const l of [this.playerLL, this.playerRL]) { l.rotation.x = l.rotation.x * 0.6 - 0.95; const k = l.userData.lower as THREE.Object3D | undefined; if (k) k.rotation.x = k.rotation.x * 0.4 + 1.55; }
             this.playerLA.rotation.x -= 0.5; this.playerRA.rotation.x -= 0.5;
@@ -5391,9 +5396,8 @@ export class CityWorld {
             this.camera.getWorldDirection(look);
             if (this.guns.aiming || this.guns.ready > 0) this.playerYaw = this.camYaw + Math.PI;
             this.guns.hold(me, clampedDt, Math.asin(THREE.MathUtils.clamp(look.y, -1, 1)), this.stride);
-          } else if (this.crime.blocking) { pose(me, 0, false); me.leftArm.rotation.x = me.rightArm.rotation.x = -1.25; }
-          else if (this.heist.punchT > 0) pose(me, this.heist.punchT / 0.3, true);
-          else if (this.crime.punchAnim > 0) pose(me, this.crime.punchAnim / 0.3, Math.floor(this.simTime * 2.6) % 2 === 0);
+          } else if (this.heist.punchT > 0) throwIt(me, 'cross', 1 - this.heist.punchT / 0.3, this.simTime);
+          else if (!this.interiorId && !this.swimming && this.fightPose(me, isMoving)) { /* fists up */ }
           else if (this.port.fishing) { this.playerYaw = this.camYaw + Math.PI; pose(me, 0, false); me.leftArm.rotation.x = -0.75; me.rightArm.rotation.x = -0.85; for (const a of [me.leftArm, me.rightArm]) { const l = a.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x = -0.8; } }
         }
 

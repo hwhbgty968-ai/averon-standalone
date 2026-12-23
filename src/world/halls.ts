@@ -131,13 +131,13 @@ class Hall {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshBasicMaterial({ map: t }));
     m.position.set(x, y, z); m.rotation.x = Math.PI / 2; this.group.add(m);
   }
-  person(id: string, name: string, role: string, dialogue: string, x: number, z: number, yaw: number, idx: number, anim: InteriorNpc['anim'], chatter: string[], wear?: Uniform): void {
+  person(id: string, name: string, role: string, dialogue: string, x: number, z: number, yaw: number, idx: number, anim: InteriorNpc['anim'], chatter: string[], wear?: Uniform, live = false): void {
     const p = this.mk(idx, wear);
     p.group.position.set(x, 0.02, z);
     p.group.rotation.y = yaw;
     this.group.add(p.group);
-    this.solid(0.8, 0.8, x, z, 1.8);
-    this.npcs.push({ id, name, role, dialogue, person: p, anim, phase: idx * 1.3, chatter, chatterAt: 5 + (idx % 11) * 1.9 });
+    if (!live) this.solid(0.8, 0.8, x, z, 1.8);
+    this.npcs.push({ live, id, name, role, dialogue, person: p, anim, phase: idx * 1.3, chatter, chatterAt: 5 + (idx % 11) * 1.9 });
   }
   text(lines: string[], w: number, h: number, x: number, y: number, z: number, ry: number, ink: string, paper: string, px = 64, glow = true): void {
     const c = document.createElement('canvas');
@@ -167,7 +167,7 @@ class Hall {
   }
 }
 
-const INMATE: Uniform = { jacket: '#c8642a', pants: '#b85a24' }, GUARD: Uniform = { jacket: '#1f2f4f', pants: '#161d2c', hat: '#111827', stripe: '#c8d2e0' };
+export const INMATE: Uniform = { jacket: '#c8642a', pants: '#b85a24' }, GUARD_WEAR: Uniform = { jacket: '#1f2f4f', pants: '#161d2c', hat: '#111827', stripe: '#c8d2e0' };
 export const PRISON = { W: 58, D: 40 };
 /** Parts of the prison, relative to the middle of it. */
 export const WINGS: Record<'cell' | 'max' | 'wing' | 'all', Box> = {
@@ -256,7 +256,8 @@ export function buildPrison(id: string, name: string, o: THREE.Vector3, mk: Mk):
   h.light(4.5, 5, -12, '#dcecff', 20, 15); h.light(11, 5, -13, '#dcecff', 16, 13);
   // --- Maximum security (far right): three doors, no windows
   h.wall('z', 14.8, -20, 20, '#5d6268', [[1.6, 1.9]]);
-  h.box(0.36, 2.7, 2, 14.8, 1.35, 1.6, '#9a3b2a', true);
+  h.solid(0.36, 2, 14.8, 1.6, 2.7, false);
+  { const door = new THREE.Mesh(new THREE.BoxGeometry(0.3, 2.7, 1.95), new THREE.MeshStandardMaterial({ color: '#9a3b2a', roughness: 0.6 })); door.position.set(14.8, 1.35, 1.6); door.castShadow = door.receiveShadow = true; h.group.add(door); h.group.userData.door = door; }
   h.text(['MAXIMUM', 'SECURITY'], 1.7, 0.8, 14.63, 3.2, 1.6, -Math.PI / 2, '#ffffff', '#9a3b2a', 170, false);
   h.wall('x', 8.6, 14.8, 29, '#5d6268', [[21, 0.01]]);
   for (const x of [16.8, 28.6]) h.box(0.3, 6.4, 11, x, 3.2, 14.3, '#575c62', true);
@@ -269,7 +270,7 @@ export function buildPrison(id: string, name: string, o: THREE.Vector3, mk: Mk):
   h.box(6, 1.1, 1, 22, 0.55, -4, '#3b4553', true); h.shine(1.2, 0.7, 0.05, 21, 1.6, -4.1, '#7fb0d8'); h.shine(1.2, 0.7, 0.05, 23, 1.6, -4.1, '#7fb0d8');
 
   // --- People
-  h.person('hale', 'Officer Hale', 'Wing officer', 'soul_hale', 9, 8.4, -1.4, 72, 'idle', ['Walk, do not run.', 'Shirts in. It is not a beach.', 'I can hear you thinking about it.'], GUARD);
+  h.person('hale', 'Officer Hale', 'Wing officer', 'soul_hale', 9, 8.4, -1.4, 72, 'idle', ['Walk, do not run.', 'Shirts in. It is not a beach.', 'I can hear you thinking about it.'], GUARD_WEAR, true);
   h.person('tomasz', 'Tomasz', 'Drove a car', 'soul_tomasz', -13.6, 9.6, Math.PI / 2, 24, 'idle', ['The horse goes round corners.', 'My mother writes. She thinks I am at sea.'], INMATE);
   h.person('bishop', 'Bishop', 'Has his own tea', 'soul_bishop', -21.6, 9.6, Math.PI / 2, 40, 'idle', ['The tea is better than the company.', 'Everything is a matter of terms.'], { jacket: '#c8642a', pants: '#2a2c33' });
   h.person('fenn', 'Old Fenn', 'Does the floors', 'soul_fenn', -7.4, -16.2, 2.4, 52, 'sway', ['Mind the wet.', 'You learn a floor.', 'Listen. No? Give it time.'], { jacket: '#8a8f7a', pants: '#5b5f50' });
@@ -277,9 +278,8 @@ export function buildPrison(id: string, name: string, o: THREE.Vector3, mk: Mk):
   h.person('cookie', 'Dessert', 'Canteen', 'jail_cook', -12.3 - 2.0 + 0.2, -8.6, Math.PI / 2, 34, 'idle', ['Next!', 'There is no dessert. That is just my name.'], { jacket: '#e8e6de', pants: '#b85a24' });
   h.person('coach', 'Mrs Ola', 'Runs the gym', 'jail_coach', 9.2, -1.2, 0.3, 45, 'idle', ['Knees. Knees! Thank you.', 'I have had presidents crying on that bench.'], { jacket: '#2f6a57', pants: '#1f2a28' });
   for (const [i, x, z, ry] of [[16, -4, 11.0, Math.PI], [28, -2.65, 9.6, -Math.PI / 2], [36, -12, 8.25, 0], [48, -20, 10.95, Math.PI]] as const) h.extra(i, x, z, ry, INMATE, 0.5);
-  for (const [i, x, z, ry] of [[10, 4.6, -10, 1], [54, 5.4, -9.2, 2.6], [22, 10.4, -14.4, -0.7], [6, 3.2, -0.4, 0.2]] as const) h.extra(i, x, z, ry, INMATE);
   for (const [i, x, z, ry] of [[12, -8.6, -3.85, 0], [30, -4.6, -5.75, Math.PI], [46, -9.2, -7.45, 0]] as const) h.extra(i, x, z, ry, INMATE, 0.5);
-  for (const [i, x, z, ry] of [[14, 13.2, 6.6, -2.2], [70, -16, 5.6, 0], [74, 1.6, -16, 1.4], [66, 22, -5.2, 0]] as const) h.extra(i, x, z, ry, GUARD);
+  h.extra(66, 22, -5.2, 0, GUARD_WEAR); // whoever is on the desk. Everybody else walks about: see jail.ts
 
   h.spot('bunk', 'Lie down', -26.8, 17.9, 1.9);
   h.spot('max_bunk', 'Lie down', 26, 17.7, 2.2);
@@ -287,6 +287,7 @@ export function buildPrison(id: string, name: string, o: THREE.Vector3, mk: Mk):
   h.spot('jail_wash', 'Load the washing', -9, -17.2, 1.8);
   h.spot('jail_eat', 'Take a tray', -12.2, -9.4, 1.7);
   h.spot('jail_gym', 'Bench press', 3.4, 0, 1.5); h.spot('jail_gym', 'Bench press', 7.2, 0, 1.5); h.spot('jail_gym', 'Bench press', 11, 0, 1.4);
+  h.spot('jail_cards', 'Sit in on the cards', -4, 7.7, 1.5);
   h.spot('jail_yard', 'Shoot hoops', 7.6, -15.6, 2.2);
   h.spot('jail_plan', 'Think about leaving', -27.2, 8, 1.8);
   h.spot('max_plan', 'Think about leaving', 19, 14, 2);
