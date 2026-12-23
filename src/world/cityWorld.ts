@@ -38,6 +38,9 @@ import type { OwnBoat } from '../systems/port';
 import { WORLD_BOUNDS, cellAt, type Cell } from '../systems/cityPlan';
 import { CrashScene, type SceneEvent } from './crashScene';
 import { buildInterior, type InteriorDef } from './interiors';
+import { ElevationSystem } from './elevation';
+import { RacesAndModsWorld } from './racesWorld';
+import { getCarPerfMultipliers, type GarageState } from '../systems/garageAndRaces';
 import {
   createSignTexture,
   createSkyscraperFacadeTextures,
@@ -275,6 +278,12 @@ export class CityWorld {
   private activeShotIdx = -1;
   private simTime = 0;
 
+  public elevation!: ElevationSystem;
+  public races!: RacesAndModsWorld;
+  private camMode: 'Chase' | 'Close' | 'Hood' | 'First-Person' = 'Chase';
+  private carSpeedMult = 1;
+  private carGripMult = 1;
+
   constructor(container: HTMLElement) {
     installNearShadow();
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'default' });
@@ -465,6 +474,8 @@ export class CityWorld {
     }
     this.buildAmbientTrafficAndCrowd();
     this.dressBoulevard();
+    this.elevation = new ElevationSystem(this.scene, this.solids);
+    this.races = new RacesAndModsWorld(this.scene);
     this.planWalks();
 
     // Animated Player Avatar
@@ -480,6 +491,52 @@ export class CityWorld {
 
     this.bindInputs();
     this.updateLightingForClockTime(17.65);
+  }
+
+  public setVirtualKey(code: string, down: boolean): void {
+    if (down) this.keys.add(code);
+    else this.keys.delete(code);
+  }
+
+  public addLookDelta(dx: number, dy: number): void {
+    if (this.activeShotIdx >= 0) return;
+    if (this.isDriving) {
+      this.lookRound = THREE.MathUtils.clamp(this.lookRound - dx * 0.0055 * this.lookSpeed, -2.2, 2.2);
+      this.lookIdle = 0;
+    } else {
+      this.camYaw -= dx * 0.0055 * this.lookSpeed;
+      this.camPitch = Math.max(-0.35, Math.min(1.15, this.camPitch + dy * 0.0045 * this.lookSpeed));
+    }
+  }
+
+  public cycleCameraMode(): 'Chase' | 'Close' | 'Hood' | 'First-Person' {
+    const order: ('Chase' | 'Close' | 'Hood' | 'First-Person')[] = ['Chase', 'Close', 'Hood', 'First-Person'];
+    const idx = (order.indexOf(this.camMode) + 1) % order.length;
+    this.camMode = order[idx];
+    return this.camMode;
+  }
+
+  public getCameraMode(): 'Chase' | 'Close' | 'Hood' | 'First-Person' {
+    return this.camMode;
+  }
+
+  public applyCarMods(garage: GarageState): void {
+    const perf = getCarPerfMultipliers(garage);
+    this.carSpeedMult = perf.speedMult;
+    this.carGripMult = perf.gripMult;
+    if (this.heroCarGroup) this.races.applyCarMods(this.heroCarGroup, garage);
+  }
+
+  public getWeatherName(): string {
+    return this.weather;
+  }
+
+  public getHeroCarPos(): THREE.Vector3 {
+    return this.heroCarPos;
+  }
+
+  public isDrivingCar(): boolean {
+    return this.isDriving;
   }
 
   /** Weld the old centre's thousands of props together, and hand every lamp to the light pool. */
@@ -4348,13 +4405,15 @@ export class CityWorld {
         const steer = Math.abs(this.steerNow) < 0.004 ? 0 : this.steerNow;
         const wasSpeed = this.heroCarSpeed;
         const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 1.45 : 1.0;
-        const maxSpd = 32 * boost * this.getWeatherGrip() * (this.cur.fuel <= 0 ? 0.2 : 1);
+        const speedMult = this.cur.own ? this.carSpeedMult : 1;
+        const gripMult = this.cur.own ? this.carGripMult : 1;
+        const maxSpd = 32 * boost * speedMult * this.getWeatherGrip() * (this.cur.fuel <= 0 ? 0.2 : 1);
         this.cur.fuel = Math.max(0, this.cur.fuel - Math.abs(this.heroCarSpeed) * clampedDt * 0.0095 * boost);
         this.watchLights();
 
         if (throttle !== 0) {
           const braking = throttle * this.heroCarSpeed < 0;
-          const pull = braking ? 40 * this.getWeatherGrip() : 19 * boost * (1 - 0.55 * Math.min(1, (this.heroCarSpeed / Math.max(1, maxSpd)) ** 2)); // strong off the line, harder work at the top
+          const pull = braking ? 40 * this.getWeatherGrip() * gripMult : 19 * boost * speedMult * (1 - 0.55 * Math.min(1, (this.heroCarSpeed / Math.max(1, maxSpd)) ** 2)); // strong off the line, harder work at the top
           this.heroCarSpeed += throttle * pull * clampedDt;
         } else {
           this.heroCarSpeed *= Math.pow(0.22, clampedDt);
@@ -4368,7 +4427,7 @@ export class CityWorld {
           const dirSign = this.heroCarSpeed >= 0 ? 1 : -1;
           // Tyres bite harder at low speed; at pace the car wants to run wide
           const v = Math.abs(this.heroCarSpeed);
-          const rate = Math.min(1, v / 7) * (2.15 - Math.min(1.05, v * 0.026)) * (this.keys.has('Space') ? 1.45 : 1);
+          const rate = Math.min(1, v / 7) * (2.15 - Math.min(1.05, v * 0.026)) * Math.min(1.3, gripMult) * (this.keys.has('Space') ? 1.45 : 1);
           const dYaw = steer * rate * clampedDt * dirSign;
           this.heroCarYaw += dYaw;
           this.carSlip -= this.heroCarSpeed * Math.sin(dYaw) * (this.keys.has('Space') ? 0.95 : 0.5);
@@ -4460,8 +4519,8 @@ export class CityWorld {
           }
         }
 
-        // Chase camera: low and close, swinging wide in corners and pulling back with speed. Drag to look round the car
-        const targetFov = 56 + Math.min(19, pace * 0.46);
+        // Chase / Close / Hood / First-Person driving cameras (V to cycle)
+        const targetFov = (this.camMode === 'Hood' || this.camMode === 'First-Person' ? 66 : 56) + Math.min(19, pace * 0.46);
         this.camera.fov += (targetFov - this.camera.fov) * this.ease(0.08);
         this.camera.updateProjectionMatrix();
         this.lookIdle += clampedDt;
@@ -4469,15 +4528,30 @@ export class CityWorld {
         const drift = Math.atan2(this.carSlip, Math.max(8, pace)) * 0.7;
         this.chaseYaw += Math.atan2(Math.sin(this.heroCarYaw + drift - this.chaseYaw), Math.cos(this.heroCarYaw + drift - this.chaseYaw)) * this.ease(0.105);
         this.camYaw = this.heroCarYaw + Math.PI + this.lookRound;
-        const backDist = 6.3 + Math.min(1.5, pace * 0.04), viewYaw = this.chaseYaw + this.lookRound;
-        const targetCam = new THREE.Vector3(this.heroCarPos.x - Math.sin(viewYaw) * backDist, this.heroCarPos.y + 2.15, this.heroCarPos.z - Math.cos(viewYaw) * backDist);
-        {
-          const o = new THREE.Vector3(this.heroCarPos.x, this.heroCarPos.y + 1.6, this.heroCarPos.z);
-          const f = this.clearView(o, targetCam.x, targetCam.y, targetCam.z);
-          targetCam.lerpVectors(o, targetCam, Math.max(0.4, f));
+        const viewYaw = this.chaseYaw + this.lookRound;
+        if (this.camMode === 'Hood' || this.camMode === 'First-Person') {
+          const fwd = this.camMode === 'Hood' ? 0.85 : 0.15;
+          const up = this.camMode === 'Hood' ? 1.24 : 1.18;
+          const fwx = Math.sin(this.heroCarYaw), fwz = Math.cos(this.heroCarYaw);
+          this.camera.position.set(this.heroCarPos.x + fwx * fwd, this.heroCarPos.y + up, this.heroCarPos.z + fwz * fwd);
+          this.camera.lookAt(
+            this.heroCarPos.x + Math.sin(this.heroCarYaw + this.lookRound) * 24,
+            this.heroCarPos.y + up - 0.15,
+            this.heroCarPos.z + Math.cos(this.heroCarYaw + this.lookRound) * 24
+          );
+        } else {
+          const baseDist = this.camMode === 'Close' ? 4.4 : 6.3;
+          const backDist = baseDist + Math.min(1.5, pace * 0.04);
+          const camH = this.camMode === 'Close' ? 1.85 : 2.15;
+          const targetCam = new THREE.Vector3(this.heroCarPos.x - Math.sin(viewYaw) * backDist, this.heroCarPos.y + camH, this.heroCarPos.z - Math.cos(viewYaw) * backDist);
+          {
+            const o = new THREE.Vector3(this.heroCarPos.x, this.heroCarPos.y + 1.6, this.heroCarPos.z);
+            const f = this.clearView(o, targetCam.x, targetCam.y, targetCam.z);
+            targetCam.lerpVectors(o, targetCam, Math.max(0.4, f));
+          }
+          this.camera.position.lerp(targetCam, this.ease(0.3));
+          this.camera.lookAt(this.heroCarPos.x + Math.sin(viewYaw) * 1.6, this.heroCarPos.y + 1.12, this.heroCarPos.z + Math.cos(viewYaw) * 1.6);
         }
-        this.camera.position.lerp(targetCam, this.ease(0.3));
-        this.camera.lookAt(this.heroCarPos.x + Math.sin(viewYaw) * 1.6, this.heroCarPos.y + 1.12, this.heroCarPos.z + Math.cos(viewYaw) * 1.6);
         this.camera.rotateZ(-steer * Math.min(0.02, pace * 0.0007));
         const buzz = Math.max(0, pace - 26) * 0.00012 + this.shake * 0.05;
         if (buzz > 0) { this.camera.rotateX((Math.random() - 0.5) * buzz); this.camera.rotateY((Math.random() - 0.5) * buzz); }
@@ -4565,9 +4639,19 @@ export class CityWorld {
         this.settle(clampedDt, isMoving);
         this.playerGroup.position.copy(this.playerPos);
         this.playerGroup.rotation.set(this.swimming ? this.swimTilt : 0, this.playerYaw, 0, 'YXZ');
-        this.playerGroup.visible = true;
-
-        this.thirdPersonCam(0.18);
+        if (this.camMode === 'First-Person') {
+          this.playerGroup.visible = false;
+          const eyeY = this.playerPos.y + 1.62;
+          this.camera.position.set(this.playerPos.x, eyeY, this.playerPos.z);
+          this.camera.lookAt(
+            this.playerPos.x - Math.sin(this.camYaw) * Math.cos(this.camPitch) * 16,
+            eyeY - Math.sin(this.camPitch) * 16,
+            this.playerPos.z - Math.cos(this.camYaw) * Math.cos(this.camPitch) * 16
+          );
+        } else {
+          this.playerGroup.visible = true;
+          this.thirdPersonCam(0.18);
+        }
       }
     } else {
       const shot = REFERENCE_SHOTS[this.activeShotIdx];

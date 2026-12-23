@@ -63,6 +63,11 @@ export class AppUI {
   private jobKey = '';
   private hurtFlash = 0;
 
+  public onModShop?: () => void;
+  public onRaces?: () => void;
+  public onRadio?: () => void;
+  public onToggleTouch?: () => void;
+
   /** Job tracker: what to do next, distance, timer, hold progress and a compass arrow. */
   public updateJobHud(info: { dist: number; arrowRad: number; holdP: number; near: boolean } | null): void {
     const j = this.store.job;
@@ -298,7 +303,34 @@ export class AppUI {
     this.hurtEl = document.createElement('div');
     this.hurtEl.className = 'hurt-overlay';
     document.body.appendChild(this.hurtEl);
-    br.append(this.shotBtn, this.gfxBtn, wxBtn, sndBtn, emBtn);
+    const modBtn = document.createElement('button');
+    modBtn.className = 'dock-btn';
+    modBtn.textContent = 'Mod Shop';
+    modBtn.onclick = () => this.onModShop?.();
+    const raceBtn = document.createElement('button');
+    raceBtn.className = 'dock-btn';
+    raceBtn.textContent = 'Street Races';
+    raceBtn.onclick = () => this.onRaces?.();
+    dock.append(modBtn, raceBtn);
+
+    const camModeBtn = document.createElement('button');
+    camModeBtn.className = 'mini-btn';
+    camModeBtn.textContent = 'View: Chase (V)';
+    camModeBtn.onclick = () => {
+      const m = this.world.cycleCameraMode();
+      camModeBtn.textContent = `View: ${m} (V)`;
+      this.store.toast('Camera View', `Switched to ${m} camera.`, 'info');
+    };
+    const radioBtn = document.createElement('button');
+    radioBtn.className = 'mini-btn';
+    radioBtn.textContent = 'Radio (R)';
+    radioBtn.onclick = () => this.onRadio?.();
+    const touchBtn = document.createElement('button');
+    touchBtn.className = 'mini-btn';
+    touchBtn.textContent = 'Touch HUD';
+    touchBtn.onclick = () => this.onToggleTouch?.();
+
+    br.append(this.shotBtn, camModeBtn, radioBtn, touchBtn, this.gfxBtn, wxBtn, sndBtn, emBtn);
     // Everything that is not needed while playing lives behind one button, so the city fills the screen
     this.menuEl = document.createElement('div');
     this.menuEl.className = 'quick-menu interactive';
@@ -666,11 +698,24 @@ export class AppUI {
         this.triggerWorldInteract();
       } else if (e.code === 'KeyP') {
         this.togglePhotoMode();
+      } else if (e.code === 'KeyV') {
+        const m = this.world.cycleCameraMode();
+        this.store.toast('Camera View', `Switched to ${m} camera.`, 'info');
+      } else if (e.code === 'KeyR' && this.world.isDrivingCar()) {
+        this.onRadio?.();
       } else if (e.code === 'F8') {
         e.preventDefault();
         this.cycleShot();
       }
     });
+  }
+
+  public triggerInteract(): void {
+    this.triggerWorldInteract();
+  }
+
+  public openQuickMenu(): void {
+    this.toggleMenu();
   }
 
   private cycleQuality(): void {

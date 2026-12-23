@@ -15,6 +15,9 @@ import { COUNTY_Z, FAR_PLACES, LAND_Z } from './systems/outlands';
 import { MANHUNT } from './systems/civics';
 import { FUEL_PRICE } from './systems/services';
 import { playSfx, setEngine, unlockAudio } from './systems/audio';
+import { RadioSystem, type RadioContextSnapshot } from './systems/radio';
+import { GarageRaceUI } from './ui/garageRaceUI';
+import { TouchGamepadController } from './ui/touchGamepad';
 
 for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, () => unlockAudio(), { passive: true });
 
@@ -144,8 +147,71 @@ store.hooks.cab = (x, z) => world.teleportPlayer(x, z);
 store.hooks.carFixed = () => world.setCarHealth(100);
 world.setHomeInfo(store.state.housing.currentHomeId, store.state.housing.ownedHomes, store.life.homeUpgrades ?? {});
 
-const shell = new Shell(world, ui.hud, { closePanels: () => ui.closePanels(), quality: () => ui.qualityName, cycleQuality: () => ui.pickQuality(), hasSave: store.hadSave });
+const radio = new RadioSystem();
+const getRadioSnapshot = (): RadioContextSnapshot => ({
+  marketIndex: store.marketIndex,
+  wantedStars: crime.wanted.stars,
+  weather: world.getWeatherName(),
+  activeEventName: store.activeEvent?.name ?? null,
+  topHeadline: store.state.newsFeed[0]?.headline ?? null,
+});
+
+const garageRace = new GarageRaceUI(uiRoot, store, {
+  onApplyMods: (st) => world.applyCarMods(st),
+  onStartRace: (raceId) => {
+    const def = world.races.startRace(raceId);
+    if (!def) return;
+    playSfx('bell');
+    const target = world.races.getActiveTarget();
+    if (target) world.setGps(target);
+    store.toast('Race Started!', `${def.name} — hit every gold ring within ${def.parSec}s for $${def.prize.toLocaleString()}!`, 'info');
+  },
+  onCancelRace: () => {
+    world.races.cancelRace();
+    garageRace.updateRaceHud(null);
+    store.toast('Race Cancelled', 'Returned to free roam.', 'info');
+  },
+  isRacing: () => world.races.isRacing(),
+});
+radio.setBannerHandler((st, sub) => garageRace.showRadioBanner(st, sub));
+world.applyCarMods(garageRace.state);
+
+const touchPad = new TouchGamepadController(uiRoot, {
+  setVirtualKey: (code, down) => world.setVirtualKey(code, down),
+  addLookDelta: (dx, dy) => world.addLookDelta(dx, dy),
+  onInteract: () => ui.triggerInteract(),
+  onMenu: () => ui.openQuickMenu(),
+  onCamera: () => {
+    const m = world.cycleCameraMode();
+    store.toast('Camera View', `Switched to ${m} camera.`, 'info');
+  },
+  onRadio: () => { radio.nextStation(getRadioSnapshot()); },
+  isDriving: () => world.isDrivingCar(),
+});
+
+ui.onModShop = () => garageRace.open('modshop');
+ui.onRaces = () => garageRace.open('races');
+ui.onRadio = () => { radio.nextStation(getRadioSnapshot()); };
+ui.onToggleTouch = () => {
+  const next = !touchPad.isVisible();
+  touchPad.setVisible(next);
+  store.toast('Touch Controls', next ? 'On-screen touch HUD enabled.' : 'On-screen touch HUD hidden.', 'info');
+};
+
+const shell = new Shell(world, ui.hud, {
+  closePanels: () => garageRace.close() || ui.closePanels(),
+  quality: () => ui.qualityName,
+  cycleQuality: () => ui.pickQuality(),
+  hasSave: store.hadSave,
+});
 world.warmUp();
+{
+  const boot = document.getElementById('boot-loader');
+  if (boot) {
+    boot.classList.add('hide');
+    window.setTimeout(() => boot.remove(), 500);
+  }
+}
 
 let lastTime = performance.now();
 let smoothDt = 1 / 60;
@@ -314,6 +380,7 @@ function animate(now: number): void {
   port.tick(dt);
   shady.tick(dt);
   flying.tick(dt);
+  touchPad.tick();
   world.update(smoothDt, store.clockTime);
   ui.updateGpsHud();
   ui.updateCrimeHud();
@@ -323,6 +390,38 @@ function animate(now: number): void {
     const motor = m.afloat === 'ferry' ? 0.22 : m.afloat && store.myBoat !== 'sail' ? 0.06 + Math.min(0.75, m.knots / 60) : null;
     if (m.driving) setEngine(Math.min(1, m.speedKmh / 130), world.pedal, world.tyreSqueal);
     else setEngine(m.flying && world.air.mine ? 0.25 + world.air.mine.f.thr * 0.75 : motor, 0.5, 0, false);
+
+    // In-car radio + coastal surf ambience
+    const rSnap = getRadioSnapshot();
+    radio.setInCar(m.driving, rSnap);
+    radio.tick(now, m.playerZ, rSnap);
+
+    // Stunt jumps tracker
+    const stunt = world.elevation.tickStunt(smoothDt, m.driving, world.getHeroCarPos(), m.speedKmh);
+    if (stunt) {
+      playSfx('cheer');
+      garageRace.recordStunt(stunt.distanceM, stunt.reward);
+      store.toast(`STUNT JUMP: ${stunt.name}!`, `${stunt.distanceM}m flight! Earned +$${stunt.reward.toLocaleString()} Cash!`, 'success');
+    }
+
+    // Active Street Race tracker
+    const raceTick = world.races.tickRace(smoothDt, world.getHeroCarPos(), garageRace.state.bestTimes);
+    garageRace.updateRaceHud(raceTick.status);
+    if (raceTick.checkpointHit !== undefined) {
+      playSfx('coin');
+      const nextTarget = world.races.getActiveTarget();
+      if (nextTarget) world.setGps(nextTarget);
+    }
+    if (raceTick.finished) {
+      const f = raceTick.finished;
+      playSfx(f.beatPar ? 'cheer' : 'buy');
+      garageRace.recordRaceFinish(f.race.id, f.elapsedSec, f.beatPar, f.prize);
+      store.toast(
+        f.beatPar ? `RACE WON: ${f.race.name}!` : `Finished ${f.race.name}`,
+        `Time: ${f.elapsedSec.toFixed(1)}s (Par ${f.race.parSec}s)${f.isNewBest ? ' ★ NEW BEST!' : ''} · Prize: +$${f.prize.toLocaleString()}`,
+        f.beatPar ? 'success' : 'info'
+      );
+    }
   }
   ui.updateWorldHud();
 }
