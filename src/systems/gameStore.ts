@@ -616,6 +616,7 @@ export class GameStore {
   /** Midnight: bills arrive, the papers print, the city drifts. */
   public newDay(): void {
     const c = this.civics;
+    this.life.day = (this.life.day ?? 0) + 1;
     dailyDrift(c, Math.min(18, (this.life.arrests ?? 0) + this.crime.jobs * 0.4));
     const home = HOUSING.find((h) => h.id === this.state.housing.currentHomeId);
     const bill = dailyBill(home?.valuation ?? 0, c);

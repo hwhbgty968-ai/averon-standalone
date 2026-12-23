@@ -29,8 +29,8 @@ const DEPTH = `
   void main(){ float d = texelFetch(tDepth, min(ivec2(gl_FragCoord.xy) * 2, textureSize(tDepth, 0) - 1), 0).x; float z = uNearFar.x * uNearFar.y / (uNearFar.y - d * (uNearFar.y - uNearFar.x)); gl_FragColor = vec4(d >= .999999 ? ${FAR}. : z, 0., 0., 1.); }`;
 
 const CONTACT = `
-  ${VIEW} uniform float uPix; varying vec2 vUv;
-  const float R = 1.9;
+  ${VIEW} uniform float uPix, uR; varying vec2 vUv;
+  #define R uR
   void main(){
     ivec2 q = ivec2(gl_FragCoord.xy); vec3 p = fetchP(q); float z = -p.z;
     if (z > 95.) { gl_FragColor = vec4(1.); return; }
@@ -230,7 +230,7 @@ export class Picture {
     this.scene3d = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(4, 4) });
     const s = { value: this.scene3d.texture }, d = { value: this.scene3d.depthTexture }, z = { value: this.z.texture }, tan = { value: this.tan }, nf = { value: this.nearFar };
     this.mDepth = mat(DEPTH, { tDepth: d, uNearFar: nf });
-    this.mContact = mat(CONTACT, { tZ: z, uTan: tan, uPix: { value: 1 } });
+    this.mContact = mat(CONTACT, { tZ: z, uTan: tan, uPix: { value: 1 }, uR: { value: 1.9 } });
     this.mSoften = mat(SOFTEN, { tZ: z, tAo: { value: this.aoRaw.texture } });
     this.mMirror = mat(MIRROR, { tScene: s, tZ: z, uTan: tan, uView: { value: camera.matrixWorldInverse }, uInvView: { value: camera.matrixWorld }, uProj: { value: camera.projectionMatrix }, uTime: WORLD_FX.uTime, uDamp: WORLD_FX.uDamp, uWet: WORLD_FX.uWet, uNight: WORLD_FX.uNight });
     this.mBright = mat(BRIGHT, { tScene: s, tMirror: { value: this.none }, uPx: { value: new THREE.Vector2() } });
@@ -260,6 +260,9 @@ export class Picture {
     this.quad.render(this.renderer);
   }
 
+  /** Indoors, corners are close to the camera: shade them tighter and lighter, or they look like soot. */
+  room = false;
+
   render(): void {
     const r = this.renderer, c = this.camera, auto = r.autoClear;
     r.setRenderTarget(this.scene3d);
@@ -271,6 +274,7 @@ export class Picture {
     const f = this.mFinal.uniforms;
     if (this.contact || this.mirror) this.pass(this.mDepth, this.z);
     if (this.contact) {
+      this.mContact.uniforms.uR.value = this.room ? 0.75 : 1.9;
       this.mContact.uniforms.uPix.value = this.z.height / (2 * this.tan.y);
       this.pass(this.mContact, this.aoRaw);
       this.pass(this.mSoften, this.ao);
@@ -284,7 +288,7 @@ export class Picture {
       for (let i = 1; i < LEVELS; i++) this.step(this.mDown, this.mips[i - 1], this.mips[i]);
       for (let i = LEVELS - 1; i > 0; i--) this.step(this.mUp, this.mips[i], this.mips[i - 1]);
     }
-    f.uAoK.value = this.contact ? 0.92 : 0;
+    f.uAoK.value = this.contact ? (this.room ? 0.5 : 0.92) : 0;
     f.uMirrorK.value = this.mirror ? 1 : 0;
     f.uRays.value = this.rays;
     f.uGlow.value = this.glow * 0.6;

@@ -10,7 +10,7 @@ import type { CrimeSave } from './crime';
 import type { GameStore } from './gameStore';
 import { giveMomentum } from './civics';
 import { VOUCHES, deed, isCorner, known, newWord, vouch, type Deed, type Word } from './street';
-import { chance, courtTime, finishGym, finishWork, inDays, newPrison, tickPrison, toMax, winFight, DAY, type Bout, type JailEvent, type PrisonSave, type Way, hours } from './prison';
+import { chance, courtTime, finishGym, finishWork, inDays, newPrison, tickPrison, toMax, DAY, type Bout, type JailEvent, type PrisonSave, type Way, hours } from './prison';
 import { DEBT, DEBT_SEC, INFLUENCE, POT, POT_REST, TALES, TIERS, WAYS, nextTale, ready, tier, type InfluenceId, type Tale } from './society';
 import { played } from './stories';
 
@@ -343,15 +343,6 @@ export class Underground {
     return 'Stew. It is grey, and hot, and gone before you can form an opinion.';
   }
   /** A fight in the yard. */
-  fight(): boolean {
-    const p = this.prison, l = this.s.life, won = winFight(p, this.strength);
-    p.conduct = Math.max(0, p.conduct - 22);
-    p.name = Math.max(0, Math.min(100, p.name + (won ? 14 : -4)));
-    l.health = Math.max(12, l.health - (won ? 9 : 26));
-    if (won) this.c.rep += 2;
-    this.done();
-    return won;
-  }
   backDown(): void { this.prison.name = Math.max(0, this.prison.name - 6); this.done(); }
   talkDown(): void { this.prison.name = Math.min(100, this.prison.name + 5); this.prison.conduct = Math.min(100, this.prison.conduct + 3); this.done(); }
 

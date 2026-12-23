@@ -30,6 +30,8 @@ export interface Agent {
   path: Pt[]; run: boolean; doing: Doing; act: Act; face: number; foe: Agent | 'you' | null;
   blow: { move: Move; t: number; done: boolean; flip: boolean } | null; hurt: { move: Move; t: number; side: number } | null;
   cover: number; atk: number; t: number; up: number; phase: number; stuck: number; sayIn: number; vx: number; vz: number; rest: number;
+  /** Seconds they will chase you before losing interest. */
+  keen: number;
 }
 /** What the guards are doing about you. */
 export type Heat = 'calm' | 'warned' | 'hunted' | 'held' | 'led';
@@ -39,10 +41,10 @@ const N: Record<string, [number, number]> = {
   cell: [-26, 16.4], bars: [-26, 13.4], wl: [-21.5, 12.4], wa: [-16, 12.6], wb: [-8, 12.6], wc: [0, 12.6], wd: [8, 12.2], l0: [-24, 6.6], l1: [-21.5, 6.3], l2: [-16, 6.6], l3: [-8, 6.3], l4: [0, 6.6], l5: [6.6, 6.3], l6: [12.4, 6.6],
   d1: [-21.5, 3], d2: [-8, 3], d3: [6.6, 3], w1: [-21.5, -4], w2: [-16, -4], w3: [-16.4, -10.6], w4: [-23.8, -9.4], wk: [-14.4, -1], c1: [-11.4, -0.9], c2: [-11.4, -6], c3: [-11.4, -12], c4: [-6.3, -12.2], c5: [-6.3, -4.8], c6: [-6.3, -0.9], c7: [-1.6, -0.9], c8: [-1.6, -4], g0: [0.4, -4], g1: [1.8, -4], ld: [-9, -13.4], l9: [-9, -15.2], lb: [-6.4, -14.6],
   g2: [5.3, 3], g3: [5.3, -2.6], g4: [9.2, 3], g5: [9.2, -2.6], g6: [13.3, 3], yd: [7.5, -5.4], y1: [7.5, -7.4], y2: [3.4, -12], y3: [11.8, -12], y4: [7.6, -17], y5: [3.6, -15.8], y6: [12, -16.6],
-  gate: [13.4, 1.6], o1: [16.8, 1.6], o2: [19.6, -1.6], desk: [22, -2.4], o3: [25.6, 1], o4: [25, 7.3],
+  gate: [13.4, 1.6], o1: [16.8, 1.6], o2: [19.6, -1.6], desk: [22, -2.4], o3: [25.6, 1], o4: [21, 7.3], mx: [22.4, 13.2],
 };
 const E: [string, string][] = ([
-  'cell bars', 'bars wl', 'bars l0', 'wl wa', 'wa wb', 'wb wc', 'wc wd', 'wl l1', 'wa l2', 'wb l3', 'wc l4', 'wd l5', 'wd l6', 'l0 l1', 'l1 l2', 'l2 l3', 'l3 l4', 'l4 l5', 'l5 l6', 'l1 d1', 'l3 d2', 'l5 d3', 'd1 w1', 'w1 w2', 'w2 w3', 'w1 w4', 'w2 wk', 'wk c1', 'd2 c6', 'd2 c1', 'c1 c2', 'c2 c3', 'c3 c4', 'c4 c5', 'c5 c6', 'c1 c6', 'c6 c7', 'c7 c8', 'c8 g0', 'g0 g1', 'g1 g3', 'g1 yd', 'c3 ld', 'c4 ld', 'ld l9', 'ld lb', 'd3 g2', 'd3 g4', 'g2 g3', 'g4 g5', 'g4 g6', 'g3 g5', 'g3 yd', 'g5 yd', 'g6 gate', 'yd y1', 'y1 y2', 'y1 y3', 'y2 y5', 'y3 y6', 'y5 y4', 'y4 y6', 'gate o1', 'o1 o2', 'o2 desk', 'o1 o3', 'desk o3', 'o3 o4',
+  'cell bars', 'bars wl', 'bars l0', 'wl wa', 'wa wb', 'wb wc', 'wc wd', 'wl l1', 'wa l2', 'wb l3', 'wc l4', 'wd l5', 'wd l6', 'l0 l1', 'l1 l2', 'l2 l3', 'l3 l4', 'l4 l5', 'l5 l6', 'l1 d1', 'l3 d2', 'l5 d3', 'd1 w1', 'w1 w2', 'w2 w3', 'w1 w4', 'w2 wk', 'wk c1', 'd2 c6', 'd2 c1', 'c1 c2', 'c2 c3', 'c3 c4', 'c4 c5', 'c5 c6', 'c1 c6', 'c6 c7', 'c7 c8', 'c8 g0', 'g0 g1', 'g1 g3', 'g1 yd', 'c3 ld', 'c4 ld', 'ld l9', 'ld lb', 'd3 g2', 'd3 g4', 'g2 g3', 'g4 g5', 'g4 g6', 'g3 g5', 'g3 yd', 'g5 yd', 'g6 gate', 'yd y1', 'y1 y2', 'y1 y3', 'y2 y5', 'y3 y6', 'y5 y4', 'y4 y6', 'gate o1', 'o1 o2', 'o2 desk', 'o1 o3', 'desk o3', 'o3 o4', 'o4 mx',
 ] as const).map((s) => s.split(' ') as [string, string]);
 const LINKS = new Map<string, string[]>();
 for (const [a, b] of E) { LINKS.set(a, [...(LINKS.get(a) ?? []), b]); LINKS.set(b, [...(LINKS.get(b) ?? []), a]); }
@@ -82,6 +84,8 @@ export class JailWorld {
   /** Seconds before a warning turns into something else. */
   warnLeft = 0;
   riot = 0;
+  /** Whoever you are talking to. They stand still for it. */
+  chat: Agent | null = null;
   slot: Slot = 'roll';
   blood: Blood;
   on: (n: JailNews, a?: Agent) => void = () => {};
@@ -99,19 +103,29 @@ export class JailWorld {
   private time = 0;
   private brawlIn = 25;
   private lead: { path: Pt[]; by: Agent; rough: boolean; speed: number; said: number; lines: string[]; t: number; done: () => void; len: number; gone: number } | null = null;
-  private show: { t: number; by: Agent; step: number; done: () => void } | null = null;
+  private show: { t: number; by: Agent; step: number; done: () => void; cut?: boolean } | null = null;
   private door: THREE.Object3D | null;
   private doorK = 0;
   private eggCd = 0;
+  /** What you left in your bunk. */
+  private dummy = new THREE.Group();
 
   constructor(private host: JailHost) {
     this.blood = new Blood(() => 0.015);
     host.def.group.add(this.blood.root);
+    {
+      const mat = (c: string): THREE.MeshStandardMaterial => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 }), put = (g: THREE.BufferGeometry, c: string, x: number, y: number, z: number, s: [number, number, number]): void => { const m = new THREE.Mesh(g, mat(c)); m.position.set(x, y, z); m.scale.set(...s); m.castShadow = m.receiveShadow = true; this.dummy.add(m); };
+      const ball = new THREE.SphereGeometry(1, 20, 14);
+      put(ball, '#6f7f8c', 0.28, 0.02, 0, [0.62, 0.17, 0.3]); put(ball, '#6f7f8c', 0.62, 0.02, 0.05, [0.3, 0.13, 0.22]); put(ball, '#e9e4d6', -0.52, 0.06, 0, [0.21, 0.13, 0.17]);
+      put(new THREE.CylinderGeometry(0.11, 0.13, 0.12, 18), '#c8642a', -0.6, 0.2, 0, [1, 1, 1]); put(new THREE.CylinderGeometry(0.2, 0.2, 0.015, 20), '#c8642a', -0.6, 0.15, 0, [1, 1, 1]);
+      this.dummy.position.set(-26.8, 0.8, 18.9); this.dummy.visible = false;
+      host.def.group.add(this.dummy);
+    }
     this.door = (host.def.group.userData.door as THREE.Object3D | undefined) ?? null;
     const add = (kind: Agent['kind'], idx: number, seed: number, x: number, z: number, npc?: InteriorNpc): Agent => {
       const h: Human = npc ? npc.person : buildHuman(idx, false, kind === 'guard' ? GUARD_WEAR : INMATE), b = being(seed);
       if (!npc) host.def.group.add(h.group);
-      const a: Agent = { id: npc?.id ?? `${kind}${this.folk.length}`, name: npc?.name ?? (kind === 'guard' ? `Officer ${b.name.split(' ')[1]}` : b.first), kind, b, h, npc, x, z, yaw: 0, hp: 0, full: kind === 'guard' ? 80 : 42 + b.t.nerve * 0.3, path: [], run: false, doing: 'idle', act: 'stand', face: 0, foe: null, blow: null, hurt: null, cover: 0, atk: 1, t: 0, up: 0, phase: idx * 1.7, stuck: 0, sayIn: 6 + (idx % 9) * 3, vx: 0, vz: 0, rest: 2 + (idx % 5) };
+      const a: Agent = { id: npc?.id ?? `${kind}${this.folk.length}`, name: npc?.name ?? (kind === 'guard' ? `Officer ${b.name.split(' ')[1]}` : b.first), kind, b, h, npc, x, z, yaw: 0, hp: 0, full: kind === 'guard' ? 80 : 42 + b.t.nerve * 0.3, path: [], run: false, doing: 'idle', act: 'stand', face: 0, foe: null, blow: null, hurt: null, cover: 0, atk: 1, t: 0, up: 0, phase: idx * 1.7, stuck: 0, sayIn: 6 + (idx % 9) * 3, vx: 0, vz: 0, rest: 2 + (idx % 5), keen: 0 };
       a.hp = a.full;
       this.folk.push(a);
       return a;
@@ -127,7 +141,10 @@ export class JailWorld {
   /** Somebody has you, or you are watching something: your feet are not your own. */
   get leads(): boolean { return !!this.lead || !!this.show; }
   get zone(): Zone { const p = this.host.player(); return zoneAt(p.x, p.z); }
-  get fighting(): boolean { return this.folk.some((a) => a.foe === 'you' && a.doing === 'fight'); }
+  get swinging(): boolean { return !!this.mine; }
+  /** Guards who would rather take hold of you than hit you. */
+  private grabby(a: Agent): boolean { return a.kind === 'guard' && a.foe === 'you' && this.lastPunch > 2.4; }
+  get fighting(): boolean { return this.folk.some((a) => a.foe === 'you' && a.doing === 'fight' && !this.grabby(a)); }
 
   // ---------------------------------------------------------------- Getting about
 
@@ -179,18 +196,19 @@ export class JailWorld {
   // ---------------------------------------------------------------- Being taken places
 
   /** Somebody walks up to you, and then the two of you walk there. */
-  escort(to: string, o: { rough?: boolean; lines?: string[]; by?: Agent; from?: Pt; then: () => void }): void {
+  escort(to: string, o: { rough?: boolean; lines?: string[]; by?: Agent; from?: Pt; then: () => void }): Agent {
     const p = o.from ?? this.host.player(), by = o.by ?? this.nearestGuard(p) ?? this.guards[0], path = this.route(p, { x: N[to][0], z: N[to][1] });
     let len = 0, a: Pt = p; for (const q of path) { len += Math.hypot(q.x - a.x, q.z - a.z); a = q; }
     if (by.doing === 'down') { by.doing = 'idle'; by.hp = by.full; }
     by.foe = null; by.blow = null; by.doing = 'idle'; by.path = [];
     this.heat = 'led'; this.mine = null; this.warnLeft = 0;
     this.lead = { path, by, rough: !!o.rough, speed: o.rough ? 3.6 : 3, said: 0, lines: o.lines ?? [], t: 0, done: o.then, len, gone: 0 };
+    return by;
   }
   /** Get it over with. */
   skip(): void {
     const l = this.lead;
-    if (this.show) { const d = this.show.done; this.show = null; this.host.watch(null); this.host.hidePlayer(false); d(); return; }
+    if (this.show) { const d = this.show.done; this.show = null; this.dummy.visible = false; this.host.watch(null); this.host.hidePlayer(false); d(); return; }
     if (!l) return;
     const e = l.path[l.path.length - 1];
     if (e) { this.host.place(e.x, e.z, this.host.player().yaw, false); l.by.x = e.x + 1; l.by.z = e.z; }
@@ -223,8 +241,9 @@ export class JailWorld {
     this.host.hidePlayer(true);
     this.slot = 'lock'; this.bell('lock', true);
     this.guards.forEach((g, i) => { g.foe = null; g.blow = null; g.doing = 'idle'; g.path = []; if (g !== by) { g.x = 9 - i * 1.5; g.z = 11.4; } });
-    by.x = -15; by.z = 12.8; by.path = [{ x: -25.2, z: 13.5 }]; by.doing = 'walk'; by.run = false; by.act = 'watch'; by.face = 0;
-    this.host.watch([-20.4, 2.15, 10.1], [-25.8, 1.25, 14.8]);
+    by.x = -15; by.z = 12.8; by.path = [{ x: -26, z: 13.7 }]; by.doing = 'walk'; by.run = false; by.act = 'watch'; by.face = 0;
+    this.dummy.visible = true;
+    this.host.watch([-25.5, 1.75, 16.9], [-27, 0.85, 18.95]);
     this.show = { t: 0, by, step: 0, done };
   }
   private stepShow(dt: number): void {
@@ -232,8 +251,9 @@ export class JailWorld {
     s.t += dt;
     if (!g.path.length) s.t = Math.max(s.t, 5);
     if (s.t > 1) at(0, () => this.host.say(g.name, 'Bunk one. Lights out, sunshine.'));
+    if (s.t > 3.4 && !s.cut) { s.cut = true; this.host.watch([-26.7, 1.75, 18.6], [-25.85, 1.32, 13]); }
     if (s.t > 5.6) at(1, () => this.host.say(g.name, '...Sunshine?'));
-    if (s.t > 7.4) at(2, () => { playSfx('siren'); this.host.say(g.name, 'It is a PILLOW. It is a pillow with a HAT on! BUNK ONE IS EMPTY!'); this.guards.filter((q) => q !== g).forEach((q, i) => this.go(q, -23.6 + i * 1.1, 11.6 + (i % 2) * 0.8, 'watch', -0.8, true)); });
+    if (s.t > 7.4) at(2, () => { playSfx('siren'); this.host.say(g.name, 'It is a PILLOW. It is a pillow with a HAT on! BUNK ONE IS EMPTY!'); this.guards.filter((q) => q !== g).forEach((q, i) => this.go(q, [-27.3, -24.9, -26.9, -25.3][i % 4], 11.9 - (i > 1 ? 1.4 : 0), 'watch', 0, true)); });
     if (s.t > 9.6) at(3, () => this.host.say(any(this.inmates).name, 'They never! They NEVER! Go on, my child!'));
     if (s.t > 11.2) at(4, () => this.host.say(g.name, 'One short! Tell the gate! Tell EVERYONE!'));
     if (s.t > 13.2) this.skip();
@@ -268,6 +288,8 @@ export class JailWorld {
     this.on('loose');
     return true;
   }
+  /** So many of them, whoever is nearest. */
+  pickOn(n: number): void { const p = this.host.player(); this.inmates.filter((a) => a.doing !== 'down').sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z)).slice(0, n).forEach((a, i) => { if (Math.hypot(a.x - p.x, a.z - p.z) > 6 && this.riot <= 0) { a.run = true; } this.provoke(a); a.atk = 0.8 + i * 0.7; a.keen = 8; }); }
   /** Say the wrong thing to somebody. */
   provoke(a: Agent): void { a.foe = 'you'; a.doing = 'fight'; a.path = []; a.atk = 0.8; this.egg(); }
   calm(): void { for (const a of this.folk) if (a.foe === 'you') { a.foe = null; if (a.doing === 'fight') a.doing = 'idle'; } this.heat = 'calm'; this.warnLeft = 0; this.chief = null; this.grip = 0; }
@@ -367,7 +389,7 @@ export class JailWorld {
     if (much === 'no' || !g || (much === 'nag' && this.nagged === this.slot)) { this.seenOut = Math.max(0, this.seenOut - dt); return; }
     this.seenOut += dt;
     if (this.seenOut < 0.9) return;
-    this.seenOut = 0; this.heat = 'warned'; this.chief = g; this.warnLeft = much === 'nag' ? 12 : 15;
+    this.seenOut = 0; this.heat = 'warned'; this.chief = g; this.warnLeft = much === 'nag' ? 10 : this.slot === 'roll' ? 5 : 7;
     this.host.say(g.name, any(WARN[zone === 'office' ? 'office' : this.slot] ?? WARN.office));
     playSfx('whoosh');
   }
@@ -406,7 +428,8 @@ export class JailWorld {
       return;
     }
     const led = this.lead?.by === a;
-    if (led) speed = this.lead!.speed;
+    if (this.chat === a && a.doing !== 'fight') a.yaw += wrap(Math.atan2(p.x - a.x, p.z - a.z) - a.yaw) * Math.min(1, dt * 8);
+    else if (led) speed = this.lead!.speed;
     else if (this.heat === 'held' && this.chief === a) { const y = Math.atan2(p.x - a.x, p.z - a.z); a.yaw += wrap(y - a.yaw) * Math.min(1, dt * 9); }
     else if (a.doing === 'fight') {
       const f = a.foe, t = f === 'you' ? p : f;
@@ -415,13 +438,14 @@ export class JailWorld {
         const dx = t.x - a.x, dz = t.z - a.z, d = Math.hypot(dx, dz), want = Math.atan2(dx, dz);
         a.yaw += wrap(want - a.yaw) * Math.min(1, dt * 9);
         // An honest scrap between two people gets broken up; one that has gone cold is over
-        if (f === 'you' && a.kind === 'inmate' && d > 7) { a.foe = null; a.doing = 'idle'; }
-        if (d > 1.35 && !a.hurt && !a.blow) {
+        a.keen -= dt;
+        if (f === 'you' && a.kind === 'inmate' && d > 7 && a.keen <= 0) { a.foe = null; a.doing = 'idle'; }
+        if (d > (this.grabby(a) ? 0.85 : 1.35) && !a.hurt && !a.blow) {
           if (d > 3 && !this.open(a.x, a.z, t.x, t.z)) { if (!a.path.length || (this.time * 2 | 0) !== ((this.time - dt) * 2 | 0)) a.path = this.route(a, t); const n = a.path[0]; speed = 5; if (n && this.walkTo(a, n.x, n.z, speed, dt)) a.path.shift(); }
           else { speed = d > 3 ? 5 : 2.4; const nx = a.x + Math.sin(want) * speed * dt, nz = a.z + Math.cos(want) * speed * dt, o = this.host.def.origin; if (!this.host.def.solids.blocked(o.x + nx, o.z + nz, 0.28, 0.3, 1.7, 0.4)) { a.x = nx; a.z = nz; } a.phase += speed * dt * 1.9; }
         }
         a.atk -= dt;
-        const waits = f === 'you' && this.folk.filter((q) => q !== a && q.foe === 'you' && q.blow).length > 1, holds = a.kind === 'guard' && f === 'you' && this.lastPunch > 2.4;
+        const waits = f === 'you' && this.folk.filter((q) => q !== a && q.foe === 'you' && q.blow).length > 1, holds = this.grabby(a);
         if (d < 1.6 && a.atk <= 0 && !a.blow && !a.cover && !waits && !holds) { const r = Math.random(); a.blow = { move: r < 0.42 ? 'jab' : r < 0.72 ? 'cross' : r < 0.92 ? 'hook' : 'upper', t: 0, done: false, flip: Math.random() < 0.25 }; a.atk = 1 + Math.random(); playSfx('whoosh'); }
         const b = a.blow;
         if (b) {
@@ -445,7 +469,7 @@ export class JailWorld {
         }
       }
     } else if (a.path.length) {
-      speed = a.run ? 5 : a.kind === 'guard' ? 1.7 : 1.9;
+      speed = a.run ? 5 : a.kind === 'guard' ? 1.7 : 2.7;
       const n = a.path[0], ox = a.x, oz = a.z;
       if (this.walkTo(a, n.x, n.z, speed, dt)) { a.path.shift(); if (!a.path.length) { a.doing = 'idle'; a.run = false; a.rest = 3 + Math.random() * 4; } }
       // Two people, one doorway
@@ -464,6 +488,7 @@ export class JailWorld {
     const t = this.time + a.phase;
     if (a.blow) strike(h, a.blow.move, a.blow.t / (MOVE_SEC[a.blow.move] * 1.35), t, a.blow.flip);
     else if (a.cover > 0) guard(h, t, true);
+    else if (this.grabby(a)) { const k = Math.max(0, 1 - Math.hypot(p.x - a.x, p.z - a.z) / 4); for (const [m, s] of [[h.leftArm, 1], [h.rightArm, -1]] as const) { m.rotation.x = -0.35 - k * 0.85; m.rotation.y = 0.3 * s; low(m, -0.7 + k * 0.4); fist(m, 0.15); } }
     else if (a.doing === 'fight' && speed < 3) guard(h, t);
     else if (led || (this.heat === 'held' && this.chief === a)) { const k = this.rough ? 1 : 0.55; h.leftArm.rotation.x = -0.85 * k; low(h.leftArm, -0.75); h.leftArm.rotation.y = 0.35; if (this.rough) { h.rightArm.rotation.x = -1.05; low(h.rightArm, -0.6); fist(h.rightArm, 0.8); } fist(h.leftArm, 0.8); }
     else if (speed < 0.2) this.idle(a, t);

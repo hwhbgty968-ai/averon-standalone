@@ -126,7 +126,9 @@ crime.onHurt = (dmg) => {
   ui.flashHurt(Math.min(0.7, 0.15 + dmg * 0.05));
   world.addShake(0.03 + dmg * 0.012);
   const police = crime.wanted.stars > 0;
-  if (store.takeHit(dmg, police)) {
+  const inside = world.isJailed();
+  if (store.takeHit(dmg, police || inside)) {
+    if (inside) return world.jailKnock();
     if (police) return crime.bust(); // officers get to you first
     topStars = 0;
     world.sendToClinic();

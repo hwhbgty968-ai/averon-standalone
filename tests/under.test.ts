@@ -6,7 +6,7 @@ import { CITY_CELLS } from '../src/systems/cityPlan';
 import { GameStore } from '../src/systems/gameStore';
 import { OPS, TROUBLE, opRate, tickOps, type Op } from '../src/systems/ops';
 import { GREYWATER, landHeight } from '../src/systems/outlands';
-import { DAY, MAX_DAYS, TIMETABLE, chance, courtTime, holdFor, newPrison, period, punchMult, tickPrison, untilNext } from '../src/systems/prison';
+import { DAY, MAX_DAYS, TIMETABLE, canRiot, chance, courtTime, holdFor, minds, newPrison, shrugOff, zoneAt, period, punchMult, tickPrison, untilNext } from '../src/systems/prison';
 import { EARN, INFLUENCE, KNOCK, TALES, TIERS, WAYS, tier } from '../src/systems/society';
 
 const fresh = (): GameStore => { const s = new GameStore(); s.resetSave(); s.state.cash = 5000; return s; };
@@ -159,4 +159,17 @@ describe('Prison', () => {
     expect(t.life.noBail).toBe(true);
   });
   it('stands on level ground outside the city', () => { for (const a of [-0.5, 0, 0.5]) for (const b of [-0.5, 0, 0.5]) expect(Math.abs(landHeight(GREYWATER.x + a * GREYWATER.w, GREYWATER.z + b * GREYWATER.d))).toBeLessThan(0.3); });
+});
+
+describe('Free will, inside', () => {
+  it('every part of the prison is somewhere, and nothing is forbidden except the offices and being out at night', () => {
+    expect(zoneAt(-26, 17)).toBe('cell'); expect(zoneAt(-12, 10)).toBe('wing'); expect(zoneAt(-20, -5)).toBe('workshop'); expect(zoneAt(-9, -17)).toBe('laundry');
+    expect(zoneAt(-6, -6)).toBe('canteen'); expect(zoneAt(6, 0)).toBe('gym'); expect(zoneAt(6, -12)).toBe('yard'); expect(zoneAt(22, -2)).toBe('office'); expect(zoneAt(22, 14)).toBe('max');
+    expect(minds('lock', 'cell')).toBe('no'); expect(minds('lock', 'wing')).toBe('drag'); expect(minds('work', 'yard')).toBe('nag'); expect(minds('free', 'yard')).toBe('no'); expect(minds('meal', 'office')).toBe('drag');
+  });
+  it('strong people pull free more often, nobody always does, and a riot needs a name', () => {
+    const rate = (s: number): number => { let n = 0; for (let i = 0; i < 4000; i++) if (shrugOff(s)) n++; return n / 4000; };
+    expect(rate(0)).toBeGreaterThan(0.15); expect(rate(100)).toBeGreaterThan(rate(0) + 0.2); expect(rate(100)).toBeLessThan(0.8);
+    const p = newPrison(); expect(canRiot(p)).toBe(false); p.name = 40; expect(canRiot(p)).toBe(true); p.max = true; expect(canRiot(p)).toBe(false);
+  });
 });

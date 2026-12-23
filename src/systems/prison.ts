@@ -84,8 +84,6 @@ export function finishGym(p: PrisonSave, b: Bout, strength: number): number | nu
 /** Punches land harder the stronger you are: up to 60% more. */
 export const punchMult = (strength: number): number => 1 + Math.min(100, strength) * 0.006;
 
-export const winFight = (p: PrisonSave, strength: number, rnd: () => number = Math.random): boolean => rnd() < Math.min(0.9, 0.38 + strength * 0.006 + p.name * 0.002);
-
 export interface BreakCtx { crew: { skill: number; loyalty: number; perk: string }[]; cartel: boolean; standing: number; strength: number; max: boolean }
 /** Who would come for you, and how likely it is to work. */
 export function chance(way: Way, c: BreakCtx): number {

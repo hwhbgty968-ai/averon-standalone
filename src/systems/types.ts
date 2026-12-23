@@ -176,6 +176,10 @@ export interface PendingWork {
 }
 
 export interface LifeState {
+  /** Days since you arrived in the city. */
+  day?: number;
+  /** What people you have met think of you, by who they are. */
+  people?: Record<number, { f: number; met: number; day: number; grudge?: boolean }>;
   hunger: number; // 0-100 (100 = full)
   energy: number; // 0-100
   health: number; // 0-100

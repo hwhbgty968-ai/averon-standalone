@@ -1,12 +1,13 @@
 import { isMuted, playSfx, setMuted, setVolume, unlockAudio } from '../systems/audio';
 import type { CityWorld } from '../world/cityWorld';
+import { Blood } from '../world/fight';
 
-export interface Settings { look: number; volume: number; mouseLook: boolean; fps: boolean }
+export interface Settings { look: number; volume: number; mouseLook: boolean; fps: boolean; blood: boolean }
 const KEY = 'averon_settings_v1';
 
 /** Title screen, pause menu and the player's preferences (kept separately from the save file). */
 export class Shell {
-  readonly settings: Settings = { look: 1, volume: 0.8, mouseLook: false, fps: false };
+  readonly settings: Settings = { look: 1, volume: 0.8, mouseLook: false, fps: false, blood: true };
   paused = false;
   started = false;
   private el: HTMLElement;
@@ -35,6 +36,7 @@ export class Shell {
     this.world.lookSpeed = s.look;
     this.world.mouseLook = s.mouseLook;
     setVolume(s.volume);
+    Blood.on = s.blood;
     this.fpsEl.style.display = s.fps ? 'block' : 'none';
     try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* fine */ }
   }
@@ -87,6 +89,7 @@ export class Shell {
       <label><span>Volume</span><input type="range" min="0" max="1" step="0.05" value="${s.volume}" data-k="volume"></label>
       <label class="no-touch"><span>Always look with the mouse (captures the cursor)</span><input type="checkbox" ${s.mouseLook ? 'checked' : ''} data-k="mouseLook"></label>
       <label><span>Show frame rate</span><input type="checkbox" ${s.fps ? 'checked' : ''} data-k="fps"></label>
+      <label><span>Show blood</span><input type="checkbox" ${s.blood ? 'checked' : ''} data-k="blood"></label>
       <div class="p-row"><button data-a="gfx">Graphics: ${this.hooks.quality()}</button><button data-a="mute">Sound: ${isMuted() ? 'Off' : 'On'}</button></div>
       <div class="p-keys"><b class="touch-only">Touch</b><span class="touch-only">Stick moves and steers, drag the screen to look. Where it says Shift use Sprint or Boost, for Space use Jump or Drift, for F use Use, for Z use Crouch</span><b>Menu</b><span>B opens the menu, I your bag, L you and the law, Tab phone, M messages, G GPS, J journal</span><b>On foot</b><span>WASD move, Shift sprint, Space jump, E interact</span><b>Boats</b><span>E beside the boat, W/S throttle, A/D steer, Shift full speed</span><b>Planes</b><span>W/S power, A/D turn, Space nose up, Shift nose down, E climb out</span><b>Fishing</b><span>F to cast, F when it bites, hold F to reel</span><b>Journal</b><span>J</span><b>Fighting</b><span>Click or Q punch, X block, R mug or rob</span><b>Guns</b><span>1 hands, 2 sidearm, 3 long gun, 4 bandage, 5 armour, right mouse aim, Shift hold your breath, click fire, R reload or clear a jam</span><b>Heists</b><span>Z crouch, hold F to work, Q from behind to knock out</span><b>Driving</b><span>E take a car, Shift boost, Space handbrake, F fill up or change a tyre at a petrol station, 2 then right mouse to shoot from the window</span><b>Roads</b><span>E beside a pothole reports it, hold F to fill one on a road crew shift</span><b>Menus</b><span>C city, G GPS, M messages, Tab stocks, P photo</span></div>
       <button class="t-play" data-a="go">Resume</button></div>`;

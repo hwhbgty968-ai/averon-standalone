@@ -17,6 +17,8 @@ import type { GunId } from '../systems/crime';
 import { undercroftDoor } from '../systems/crime';
 import { WAYS, wayOf } from '../systems/society';
 import { BELOW, GATES, WINGS, buildPrison, buildUndercroft } from './halls';
+import { JailWorld, type Agent, type JailNews } from './jail';
+import { shrugOff, type Slot } from '../systems/prison';
 import { Hideaways } from './hideaways';
 import { GREYWATER } from '../systems/outlands';
 import { CityServices } from './cityServices';
@@ -118,7 +120,7 @@ const rideWord = (l: CarLook): string => (l.livery === 'taxi' ? 'taxi' : HANDLIN
 interface Vehicle { id: number; ride: CarLook; look: string; group: THREE.Group; pos: THREE.Vector3; yaw: number; hp: number; own: boolean; name: string; target: boolean; fuel: number; flat?: boolean }
 
 export interface WorldPrompt {
-  id: 'pothole' | 'road_crew' | 'heist' | 'heist_door' | 'court' | 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft' | 'metro' | 'cityhall' | 'boat' | 'port_talk' | 'port_spot' | 'port_fish' | 'story' | 'shady' | 'plane' | 'stray' | 'far_talk' | 'front' | 'bus';
+  id: 'jail' | 'pothole' | 'road_crew' | 'heist' | 'heist_door' | 'court' | 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft' | 'metro' | 'cityhall' | 'boat' | 'port_talk' | 'port_spot' | 'port_fish' | 'story' | 'shady' | 'plane' | 'stray' | 'far_talk' | 'front' | 'bus';
   label: string;
   venueId?: string;
   target?: string;
@@ -638,7 +640,7 @@ export class CityWorld {
   }
 
   private draw(): void {
-    if (this.usesPicture) this.picture!.render();
+    if (this.usesPicture) { this.picture!.room = !!this.interiorId; this.picture!.render(); }
     else this.renderer.render(this.scene, this.camera);
   }
 
@@ -2786,15 +2788,17 @@ export class CityWorld {
   private playerBody?: THREE.Object3D;
   private playerHead?: THREE.Object3D;
   /** Fists, blocks and blows, keeping your feet under you if you are walking. */
-  private fightPose(me: Human, moving: boolean): boolean {
+  private fightPose(me: Human, moving: boolean, by: { pose(h: Human, t: number): boolean } = this.crime): boolean {
     const legs = [me.leftLeg, me.rightLeg].map((l) => [l.rotation.x, (l.userData.lower as THREE.Object3D).rotation.x]);
-    if (!this.crime.pose(me, this.simTime)) return false;
+    if (!by.pose(me, this.simTime)) return false;
     if (moving) [me.leftLeg, me.rightLeg].forEach((l, i) => { l.rotation.x = legs[i][0]; (l.userData.lower as THREE.Object3D).rotation.x = legs[i][1]; });
     return true;
   }
   private throwPunch(): void {
     if (this.frozen || this.cine || this.impLocked || this.activeShotIdx >= 0 || this.slowT > 0 || this.stamina < 0.06) return;
-    const yaw = this.heist.live ? this.heist.punch(this.playerYaw) : this.crime.punch();
+    const jail = this.inJail;
+    if (jail?.heat === 'held') { this.stamina = Math.max(0, this.stamina - 0.05); jail.struggle(shrugOff(this.crime.strength)); return; }
+    const yaw = this.heist.live ? this.heist.punch(this.playerYaw) : jail ? jail.punch() : this.crime.punch();
     if (yaw === null) return;
     this.playerYaw = yaw;
     this.stamina = Math.max(0, this.stamina - 0.045);
@@ -3443,6 +3447,7 @@ export class CityWorld {
     const inD = this.interiorId ? this.interiors.get(this.interiorId) : null;
     let dist = inD ? Math.min(this.camDist, inD.hard && !this.jailed ? 7 : 5.2) : this.camDist;
     if (this.stage) return this.stageCam();
+    if (this.jailCam) { this.camera.position.lerp(this.jailCam.at, this.snapCam ? 1 : this.ease(0.02)); this.camera.lookAt(this.jailCam.look); this.snapCam = false; return; }
     const job = inD?.kind === 'heist', gun = (!inD || job) && !!this.guns.gun;
     if (gun) dist = this.guns.aiming ? 1.9 : Math.min(this.camDist, 3.5);
     const side = gun ? (this.guns.aiming ? 0.55 : 0.62) : 0;
@@ -3455,6 +3460,7 @@ export class CityWorld {
       const lim = this.jailed && inD.cell ? inD.cell : inD.bounds;
       cx = Math.max(lim.minX - 0.12, Math.min(lim.maxX + 0.12, cx));
       cz = Math.max(this.jailed && inD.cell ? lim.minZ - 1.1 : lim.minZ - 0.1, Math.min(lim.maxZ + 0.12, cz));
+      if (inD.id === 'greywater' && this.wingNow !== 'max') { const k = inD.origin.z + 14.5; if (this.playerPos.z < k) cz = Math.min(cz, k); }
       cy = Math.min(4.4, cy);
       if (inD.hard) { const f = this.clearView(target, cx, cy, cz, 0.12); cx = target.x + (cx - target.x) * f; cy = target.y + (cy - target.y) * f; cz = target.z + (cz - target.z) * f; }
     } else {
@@ -3600,11 +3606,46 @@ export class CityWorld {
     redress(this.playerGroup, 4, true, orange ? { jacket: '#c8642a', pants: '#b85a24' } : undefined);
   }
   private wingNow: keyof typeof WINGS = 'cell';
+  /** Everybody in Greywater. They are there whether or not you are. */
+  public jail: JailWorld | null = null;
+  public onJail: (n: JailNews, a?: Agent) => void = () => {};
+  private jailSlot: Slot = 'roll';
+  private jailCam: { at: THREE.Vector3; look: THREE.Vector3 } | null = null;
+  private hideMe = false;
+  private ledWalk = 0;
+  private get inJail(): JailWorld | null { return this.interiorId === 'greywater' ? this.jail : null; }
+  private peopleJail(d: InteriorDef): void {
+    if (this.jail) return;
+    const o = d.origin;
+    this.jail = new JailWorld({
+      def: d,
+      player: () => ({ x: this.playerPos.x - o.x, z: this.playerPos.z - o.z, yaw: this.playerYaw, blocking: this.crime.blocking }),
+      place: (x, z, yaw, walking) => {
+        this.playerPos.set(o.x + x, 0.02, o.z + z);
+        this.playerYaw += Math.atan2(Math.sin(yaw - this.playerYaw), Math.cos(yaw - this.playerYaw)) * 0.2;
+        if (!walking) return;
+        this.ledWalk = 0.1;
+        const cy = yaw + Math.PI + 0.35;
+        this.camYaw += Math.atan2(Math.sin(cy - this.camYaw), Math.cos(cy - this.camYaw)) * 0.05;
+      },
+      gait: (h, s) => this.applyGait(h.leftArm, h.rightArm, h.leftLeg, h.rightLeg, s),
+      say: (who, text) => { this.chatterOut = { who, text }; },
+      shake: (k) => this.addShake(k),
+      strength: () => this.crime.strength,
+      hidePlayer: (h) => { this.hideMe = h; },
+      watch: (at, look) => { this.snapCam = true; this.jailCam = at ? { at: new THREE.Vector3(o.x + at[0], at[1], o.z + at[2]), look: new THREE.Vector3(o.x + look![0], look![1], o.z + look![2]) } : null; },
+    });
+    this.jail.on = (n, a) => this.onJail(n, a);
+    this.jail.onHurt = (dmg, by) => this.crime.onHurt(dmg, by);
+  }
   private toCell(max: boolean): void {
     if (!this.venueInfo.has('greywater')) this.venueInfo.set('greywater', { kind: 'prison', name: 'Greywater Prison', accent: '#d8c777', cx: 0 });
     const d = this.getInterior('greywater')!;
     this.jailed = true;
     this.dress(true);
+    this.peopleJail(d);
+    this.jail!.calm();
+    this.hideMe = false; this.jailCam = null;
     this.setWing(max ? 'max' : 'cell');
     this.activateInterior('greywater', new THREE.Vector3(d.origin.x + (max ? 23 : -26), 0.02, d.origin.z + (max ? 14 : 16.6)));
     this.interiorVenueId = 'greywater';
@@ -3619,26 +3660,70 @@ export class CityWorld {
     this.wingNow = k;
     d.cell = { minX: d.origin.x + b.minX, maxX: d.origin.x + b.maxX, minZ: d.origin.z + b.minZ, maxZ: d.origin.z + b.maxZ };
   }
-  /** How far the doors are open right now. If you are on the wrong side of one, somebody walks you back. */
-  public jailArea(k: keyof typeof WINGS, title: string): void {
-    if (!this.jailed || this.interiorId !== 'greywater' || this.cine || k === this.wingNow) return;
-    const o = this.getInterior('greywater')!.origin, b = WINGS[k], x = this.playerPos.x - o.x, z = this.playerPos.z - o.z;
-    if (x > b.minX && x < b.maxX && z > b.minZ && z < b.maxZ) { this.setWing(k); return; }
-    this.startCine({ title, dur0: 0.7, dur1: 0.9, mid: () => { this.setWing(k); this.playerPos.set(o.x + (k === 'cell' ? -26 : k === 'max' ? 23 : -24), 0.02, o.z + (k === 'cell' ? 16.8 : k === 'max' ? 14 : 12)); this.camYaw = 0; this.playerYaw = Math.PI; this.placeCameraBehind(); } });
+  /** The bell, once a second. Doors open and shut round you; if you belong somewhere else, somebody comes and gets you. */
+  public jailTime(slot: Slot, max: boolean): void {
+    const j = this.inJail;
+    this.jailSlot = slot;
+    if (!this.jailed || !j || this.cine || j.leads) return;
+    if (max !== (this.wingNow === 'max')) {
+      j.calm();
+      const night = slot === 'lock';
+      if (max) { const g = j.escort('mx', { rough: true, lines: ['Get your things. You have no things. Get up.', 'Maximum security. It is quieter. You will hate how quiet it is.'], then: () => { this.setWing('max'); playSfx('clang'); g.x = 21; g.z = 7.4; this.say(g.name, 'One hour of daylight. Do not spend it all at once.'); } }); }
+      else j.escort(night ? 'cell' : 'wl', { lines: ['Somebody signed a form. You are going back to the wing.', 'Your shoes. They are your own shoes. Try not to cry on them.'], then: () => { this.setWing(night ? 'cell' : 'all'); playSfx('clang'); } });
+      return;
+    }
+    if (max) return;
+    const shut = slot === 'lock' && j.zone === 'cell';
+    if (shut !== (this.wingNow === 'cell')) { this.setWing(shut ? 'cell' : 'all'); playSfx('clang'); }
+  }
+  /** Beaten senseless inside. The doctor comes twice a week, and this is not one of the days. */
+  public jailKnock(): void {
+    const j = this.inJail;
+    if (!j) return;
+    j.calm(); j.riot = 0;
+    this.cine = null;
+    this.startCine({ title: 'KNOCKED OUT', dur0: 1.4, dur1: 1.4, mid: () => {
+      const max = this.wingNow === 'max', o = this.getInterior('greywater')!.origin;
+      if (!max) this.setWing(this.jailSlot === 'lock' ? 'cell' : 'all');
+      this.playerPos.set(o.x + (max ? 23 : -26), 0.02, o.z + (max ? 14 : 16.6)); this.playerYaw = Math.PI; this.camYaw = 0; this.placeCameraBehind();
+    } });
+  }
+  /** Gone in the night. Nobody knows yet: you get to see them find out. */
+  public vanish(to: { x: number; z: number } | 'below'): void {
+    this.cine = null;
+    this.startCine({ title: 'LATER THAT NIGHT', dur0: 1.1, dur1: 0.8, mid: () => {
+      this.hideMe = true;
+      if (!this.jail) { this.freed('OUT', to); return; }
+      this.jail.surprise(() => this.freed(to === 'below' ? 'DOWN' : 'OUT', to));
+    } });
   }
 
-  /** Out through the gate, on to a bus, home. */
+  /** They come and find you, wherever you are, and walk you to the gate. */
   public releaseFromJail(): void {
     if (!this.interiorId && !this.cine) { this.jailed = false; this.dress(false); return; } // the van may still be on its way
-    this.freed('RELEASED', { x: GREYWATER.gate.x + 3, z: GREYWATER.gate.z });
+    const j = this.inJail, gate = { x: GREYWATER.gate.x + 3, z: GREYWATER.gate.z };
+    if (!j || this.cine) { this.freed('RELEASED', gate); return; }
+    this.jailed = false;
+    j.calm(); j.riot = 0;
+    const by = j.folk.find((a) => a.id === 'hale' && a.doing !== 'down');
+    j.escort('desk', {
+      by, lines: ['There you are. On your feet, you are going home.', 'No, really. We count the days as well, you know.', 'Say goodbye to whoever you say goodbye to.', 'Mind the red door. It has never hit anybody, but it wants to.'],
+      then: () => {
+        j.escort('desk', { by, lines: [], then: () => {} });
+        this.say('The desk', 'Sign here. And here. That is your belt. That is also your belt. Do not come back.');
+        this.freed('RELEASED', gate);
+      },
+    });
   }
   /** Leave prison for somewhere else: over a wall, or under it. */
   public freed(title: string, to: { x: number; z: number } | 'below'): void {
     this.jailed = false;
+    if (this.jail) { this.jail.calm(); this.jail.riot = 0; }
     this.cine = null;
     this.startCine({
       title, dur0: 1.1, dur1: 1.6,
       mid: () => {
+        this.hideMe = false; this.jailCam = null;
         if (title === 'RELEASED' || to === 'below') this.dress(false); else this.changeSoon = 40;
         if (to === 'below') { this.beginBelow(); return; }
         this.leaveInterior(new THREE.Vector3(to.x, this.solids.floorAt(to.x, to.z, 40) ?? 0.32, to.z), -Math.PI / 2);
@@ -3749,7 +3834,9 @@ export class CityWorld {
     const d = this.interiorId ? this.interiors.get(this.interiorId) : null;
     if (!d) return;
     refreshInteriorBadges(d, this.activeStoryNpc);
+    if (d.id === 'greywater') this.jail?.update(Math.min(dt, 0.05), this.jailSlot, this.wingNow === 'cell' || !!this.cine || !this.jailed, this.wingNow === 'max');
     for (const n of d.npcs) {
+      if (n.live) continue;
       const p = n.person;
       const t = this.simTime + n.phase;
       if (n.anim === 'bartender') {
@@ -3807,6 +3894,14 @@ export class CityWorld {
     const d = this.interiorId ? this.interiors.get(this.interiorId) : null;
     if (!d) return null;
     if (d.kind === 'heist') { const p = this.heist.prompt(); return p && { id: 'heist', ...p }; }
+    const j = this.inJail;
+    if (j) {
+      if (j.leads) return this.cine ? null : { id: 'jail', label: 'Press E — Skip ahead', target: 'skip' };
+      if (j.slipAway) return { id: 'jail', label: 'Press E — Slip out through the red door', target: 'slip' };
+      if (j.riot > 0 || j.fighting || j.heat === 'held') return null;
+      const a = this.jailed && this.wingNow !== 'max' ? j.near(1.9) : null;
+      if (a && !d.spots.some((q) => Math.hypot(this.playerPos.x - q.pos.x, this.playerPos.z - q.pos.z) < q.radius)) return { id: 'jail', label: `Press E — Talk to ${a.name}`, target: a.id };
+    }
     // Always let the player leave cleanly when standing right in front of the exit door
     for (const sp of d.spots) {
       if (sp.id === 'exit') {
@@ -5225,7 +5320,7 @@ export class CityWorld {
         if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveR += 1;
         if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveR -= 1;
         if ((moveF !== 0 || moveR !== 0) && this.impTipsy > 20) moveR += Math.sin(this.simTime * 2.3) * this.impTipsy * 0.012;
-        if (this.impLocked || this.frozen || this.port.fishing) {
+        if (this.impLocked || this.frozen || this.port.fishing || this.inJail?.leads || this.inJail?.heat === 'held') {
           moveF = 0;
           moveR = 0;
         }
@@ -5284,9 +5379,10 @@ export class CityWorld {
             this.playerPos.x += solid.x * solid.depth;
             this.playerPos.z += solid.z * solid.depth;
           }
-          const body = this.interiorId ? this.heist.contact(this.playerPos.x, this.playerPos.z) : this.personContact(this.playerPos.x, this.playerPos.z);
+          const jo = this.inJail && this.interiors.get('greywater')!.origin;
+          const body = jo ? this.jail!.contact(this.playerPos.x - jo.x, this.playerPos.z - jo.z) : this.interiorId ? this.heist.contact(this.playerPos.x, this.playerPos.z) : this.personContact(this.playerPos.x, this.playerPos.z);
           if (body && !this.collidesAt(this.playerPos.x + body.x, feet, this.playerPos.z + body.z)) { this.playerPos.x += body.x; this.playerPos.z += body.z; }
-          if (this.crime.punchAnim <= 0 && this.heist.punchT <= 0) this.playerYaw = Math.atan2(dx, dz);
+          if (this.crime.punchAnim <= 0 && this.heist.punchT <= 0 && !this.inJail?.swinging) this.playerYaw = Math.atan2(dx, dz);
 
           // Animate player arms & legs smoothly!
           const freq = sprinting ? 12 : 8;
@@ -5297,6 +5393,9 @@ export class CityWorld {
             if (!this.heist.crouch) playSfx('step');
             this.stepTimer = sprinting ? 0.24 : 0.37;
           }
+        } else if (this.ledWalk > 0) {
+          this.ledWalk -= clampedDt;
+          this.applyGait(this.playerLA, this.playerRA, this.playerLL, this.playerRL, (this.stride = Math.sin(this.simTime * 6.5) * 0.42));
         } else {
           this.applyGait(this.playerLA, this.playerRA, this.playerLL, this.playerRL, (this.stride = Math.abs(this.stride) < 0.01 ? 0 : this.stride * Math.pow(0.82, clampedDt * 60)));
         }
@@ -5322,6 +5421,7 @@ export class CityWorld {
             if (this.guns.aiming || this.guns.ready > 0) this.playerYaw = this.camYaw + Math.PI;
             this.guns.hold(me, clampedDt, Math.asin(THREE.MathUtils.clamp(look.y, -1, 1)), this.stride);
           } else if (this.heist.punchT > 0) throwIt(me, 'cross', 1 - this.heist.punchT / 0.3, this.simTime);
+          else if (this.inJail && this.fightPose(me, isMoving || this.ledWalk > 0, this.inJail)) { /* fists up, or arms up your back */ }
           else if (!this.interiorId && !this.swimming && this.fightPose(me, isMoving)) { /* fists up */ }
           else if (this.port.fishing) { this.playerYaw = this.camYaw + Math.PI; pose(me, 0, false); me.leftArm.rotation.x = -0.75; me.rightArm.rotation.x = -0.85; for (const a of [me.leftArm, me.rightArm]) { const l = a.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x = -0.8; } }
         }
@@ -5340,7 +5440,7 @@ export class CityWorld {
             this.playerPos.z - Math.cos(this.camYaw) * Math.cos(this.camPitch) * 16
           );
         } else {
-          this.playerGroup.visible = true;
+          this.playerGroup.visible = !this.hideMe;
           this.thirdPersonCam(0.18);
         }
       }

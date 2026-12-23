@@ -50,7 +50,7 @@ export function remember(s: PeopleSave, seed: number, by: number, day: number): 
 export const opinion = (f: number): string => (f <= -45 ? 'Cannot stand you' : f <= -12 ? 'Does not like you' : f < 12 ? 'No opinion of you yet' : f < 40 ? 'Likes you' : 'A friend');
 
 export type Act = 'hello' | 'day' | 'job' | 'praise' | 'insult' | 'joke' | 'sorry' | 'gift' | 'rumour' | 'bye';
-export interface Scene { day: number; hour: number; wet: boolean; season: string; fame: number; wanted: boolean; rumours: string[] }
+export interface Scene { inside?: boolean; day: number; hour: number; wet: boolean; season: string; fame: number; wanted: boolean; rumours: string[] }
 export interface Answer { text: string; by: number; does?: 'fight' | 'leave' | 'police' }
 
 const HELLO = {
@@ -66,6 +66,7 @@ const DAYS_GOOD = ['"Honestly? Good. I found a chair in the street and it has al
 const DAYS_BAD = ['"My landlord has put the rent up and the ceiling down."', '"I have been on hold since Tuesday."', '"Somebody sat on my lunch. With eye contact."', '"I would rather not. I would rather not any of it."'];
 const DAYS_MID = ['"It is a day. It has a middle, and I think this is it."', '"Same as yesterday, with different socks."', '"Ask me at six."'];
 const JOBQ = [(j: string) => `"I am ${an(j)}. Somebody has to be. I drew the short straw and then I had to measure it."`, (j: string) => `"${an(j).replace(/^a/, 'A')}. Eleven years. You would be amazed what people will say in front of ${an(j)}."`, (j: string) => `"I trained as ${an(j)}. I also work as ${an(j)}. People forget to do both."`, (j: string) => `"${an(j).replace(/^a/, 'A')}, for my sins. I looked it up, it is not even for my worst sins."`];
+const INSIDE = [(j: string) => `"I was ${an(j)}. A very good one. That turned out to be the problem."`, () => '"Nothing. Nobody in here did anything, ask them. I, however, did quite a lot."', (j: string) => `"The judge said ${an(j)} had no business knowing how to open a safe. I said it was a hobby."`, (j: string) => `"Eleven years as ${an(j)}, and one bad afternoon. It was a very bad afternoon."`];
 const PRAISE = { warm: ['"That is a very nice thing to say. I am going to be unbearable all day."', '"Oh, stop. No, do not stop."'], cold: ['"What are you selling?"', '"Hm." But the corner of the mouth moves.'], shy: ['A deep blush, from the collar up. "Thank you. I have to go and think about that."'] };
 const HURT = ['"Wow. All right." They look like they are going to think about that at three in the morning.', '"My therapist is going to love you."', '"That was unkind, and also not very good."'];
 const RAGE = ['"Say that again." It is not a question. They have put their bag down.', '"Right! RIGHT!" The coat is coming off.', '"I have had a DAY," they say, very quietly, and make a fist.'];
@@ -91,6 +92,7 @@ export function answerTo(b: Being, m: Memory, act: Act, c: Scene, rnd: () => num
     const text = `${pick(mood.v > 0.16 ? DAYS_GOOD : mood.v < -0.16 ? DAYS_BAD : DAYS_MID, r)}${talk > 66 ? ` ${SEASON_TALK[c.season] ?? ''}` : ''}`;
     return { text: warmth < 26 && m.f < 12 ? '"Fine." The word shuts like a drawer.' : text, by: warmth > 40 ? 5 : 2 };
   }
+  if (act === 'job' && c.inside) return { text: talk < 24 ? '"Things." You wait. "More than one thing."' : INSIDE[Math.floor(r * INSIDE.length)](b.job), by: 4 };
   if (act === 'job') return { text: talk < 24 ? `"${b.job[0].toUpperCase()}${b.job.slice(1)}." You wait. That was all of it.` : JOBQ[Math.floor(r * JOBQ.length)](b.job), by: 3 };
   if (act === 'praise') return warmth < 34 && r < 0.5 ? { text: pick(PRAISE.cold, rnd()), by: 3 } : { text: pick(nerve < 32 ? PRAISE.shy : PRAISE.warm, r), by: honest > 80 ? 4 : 8 };
   if (act === 'joke') { const ok = r < 0.3 + warmth / 200 + (mood.v > 0 ? 0.15 : 0); return { text: pick(ok ? JOKES_OK : JOKES_NO, rnd()), by: ok ? 9 : -3 }; }

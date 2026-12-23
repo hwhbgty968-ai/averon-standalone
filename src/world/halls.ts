@@ -257,7 +257,7 @@ export function buildPrison(id: string, name: string, o: THREE.Vector3, mk: Mk):
   // --- Maximum security (far right): three doors, no windows
   h.wall('z', 14.8, -20, 20, '#5d6268', [[1.6, 1.9]]);
   h.solid(0.36, 2, 14.8, 1.6, 2.7, false);
-  { const door = new THREE.Mesh(new THREE.BoxGeometry(0.3, 2.7, 1.95), new THREE.MeshStandardMaterial({ color: '#9a3b2a', roughness: 0.6 })); door.position.set(14.8, 1.35, 1.6); door.castShadow = door.receiveShadow = true; h.group.add(door); h.group.userData.door = door; }
+  { const door = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.75, 2.1), new THREE.MeshStandardMaterial({ color: '#9a3b2a', roughness: 0.6 })); door.position.set(14.54, 1.375, 1.6); door.castShadow = door.receiveShadow = true; h.group.add(door); h.group.userData.door = door; }
   h.text(['MAXIMUM', 'SECURITY'], 1.7, 0.8, 14.63, 3.2, 1.6, -Math.PI / 2, '#ffffff', '#9a3b2a', 170, false);
   h.wall('x', 8.6, 14.8, 29, '#5d6268', [[21, 0.01]]);
   for (const x of [16.8, 28.6]) h.box(0.3, 6.4, 11, x, 3.2, 14.3, '#575c62', true);

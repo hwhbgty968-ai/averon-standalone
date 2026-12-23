@@ -9,12 +9,14 @@ import type { GameStore } from '../systems/gameStore';
 import { evidence } from '../systems/justice';
 import { OPS, OP_LEVELS, PERKS, TROUBLE, memberWage, opDef, upgradeOp, type Op } from '../systems/ops';
 import { GREYWATER } from '../systems/outlands';
-import { NIGHT, SCARES, daysLeft, inDays, period, untilNext, type Bout, type Way } from '../systems/prison';
+import { CONDUCT, DAY, NIGHT, RIOT_NAME, SCARES, behave, canRiot, daysLeft, inDays, period, toMax, untilNext, type Bout, type Way } from '../systems/prison';
 import { INFLUENCE, KNOCK, POT, SPOON, TIERS, WAYS } from '../systems/society';
 import type { CityWorld } from '../world/cityWorld';
+import type { Agent, JailNews } from '../world/jail';
 import type { Front } from '../world/hideaways';
 import { blockMap } from './blockMap';
 import type { SceneNode } from './justiceFlow';
+import { CardTable, PeopleUI, type Sharp } from './peopleUI';
 
 export type UnderTab = 'jobs' | 'heists' | 'ops' | 'crew' | 'fence' | 'arms' | 'hire' | 'below';
 export interface UnderHost {
@@ -39,6 +41,9 @@ export class UnderUI {
   private draft: { type: string; name: string; site: string; front: string } | null = null;
   private sec = 0;
   private jail: HTMLElement;
+  private alarm: HTMLElement;
+  readonly people: PeopleUI;
+  private table: CardTable;
   private night = false;
   private scare = false;
   private guardsWaiting = false;
@@ -48,6 +53,12 @@ export class UnderUI {
     this.jail.className = 'jail-hud';
     this.jail.style.display = 'none';
     hud.appendChild(this.jail);
+    this.alarm = document.createElement('div');
+    this.alarm.className = 'jail-warn';
+    hud.appendChild(this.alarm);
+    this.people = new PeopleUI((n) => ui.showScene(n), st, () => ({ inside: world.isJailed(), day: st.life.day ?? 0, hour: st.clockTime, wet: world.rain > 0.3, season: '', fame: st.crime.rep / 4, wanted: world.crime.wanted.stars > 0 }));
+    this.table = new CardTable((n) => ui.showScene(n), st, this.people, (n) => { const p = st.under.prison; p.name = Math.max(0, Math.min(100, p.name + n)); });
+    world.onJail = (n, a) => this.inTrouble(n, a);
     world.below = { ways: () => st.crime.ways, inside: () => st.crime.inside, knock: () => st.under.ready && st.crime.invited && !st.crime.rest.knock };
     world.frontLabel = (key) => {
       const o = key.startsWith('op:') ? st.under.op(key.slice(3)) : null;
@@ -82,6 +93,7 @@ export class UnderUI {
     if (kind === 'undercroft') { this.door(target); return true; }
     if (kind === 'front') { this.front(target); return true; }
     if (kind === 'bus') { playSfx('door'); this.world.teleportPlayer(35, 24); this.st.toast('The Greywater bus', 'Nobody on it looks at anybody. It stops outside the police station, which feels pointed.', 'info'); return true; }
+    if (kind === 'jail') { this.wing(target); return true; }
     if (kind !== 'talk') return false;
     if (target.startsWith('soul_')) { this.inmate(target.slice(5)); return true; }
     if (target.startsWith('jail_')) { this.staff(target.slice(5)); return true; }
@@ -309,6 +321,7 @@ export class UnderUI {
       if (at('work', wash ? 'Laundry' : 'Workshop')) this.bout(wash ? 'Laundry' : 'Workshop', wash ? 'Two hundred sheets. Fold when the light is in the gold.' : 'Pull the press when the light is in the gold. Straight plates come off your sentence.', wash ? 'Fold' : 'Press', 6, 0.17, (b) => { const m = u.work(b); this.say(wash ? 'Old Fenn' : 'The foreman', m, [this.bye('Back to it.')]); });
       return true;
     }
+    if (id === 'jail_cards') { const j = this.world.jail; this.table.sit(this.sharps((j?.inmates ?? []).filter((a) => a.doing !== 'down' && a.doing !== 'fight' && Math.hypot(a.x + 4, a.z - 9.6) < 11))); return true; }
     if (id === 'jail_eat') { if (at('meal', 'Canteen')) this.say('Dessert', u.eat(), [this.bye('Thank you.')]); return true; }
     if (id === 'jail_gym' || id === 'jail_yard') { if (at('yard', 'Gym')) this.bout(id === 'jail_gym' ? 'Bench press' : 'The yard', id === 'jail_gym' ? 'Push when the light is in the gold.' : 'Let go of the ball when the light is in the gold.', id === 'jail_gym' ? 'Push' : 'Shoot', 6, 0.16 + u.strength * 0.0006, (b) => this.say('Mrs Ola', u.train(b), [this.bye('Water.')])); return true; }
     return false;
@@ -317,12 +330,87 @@ export class UnderUI {
     const u = this.st.under, s = SCARES[u.prison.scares++ % SCARES.length], friend = u.likes('tomasz');
     playSfx('whoosh');
     this.say(s.who, s.text, [
-      { label: 'Fight.', danger: true, pick: () => { const won = u.fight(); playSfx('punch'); this.say(s.who, won ? 'It is short, and not pretty, and at the end of it you are the one standing. People move their trays for you after that. A guard writes something down.' : 'It is short. You wake up looking at a light. A guard is writing something down, and he does not seem to be writing it about anybody else.', [this.bye(won ? 'Sit down again.' : 'Ow.')]); } },
+      { label: 'Fight.', danger: true, pick: () => { this.ui.showScene(null); this.world.jail?.pickOn(s.who.startsWith('Three') ? 3 : 1); } },
       { label: 'Talk to them.', pick: () => { u.talkDown(); this.say(s.who, s.talk, [this.bye('Eat your lunch.')]); } },
       ...(friend ? [{ label: 'Look at Tomasz.', pick: () => { u.talkDown(); this.say('Tomasz', 'He gets up. It takes a while, there is a lot of him. "Is there a problem with the chess?" he says. There is no problem with the chess.', [this.bye('Pass him the salt.')]); } }] : []),
       { label: 'Give them what they want.', pick: () => { u.backDown(); this.bye().pick(); } },
     ]);
   }
+  /** Out, and they know it. Waits until you are really standing in the street. */
+  private outside = false;
+  private hue(): void {
+    if (!this.outside || this.world.isBusy() || this.world.getInteriorInfo()) return;
+    this.outside = false;
+    this.world.crime.commit('warrant', true);
+    this.st.toast('Escaped', 'They have your picture on every screen. Lose them, then buy a new name from Silas.', 'error');
+    this.world.say('Every radio in the city', 'One short at Greywater. I repeat, one short. The pillow had a hat on.');
+  }
+
+  // ---------------------------------------------------------------- Doing as you please, inside
+
+  private hits = new Map<string, number>();
+  private struck = 0;
+  /** What the guards write down, and what the wing says about it. */
+  private inTrouble(n: JailNews, a?: Agent): void {
+    const st = this.st, u = st.under, l = st.life, j = this.world.jail;
+    if (!j || !l.prison) return;
+    const p = u.prison, name = (by: number): void => { p.name = Math.max(0, Math.min(100, p.name + by)); }, now = performance.now(), fresh = !!a && now - (this.hits.get(a.id) ?? -1e9) > 20_000;
+    if (a && (n === 'hitInmate' || n === 'hitGuard')) this.hits.set(a.id, now);
+    if (n === 'ignored') { behave(p, CONDUCT.ignored); st.toast('In the book', 'You did not go, and somebody wrote it down. Your conduct drops.', 'info'); }
+    else if (n === 'obeyed') behave(p, CONDUCT.slow);
+    else if (n === 'hitInmate' && fresh) { behave(p, CONDUCT.inmate); name(2); if (a) this.people.think(a.b, -25); }
+    else if (n === 'beatInmate') { name(6); st.toast(`${a?.name ?? 'They'} went down`, 'People move their trays for you after that.', 'info'); }
+    else if (n === 'hitGuard' && fresh) { behave(p, CONDUCT.guard); name(8); this.struck = 1; if (a) this.people.think(a.b, -50); st.toast('You hit a guard', 'The wing has stopped talking. They are all coming.', 'error'); }
+    else if (n === 'beatGuard') { name(14); l.jailSec = (l.jailSec ?? 0) + DAY; this.struck = 2; st.toast(`${a?.name ?? 'A guard'} is on the floor`, 'One more day on your sentence, and a name nobody here will forget.', 'error'); }
+    else if (n === 'loose') { behave(p, CONDUCT.shove); name(3); st.toast('Loose', 'You pulled free. Now what?', 'info'); }
+    else if (n === 'riotOver') { behave(p, CONDUCT.riot); this.struck = 2; st.toast('It is over', 'Helmets, shields, and a lot of sweeping up. Everybody is looking at you.', 'warning'); j.hunt(); }
+    else if (n === 'dragged') {
+      const night = period(p.clock).id === 'lock', bad = this.struck > 0;
+      behave(p, CONDUCT.dragged);
+      j.calm();
+      if (bad) { this.struck = 0; toMax(p, 1); l.jailSec = (l.jailSec ?? 0) + DAY; st.toast('Maximum security', 'You raised your hands to a guard. One extra day, somewhere quieter.', 'error'); st.save(); return; } // the bell walks you there
+      j.escort(night ? 'cell' : 'wl', { rough: true, by: a, lines: night ? ['We ask nicely. We do ask nicely.', 'Every night, somebody. Every night.'] : ['On the line, like everybody else.'], then: () => this.world.say(a?.name ?? 'A guard', j.after()) });
+    }
+    st.save();
+  }
+  /** Somebody on the wing, or a way off it. */
+  private wing(id: string): void {
+    const j = this.world.jail, u = this.st.under;
+    if (!j) return;
+    if (id === 'skip') { j.skip(); return; }
+    if (id === 'slip') {
+      this.st.startBreak(false);
+      this.st.escaped(false, 0, 0);
+      this.outside = true;
+      this.world.leaveGetaway(GREYWATER.x + 26, GREYWATER.z + GREYWATER.d / 2 + 15.5);
+      this.world.freed('OUT', { x: GREYWATER.x + 20, z: GREYWATER.z + GREYWATER.d / 2 + 14 });
+      return;
+    }
+    const a = j.folk.find((q) => q.id === id);
+    if (!a) return;
+    j.chat = a;
+    const p = u.prison, close = j.inmates.filter((q) => q !== a && q.doing !== 'down' && Math.hypot(q.x - a.x, q.z - a.z) < 5);
+    this.people.open(a.b, a.name, {
+      staff: a.kind === 'guard',
+      also: () => (a.kind === 'guard'
+        ? [{ label: 'Refuse to move.', danger: true, pick: () => { this.ui.showScene(null); this.world.say(a.name, 'Oh, it is going to be one of THOSE days.'); behave(p, CONDUCT.shove); } }]
+        : [
+          ...(['free', 'meal', 'yard'].includes(period(p.clock).id) && !p.plan ? [{ label: canRiot(p) ? 'Say the word. Start a riot.' : `Talk about a riot. (They do not know you well enough: ${Math.round(p.name)} of ${RIOT_NAME})`, danger: true, pick: () => { if (canRiot(p)) { this.ui.showScene(null); j.startRiot(); this.st.toast('Riot', 'Every guard has their hands full. The red door by the gym is standing open.', 'warning'); } else { this.people.think(a.b, -2); this.say(a.name, '"You? You have been here five minutes. Win something. Hit somebody. Then come and talk to me about furniture."', [this.bye('Fair.')]); } } }] : []),
+          ...(close.length ? [{ label: 'Fancy a game of cards?', pick: () => this.table.sit(this.sharps([a, ...close])) }] : []),
+        ]),
+      does: (d) => { if (d === 'fight') j.provoke(a); else if (a.kind === 'guard') j.hunt(); },
+    });
+  }
+  private sharps(l: Agent[]): Sharp[] { return l.map((a) => ({ b: a.b, name: a.name, anger: () => this.world.jail?.provoke(a) })); }
+  /** What they are about to do to you, in big letters. */
+  private warn(): void {
+    const j = this.world.jail, on = this.world.isJailed() && this.world.getInteriorInfo()?.kind === 'prison' && !!j && !this.ui.busy(), touch = document.body.classList.contains('touch-on');
+    if (j?.chat && !this.ui.busy()) j.chat = null;
+    const t = !on ? '' : j!.riot > 0 ? `<b>RIOT</b><span>${Math.ceil(j!.riot)}s until the helmets arrive. The red door is open</span>` : j!.heat === 'warned' ? `<b>${Math.ceil(j!.warnLeft)}</b><span>They want you ${j!.slot === 'lock' ? 'in your cell' : j!.slot === 'work' ? 'at work' : 'on the line'}. Go, or do not</span>` : j!.heat === 'hunted' ? '<b>!</b><span>They are coming for you. Run, fight, or put your hands down</span>' : j!.heat === 'held' ? `<b>HELD</b><span>${touch ? 'Tap the punch button' : 'Press Q'} to pull free</span>` : '';
+    if (t !== this.warned) { this.warned = t; this.alarm.innerHTML = t; this.alarm.className = `jail-warn${t ? ' on' : ''}${j && (j.heat === 'hunted' || j.heat === 'held') ? ' bad' : ''}`; }
+  }
+  private warned = '';
+
   private nightfall(): void {
     const u = this.st.under, w = u.prison.plan ?? 'alone', n = NIGHT[w];
     playSfx('whoosh');
@@ -331,11 +419,11 @@ export class UnderUI {
       this.say('After lights out', r.ok ? n.win : n.lose, [{ label: r.ok ? 'Go.' : 'Hands where they can see them.', pick: () => {
         this.ui.showScene(null);
         if (!r.ok) return;
-        if (w === 'below') { this.world.freed('DOWN', 'below'); return; }
+        if (w === 'below') { this.world.vanish('below'); return; }
         const to = w === 'crew' ? { x: 153, z: 48 } : { x: GREYWATER.x + 20, z: GREYWATER.z + GREYWATER.d / 2 + 14 };
-        this.world.freed('OUT', to);
+        this.world.vanish(to);
         if (w !== 'crew') this.world.leaveGetaway(to.x + 6, to.z + 1.5);
-        window.setTimeout(() => { this.world.crime.commit('warrant', true); this.st.toast('Escaped', 'They have your picture on every screen. Lose them, then buy a new name from Silas.', 'error'); }, 3200);
+        this.outside = true;
       } }]);
     } }]);
   }
@@ -343,6 +431,8 @@ export class UnderUI {
   // ---------------------------------------------------------------- Every frame
 
   tick(dt: number): void {
+    this.warn();
+    this.hue();
     this.sec += dt;
     if (this.sec < 1) return;
     this.sec = 0;
@@ -376,18 +466,19 @@ export class UnderUI {
   private jailSecond(): void {
     const st = this.st, u = st.under;
     if (!this.world.isJailed() || this.world.getInteriorInfo()?.kind !== 'prison') return;
-    for (const e of u.tickInside()) {
+    if (!this.ui.busy() && !this.world.jail?.leads) for (const e of u.tickInside()) { // the clock waits while somebody is talking to you
       if (e === 'bell') { const q = period(u.prison.clock); playSfx('bell'); if (!u.prison.max) st.toast(q.name, `${q.where}. ${q.text}`, 'info'); }
       if (e === 'night') this.night = true;
       if (e === 'trouble') this.scare = true;
     }
     const p = u.prison, q = period(p.clock);
-    this.world.jailArea(p.max ? 'max' : q.id === 'lock' ? 'cell' : q.id === 'roll' || q.id === 'free' ? 'wing' : 'all', p.max ? 'MAXIMUM SECURITY' : q.name.toUpperCase());
+    this.world.jailTime(q.id, p.max);
+    if (q.id === 'roll' && this.night) { this.night = false; delete p.plan; st.toast('You were not in your cell', 'Whoever came for you found an empty bunk, and went home again.', 'warning'); }
     if (!this.ui.busy() && !this.world.isBusy()) {
-      if (this.night) { this.night = this.scare = false; this.nightfall(); } else if (this.scare) { this.scare = false; this.yardTrouble(); }
+      if (this.night && (p.max || this.world.jail?.zone === 'cell')) { this.night = this.scare = false; this.nightfall(); } else if (this.scare) { this.scare = false; this.yardTrouble(); }
     }
     this.jail.style.display = '';
-    this.jail.innerHTML = `<b>${p.max ? 'Maximum security' : q.name}</b><span>${p.max ? `Back to the wing in ${clock(p.maxLeft)}` : `${q.where}, ${untilNext(p.clock)}s`}</span><em>${daysLeft(st.life.jailSec ?? 0)} day${daysLeft(st.life.jailSec ?? 0) === 1 ? '' : 's'} left</em><i>Conduct ${bar(p.conduct, p.conduct < 35 ? '#ff6a5a' : '#5ad18a')}</i><i>Strength ${bar(u.strength, '#ffb347')}</i>`;
+    this.jail.innerHTML = `<b>${p.max ? 'Maximum security' : q.name}</b><span>${p.max ? `Back to the wing in ${clock(p.maxLeft)}` : `${q.where}, ${untilNext(p.clock)}s`}</span><em>${daysLeft(st.life.jailSec ?? 0)} day${daysLeft(st.life.jailSec ?? 0) === 1 ? '' : 's'} left</em><i>Conduct ${bar(p.conduct, p.conduct < 35 ? '#ff6a5a' : '#5ad18a')}</i><i>Strength ${bar(u.strength, '#ffb347')}</i><i>Your name ${bar(p.name, '#ff8fb1')}</i>`;
   }
 
   // ---------------------------------------------------------------- The panel
