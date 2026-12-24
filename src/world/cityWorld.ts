@@ -2731,7 +2731,7 @@ export class CityWorld {
     if (this.cine || this.isDriving || this.interiorId) return;
     const side = plan?.approach === 'quiet', at = SITES[id][side ? 'side' : 'front'], key = `heist:${id}`;
     if (!this.interiors.has(key)) {
-      const { def, lights } = this.heist.room(id, new THREE.Vector3(2000 + this.interiors.size * 40, 0, 0));
+      const { def, lights } = this.heist.room(id, this.roomSpot());
       for (const c of def.colliders) this.colliders.push(c);
       this.interiorLights.set(key, lights);
       this.interiors.set(key, def);
@@ -2761,7 +2761,7 @@ export class CityWorld {
   public enterBreak(plan: Plan, inside: () => void): void {
     const key = 'heist:prison';
     if (!this.interiors.has(key)) {
-      const { def, lights } = this.heist.room('prison', new THREE.Vector3(2000 + this.interiors.size * 40, 0, 0));
+      const { def, lights } = this.heist.room('prison', this.roomSpot());
       for (const c of def.colliders) this.colliders.push(c);
       this.interiorLights.set(key, lights);
       this.interiors.set(key, def);
@@ -3907,6 +3907,9 @@ export class CityWorld {
     return c;
   }
 
+  /** Where the next room is built: past the prisons, clear of every hill. (Beside the city, the eastern hills came up through the fourth room you visited.) */
+  private roomSpot(): THREE.Vector3 { return new THREE.Vector3(5000 + this.interiors.size * 40, 0, 0); }
+
   private getInterior(venueId: string): InteriorDef | null {
     let d = this.interiors.get(venueId);
     if (d) return d;
@@ -3917,7 +3920,7 @@ export class CityWorld {
     if (info.kind === 'prison' || info.kind === 'underworld') {
       const at = new THREE.Vector3(info.kind === 'prison' ? 4200 : 4400, 0, 0), mk: Parameters<typeof buildPrison>[3] = (i, wear) => (wear ? buildHuman(i, false, wear) : this.createPedestrian(i));
       d = venueId === 'blackmere' ? buildBlackmere(venueId, info.name, at.setX(4700), mk) : info.kind === 'prison' ? buildPrison(venueId, info.name, at, mk) : buildUndercroft(venueId, info.name, at, mk);
-    } else d = buildInterior(venueId, info.kind, info.name, info.accent, new THREE.Vector3(2000 + this.interiors.size * 40, 0, 0), (i, wear) => (wear ? buildHuman(i, false, wear) : this.createPedestrian(i)), tex, info.level ?? 0, info.tier ?? '');
+    } else d = buildInterior(venueId, info.kind, info.name, info.accent, this.roomSpot(), (i, wear) => (wear ? buildHuman(i, false, wear) : this.createPedestrian(i)), tex, info.level ?? 0, info.tier ?? '');
     this.scene.add(d.group);
     {
       const src: LightSource[] = [];
