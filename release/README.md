@@ -6,7 +6,9 @@
 - Runs **100% offline** with zero internet, zero Roblox Studio, and zero engine installs required.
 
 ## Controls
-- **W / A / S / D** or **Arrow Keys**: Walk (hold **Shift** to run, **Space** to jump)
+- **W / A / S / D** or **Arrow Keys**: Walk (hold **Shift** to run, **Space** to jump, vault a low wall or climb on to something)
+- **Driving**: W / S to go and brake, **Space** for the handbrake, **E** to get out (even while moving, if you must)
+- **4**: Put on a bandage. It takes a moment, so find cover first
 - **Click & Drag**: Orbit camera · **Scroll**: Zoom
 - **Tab**: Open AVERON Stock Exchange (ASX)
 - **P**: Photo Mode (`Golden Hour / Day / Dusk / Night`)
