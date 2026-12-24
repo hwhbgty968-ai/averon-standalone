@@ -29,6 +29,7 @@ import { isMuted, playSfx, setMuted, setRainSound, startMusic, stopMusic } from 
 import { getTalkGift, getTalkTree, GOSSIP, type DialogueTree } from '../systems/dialogue';
 import type { GameStore, StoreUpdateReason } from '../systems/gameStore';
 import type { QualityPreset, ToastMessage } from '../systems/types';
+import { matchChoice, newChat } from '../systems/chat';
 import type { CityWorld, WorldPrompt } from '../world/cityWorld';
 import { CONTACTS } from '../systems/phone';
 import { PER_FILL, TYRE_FEE, WASH_FEE } from '../systems/roads';
@@ -482,6 +483,7 @@ export class AppUI {
       playSfx('door');
       this.world.beginEnterCityHall();
     } else if (prompt.id === 'talk' && prompt.target) {
+      this.world.faceNpc(prompt.target);
       const info = this.world.getNpcDialogueKey(prompt.target);
       if (info?.key === 'ch_clerk') this.openCity('city');
       else if (info && this.under?.interact('talk', info.key)) return;
@@ -1667,6 +1669,7 @@ export class AppUI {
       card.className = 'card dialogue-card';
       card.innerHTML = `<div class="dlg-speaker">${sc.speaker}</div><div class="dlg-text">${sc.text}</div>${sc.html ?? ''}`;
       body.appendChild(card);
+      if (sc.input) body.appendChild(this.sayBox(sc.input.hint, sc.input.send));
       for (const c of sc.choices) {
         const b = document.createElement('button');
         b.className = 'btn dlg-choice' + (c.danger ? ' danger' : '');
@@ -1683,6 +1686,7 @@ export class AppUI {
     card.className = 'card dialogue-card';
     card.innerHTML = `<div class="dlg-speaker">${node.speaker}</div><div class="dlg-text">${node.text}</div>`;
     body.appendChild(card);
+    if (!this.dlg.locked) body.appendChild(this.sayBox('Say something, or choose', (t) => this.sayTo(t)));
     for (const c of node.choices) {
       const b = document.createElement('button');
       b.className = 'btn dlg-choice' + (c.action === 'flee' ? ' danger' : '');
@@ -1690,6 +1694,36 @@ export class AppUI {
       b.onclick = () => this.handleChoice(c);
       body.appendChild(b);
     }
+  }
+
+  /** Somewhere to type. Enter says it, Esc says nothing. */
+  private sayBox(hint: string, send: (t: string) => void): HTMLElement {
+    const row = document.createElement('form'), i = document.createElement('input'), b = document.createElement('button');
+    row.className = 'say-row'; i.type = 'text'; i.maxLength = 140; i.placeholder = hint; i.autocomplete = 'off'; i.enterKeyHint = 'send'; i.setAttribute('aria-label', 'Say something');
+    b.className = 'btn'; b.type = 'submit'; b.textContent = 'Say it';
+    row.append(i, b);
+    const born = performance.now();
+    i.addEventListener('keydown', (e) => { if (e.repeat && performance.now() - born < 700) e.preventDefault(); if (e.code === 'Escape') { e.preventDefault(); i.blur(); (this.scene?.choices[this.scene.choices.length - 1] ?? { pick: () => this.closeDialogue() }).pick(); } e.stopPropagation(); });
+    row.onsubmit = (e) => { e.preventDefault(); const t = i.value.trim(); if (!t) return; this.typed = true; playSfx('click'); send(t); };
+    if (this.typed || !document.body.classList.contains('touch-on')) window.setTimeout(() => { if (i.isConnected) i.focus({ preventScroll: true }); }, 40);
+    return row;
+  }
+  private typed = false;
+  /** Saying something of your own to somebody who has things to tell you. */
+  private aside = newChat();
+  private asideWith = '';
+  private sayTo(raw: string): void {
+    const d = this.dlg, n = d?.tree[d.node];
+    if (!d || !n) return;
+    const hit = matchChoice(raw, n.choices.map((c) => c.label));
+    if (hit >= 0) return this.handleChoice(n.choices[hit]);
+    if (this.asideWith !== d.key) { this.asideWith = d.key; this.aside = newChat(); }
+    const r = this.under?.people.word(d.key, n.speaker.replace(/ \(.*/, ''), raw, this.aside);
+    if (!r) return;
+    if (r.does === 'bye' || r.does === 'leave') { this.closeDialogue(); this.world.say(n.speaker, r.text.replace(/"/g, '')); return; }
+    d.tree._said = { ...n, text: r.text };
+    d.node = '_said';
+    this.renderPanel();
   }
 
   private handleChoice(c: { label: string; next?: string; action?: string; random?: string[] }): void {

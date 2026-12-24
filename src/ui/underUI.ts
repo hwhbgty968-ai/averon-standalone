@@ -19,7 +19,9 @@ import type { SceneNode } from './justiceFlow';
 import { StopUI } from './stopUI';
 import { CardTable, PeopleUI, type Sharp } from './peopleUI';
 import { WakeUI } from './wakeUI';
-import { memory } from '../systems/people';
+import { being, memory, type Being } from '../systems/people';
+import { lifeOf } from '../systems/chat';
+import type { Fighter } from '../world/crimeWorld';
 import { feastOn, seasonOf } from '../systems/seasons';
 
 export type UnderTab = 'jobs' | 'heists' | 'ops' | 'crew' | 'fence' | 'arms' | 'hire' | 'below';
@@ -66,7 +68,8 @@ export class UnderUI {
     this.pull = document.createElement('div');
     this.pull.className = 'jail-warn pull';
     hud.appendChild(this.pull);
-    this.people = new PeopleUI((n) => ui.showScene(n), st, () => ({ inside: world.isJailed(), day: st.life.day ?? 0, hour: st.clockTime, wet: world.rain > 0.3, season: seasonOf(st.life.day ?? 0).id, feast: !!feastOn(st.life.day ?? 0), fame: st.crime.rep / 4, wanted: world.crime.wanted.stars > 0 }));
+    this.people = new PeopleUI((n) => ui.showScene(n), st, () => ({ inside: world.isJailed(), day: st.life.day ?? 0, hour: st.clockTime, wet: world.rain > 0.3, season: seasonOf(st.life.day ?? 0).id, feast: !!feastOn(st.life.day ?? 0), fame: st.crime.rep / 4, wanted: world.crime.wanted.stars > 0, mark: world.marked }), (who, text) => world.say(who, text));
+    world.onSlap = () => { if (!st.life.slapped) { st.life.slapped = true; st.toast('Slapped', 'That will show for a couple of minutes. People will ask.', 'warning'); } };
     this.wake = new WakeUI((n) => ui.showScene(n), st, world, this.people);
     this.stops = new StopUI((n) => ui.showScene(n), st, world, (b, by) => this.people.think(b, by));
     const beat = world.beat!;
@@ -84,6 +87,7 @@ export class UnderUI {
     world.frontLabel = (key) => {
       const o = key.startsWith('op:') ? st.under.op(key.slice(3)) : null;
       if (o) return `Press E — ${o.name}${o.trouble ? ' (somebody is waiting)' : o.safe >= 1 ? ` (${usd(o.safe)} in the safe)` : ''}`;
+      if (key.startsWith('pal:')) return `Press E — Knock for ${being(Number(key.slice(4))).first}`;
       return `Press E — ${st.bizName(key.slice(4))}`;
     };
   }
@@ -111,9 +115,15 @@ export class UnderUI {
   private passer(): void {
     const cr = this.world.crime, f = cr.greet(), b = f?.b;
     if (!f || !b) return;
+    this.world.faceTo(f.x, f.z);
     const met = (memory(this.st.life.people ?? {}, b.seed).met ?? 0) > 0, row = f.mood === 'cross' ? f.row! : null, name = row?.why === 'crash' ? `${b.first}, the other driver` : met ? b.name : b.first;
     const shut = (how: Parameters<typeof cr.settle>[1]): void => { this.ui.showScene(null); cr.settle(f, how); };
-    if (!row) return this.people.open(b, name, { does: (a) => cr.settle(f, a), end: () => cr.settle(f, 'bye') });
+    if (!row) return this.people.open(b, name, { street: true, fem: (f.idx ?? 0) % 2 === 1, end: () => cr.settle(f, 'bye'), does: (a) => {
+      if (a === 'invite') return this.goRound(f, b);
+      if (a === 'rob') { cr.settle(f, 'square'); cr.mug(); return; }
+      if (a === 'slap' || a === 'fight') this.world.linger = a === 'slap' ? 2.2 : 0.8;
+      cr.settle(f, a);
+    } });
     const after = (text: string, how: Parameters<typeof cr.settle>[1], label: string, by: number): void => { this.people.think(b, by); this.say(name, text, [{ label, danger: how === 'fight', pick: () => shut(how) }]); };
     const hot = b.t.temper > 55, chance = (n: number): boolean => Math.random() < n;
     if (row.why === 'crash') {
@@ -133,6 +143,43 @@ export class UnderUI {
       { label: 'Get out of my way.', danger: true, pick: () => (f.wild || b.t.nerve > 55 ? after('"Make me," they say, and hand their phone to a stranger to hold.', 'fight', 'Put your hands up.', -20) : after('They get out of your way. They will be thinking of better answers until Thursday.', 'leave', 'Walk on.', -20)) },
       this.bye('Say nothing.'),
     ]);
+  }
+  /** You have been asked in. They walk you there, and it is there from then on. */
+  private goRound(f: Fighter, b: Being): void {
+    const l = this.st.life, pals = (l.pals ??= []);
+    let pal = pals.find((v) => v.s === b.seed);
+    if (!pal) {
+      const at = this.world.homeNear(f.x, f.z, b.seed, [...this.fronts().map((v) => v.site)]);
+      if (!at) { this.world.say(b.first, 'Oh, I have left my keys at work. Another day. I mean it.'); this.world.crime.settle(f, 'bye'); return; }
+      pal = { s: b.seed, i: f.idx ?? 0, at, lv: Math.floor(b.seed * 7.3) % 3 };
+      pals.push(pal);
+      if (pals.length > 6) pals.splice(pals.map((v, i) => ({ i, f: memory(l.people ?? {}, v.s).f })).slice(0, -1).sort((x, y) => x.f - y.f)[0].i, 1);
+      this.st.save();
+    }
+    this.world.hide.sync(this.fronts());
+    const p = this.world.hide.at(`pal:${b.seed}`), { s, i, lv } = pal;
+    if (!p) { this.world.crime.settle(f, 'bye'); return; }
+    this.world.setGps({ x: p.x, z: p.z, label: `${b.first}'s place` });
+    this.st.toast(`${b.first} has asked you round`, 'Walk with them. You can knock there again whenever you like.', 'success');
+    this.world.crime.lead(f, { x: p.x - 0.2, z: p.z - 0.2 }, () => this.world.visit(s, i, b.first, lv, () => { this.world.crime.remove(f); this.world.setGps(null); this.world.say(b.first, 'Shoes on, shoes off, I do not mind. Sit down.'); }));
+  }
+  /** Knocking on a door you have been asked in at before. */
+  private knock(seed: number): void {
+    const q = this.st.life.pals?.find((v) => v.s === seed), b = being(seed), f = memory(this.st.life.people ?? {}, seed).f, h = this.st.clockTime % 24;
+    if (!q) return;
+    playSfx('thud');
+    if (f < -8) { this.say('The door', `The curtain moves. ${b.first} looks at you through it, for some time, and then the curtain moves back.`, [this.bye('Go away, then.')]); return; }
+    if (h < 7 || h > 23.4) { this.say('The door', 'It is the middle of the night. Somewhere upstairs, somebody turns over.', [this.bye('Come back tomorrow.')]); return; }
+    this.world.visit(q.s, q.i, b.first, q.lv, () => this.world.say(b.first, f > 40 ? 'There you are! I was about to eat it all myself.' : 'Oh! Come in, come in. Mind the bicycle.'));
+  }
+  /** In their front room. */
+  private hosted(seed: number): void {
+    const b = being(seed), q = this.st.life.pals?.find((v) => v.s === seed), day = this.st.life.day ?? 0, out = (): void => { this.people.think(b, -12); this.world.beginExit(); };
+    this.people.open(b, b.first, { atHome: true, fem: (q?.i ?? 0) % 2 === 1, does: (a) => { if (a !== 'invite') { if (a === 'fight') this.world.say(b.first, 'Out of my house. OUT.'); out(); } }, also: () => [
+      ...(q && q.ate !== day ? [{ label: 'Stay for something to eat.', pick: () => { q.ate = day; this.st.socialAction({ hunger: 38, mood: 10, energy: 8, label: `Dinner at ${b.first}'s` }); this.people.think(b, 7); this.say(b.first, `It is ${lifeOf(b).food.split(/[.,]/)[0]}. There is far too much of it, and they watch your face for the first bite and pretend not to.`, [{ label: 'It is wonderful.', pick: () => this.hosted(seed) }]); } }] : []),
+      { label: 'Look at the photographs.', pick: () => { const l = lifeOf(b), m = memory(this.st.life.people ?? {}, seed); if (!(m.k ?? '').includes('f')) { m.k = `${m.k ?? ''}f`; this.people.think(b, 4); } this.say(b.first, `${l.roots === 'orphan' ? 'There is only one: forty children on some steps, squinting. A finger has rubbed a mark on the glass over the third from the left.' : l.roots === 'foster' ? 'Six different houses, and the same serious child outside every one.' : l.roots === 'silent' ? 'Two boys on a wall. It is turned slightly to face the corner.' : 'A row of them, none quite straight. The same nose, over and over.'} ${l.more}`, [{ label: 'Thank you for telling me.', pick: () => this.hosted(seed) }]); } },
+      { label: 'Play cards.', pick: () => this.table.sit([{ b, name: b.first, anger: out }]) },
+    ] });
   }
   /** The ones in uniform have names as well, and some of them talk too much. */
   private officer(): void {
@@ -164,6 +211,7 @@ export class UnderUI {
     if (kind !== 'talk') return false;
     if (target === 'ped') { this.passer(); return true; }
     if (target === 'cop') { this.officer(); return true; }
+    if (target.startsWith('pal_')) { this.hosted(Number(target.slice(4))); return true; }
     if (target.startsWith('soul_')) { this.inmate(target.slice(5)); return true; }
     if (target.startsWith('jail_')) { this.staff(target.slice(5)); return true; }
     if (target.startsWith('uw_')) { this.belowTalk(target.slice(3)); return true; }
@@ -190,6 +238,7 @@ export class UnderUI {
 
   private front(key: string): void {
     const st = this.st;
+    if (key.startsWith('pal:')) return this.knock(Number(key.slice(4)));
     if (key.startsWith('biz:')) {
       const id = key.slice(4), b = st.state.businesses[id];
       if (b && !st.crime.rest[`v_${id}`] && (b.co?.stage ?? 'open') === 'open') { st.crime.rest[`v_${id}`] = 240; b.staffMorale = Math.min(100, b.staffMorale + 5); st.toast(st.bizName(id), 'You came in yourself. Everybody stands up a little straighter. Morale +5.', 'success'); }
@@ -458,6 +507,7 @@ export class UnderUI {
     const a = j.folk.find((q) => q.id === id);
     if (!a) return;
     j.chat = a;
+    this.world.faceIn(a.x, a.z);
     const p = u.prison, close = j.inmates.filter((q) => q !== a && q.doing !== 'down' && Math.hypot(q.x - a.x, q.z - a.z) < 5);
     this.people.open(a.b, a.name, {
       staff: a.kind === 'guard',
@@ -531,6 +581,7 @@ export class UnderUI {
     const st = this.st, out: Front[] = [];
     for (const b of Object.values(st.state.businesses)) if (b.co && blockOf(b.co.site)) out.push({ key: `biz:${b.id}`, site: b.co.site, name: b.co.name, sub: b.co.trade || st.typeName(b.id), accent: '', kind: 'shop', big: (defOf(b.id)?.foundCost ?? 0) >= 11_000, state: b.co.stage === 'open' ? 'open' : 'building' });
     for (const o of st.crime.ops) out.push({ key: `op:${o.id}`, site: o.site, name: o.name, sub: '', accent: '', kind: 'op', state: o.shut > 0 ? 'shut' : 'open' });
+    for (const p of st.life.pals ?? []) out.push({ key: `pal:${p.s}`, site: p.at, name: being(p.s).first, sub: '', accent: '', kind: 'home', state: 'open' });
     return out;
   }
   private jailSecond(): void {

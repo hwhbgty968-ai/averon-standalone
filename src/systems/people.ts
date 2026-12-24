@@ -3,8 +3,17 @@
 import { BAD_MOODS, FIRST, FLAT_MOODS, GOOD_MOODS, JOBS, LAST, WORDS } from './peopleData';
 
 export interface Traits { temper: number; nerve: number; warmth: number; honest: number; talk: number }
+/** Names that mostly go one way. Everybody else's could belong to anybody. */
+const SHE = new Set('Aaliyah|Abigail|Adriana|Alexa|Allison|Alondra|Amanda|Amber|Angela|Angelica|Anne|Ashlyn|Audrey|Autumn|Ava|Avril|Briana|Brianna|Brooke|Camila|Caroline|Cassandra|Chelsea|Christina|Consuelo|Danielle|Delaney|Destiny|Diamond|Ellie|Emerald|Esme|Faby|Gabriella|Gabrielle|Gayle|Grace|Hadley|Haley|Haruka|Harumi|Heaven|Heile|Hitomi|Hope|India|Ivy|Jada|Jade|Jennifer|Jillian|June|Karina|Kathryn|Katie|Kaylee|Kendall|Kiara|Laura|Laurie|Layla|Leslie|Liliana|Lillian|Lily|Lindy|Lucy|Lynn|Mackenzie|Makenzie|Maren|Maria|Mariah|Marlee|Martine|May|Melissa|Meredith|Mia|Miranda|Mitsuki|Molly|Mya|Nakia|Natalia|Natsuki|Nikki|Nilla|Oma|Orla|Paige|Raven|Robyn|Saffron|Samantha|Sarah|Shelley|Sierra|Sophia|Terra|Tiffany|Tomomi|Valeria|Vanessa|Viky|Vivian|Willow|Zoey|Aala|Aleksa|Lahja'.split('|'));
+const HE = new Set('Alan|Alejandro|Andres|Andrew|Andy|Antonio|Asher|Aston|Brady|Brandon|Brayden|Brendan|Brody|Bryan|Bryson|Caleb|Carlos|Cesar|Chase|Christian|Colin|Colton|Connor|Cooper|Cyril|Dalton|Daniel|Darnel|Derek|Devin|Dominic|Edgar|Edwin|Eleazar|Eli|Eric|Ethan|Evan|Gael|Harrison|Helgi|Hossein|Hunter|Isaac|Ivan|Jack|Jackson|Jaden|Jalen|James|Jeremy|Joey|Jorge|Josiah|Juan|Kaleb|Keegan|Kevin|Kyle|Leonardo|Levi|Lincoln|Logan|Luca|Lucas|Luis|Luke|Maddox|Madox|Marco|Mario|Maxwell|Miguel|Nicholas|Niko|Nolan|Oscar|Patrick|Randy|Rylan|Ryu|Sean|Shane|Spencer|Stephen|Tanner|Tyler|Wesley|William|Willie|Wyatt|Yeray|Zain|Amit|Eser|Micah'.split('|'));
+const HERS = FIRST.filter((n) => !HE.has(n)), HIS = FIRST.filter((n) => !SHE.has(n));
+/** The seeds of people met on the street and on the wings. Staff are named by whoever hired them. */
+const street = (seed: number): boolean => seed < 200000;
+/** The same rule the bodies are made by; the wings of Greywater are all men. */
+export const womanly = (seed: number): boolean => seed % 2 === 1 && !(seed >= 9000 && seed < 10000) && !(seed >= 7000 && seed < 7200);
 export interface Being { seed: number; first: string; name: string; job: string; words: [string, string]; t: Traits }
-export interface Memory { f: number; met: number; day: number; grudge?: boolean }
+/** `you` is the name you gave them, `k` what they have told you about themselves. */
+export interface Memory { f: number; met: number; day: number; grudge?: boolean; you?: string; k?: string }
 export type PeopleSave = Record<number, Memory>;
 const KEEP = 90;
 
@@ -22,7 +31,7 @@ export function being(seed: number): Being {
   for (let i = 0; i < 24 && b === a; i++) { const q = at(KEYS, hash(seed, 20 + i)); if (q !== a && WORDS[q].every((v, j) => v * WORDS[a][j] > -2)) b = q; }
   if (b === a) b = KEYS[(KEYS.indexOf(a) + 1) % KEYS.length];
   const v = (j: number): number => clamp(Math.round(50 + WORDS[a][j] * 15 + WORDS[b][j] * 9 + (hash(seed, 40 + j) - 0.5) * 16));
-  const first = at(FIRST, hash(seed, 1)), who: Being = { seed, first, name: `${first} ${at(LAST, hash(seed, 2))}`, job: at(JOBS, hash(seed, 4)), words: [a, b], t: { temper: v(0), nerve: v(1), warmth: v(2), honest: v(3), talk: v(4) } };
+  const first = at(street(seed) ? (womanly(seed) ? HERS : HIS) : FIRST, hash(seed, 1)), who: Being = { seed, first, name: `${first} ${at(LAST, hash(seed, 2))}`, job: at(JOBS, hash(seed, 4)), words: [a, b], t: { temper: v(0), nerve: v(1), warmth: v(2), honest: v(3), talk: v(4) } };
   cache.set(seed, who);
   return who;
 }
@@ -52,7 +61,7 @@ export function remember(s: PeopleSave, seed: number, by: number, day: number): 
 export const opinion = (f: number): string => (f <= -45 ? 'Cannot stand you' : f <= -12 ? 'Does not like you' : f < 12 ? 'No opinion of you yet' : f < 40 ? 'Likes you' : 'A friend');
 
 export type Act = 'hello' | 'day' | 'job' | 'praise' | 'insult' | 'joke' | 'sorry' | 'gift' | 'rumour' | 'bye';
-export interface Scene { inside?: boolean; day: number; hour: number; wet: boolean; season: string; feast?: boolean; fame: number; wanted: boolean; rumours: string[] }
+export interface Scene { inside?: boolean; day: number; hour: number; wet: boolean; season: string; feast?: boolean; fame: number; wanted: boolean; rumours: string[]; /** Somebody has left a handprint on you. */ mark?: boolean }
 export interface Answer { text: string; by: number; does?: 'fight' | 'leave' | 'police' }
 
 const HELLO = {

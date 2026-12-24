@@ -1,7 +1,9 @@
 import { playSfx } from '../systems/audio';
 import { Brag, FACE, Pontoon, SUIT, handName, total, type Card } from '../systems/cards';
 import type { GameStore } from '../systems/gameStore';
-import { answerTo, gloomOf, memory, moodOf, opinion, remember, swings, type Act, type Answer, type Being, type Scene } from '../systems/people';
+import { converse, factsOf, newChat, type Chat, type Deed, type Reply, type Speaker } from '../systems/chat';
+import { staffSeed } from '../systems/found';
+import { being, gloomOf, memory, moodOf, opinion, remember, swings, type Answer, type Being, type Scene } from '../systems/people';
 import type { SceneNode } from './justiceFlow';
 
 type Choice = SceneNode['choices'][number];
@@ -10,41 +12,48 @@ const usd = (n: number): string => `$${Math.round(n).toLocaleString('en-US')}`;
 
 /** Talking to anybody. They all have a name, a mood, and an opinion of you that is still there tomorrow. */
 export class PeopleUI {
-  constructor(private show: Show, private st: GameStore, private around: () => Omit<Scene, 'rumours'>) {}
+  constructor(private show: Show, private st: GameStore, private around: () => Omit<Scene, 'rumours'>, private say: (who: string, text: string) => void = () => {}) {}
 
   private get save(): NonNullable<GameStore['life']['people']> { return (this.st.life.people ??= {}); }
   private scene(): Scene { return { ...this.around(), rumours: this.st.state.newsFeed.slice(0, 5).map((n) => `It was on the news. ${n.headline.replace(/\.$/, '')}. ${n.summary}`) }; }
   think(b: Being, by: number): void { remember(this.save, b.seed, by, this.scene().day); }
 
-  /** `does` is told when words were not enough. */
-  open(b: Being, name: string, o: { staff?: boolean; first?: Answer; end?: () => void; also?: () => Choice[]; does: (a: NonNullable<Answer['does']>) => void }): void {
-    const m = memory(this.save, b.seed), c = this.scene(), a = o.first ?? answerTo(b, m, 'hello', c);
+  /** `does` is told when words were not enough. `fem` and `street` decide who might slap you, and who might ask you in. */
+  open(b: Being, name: string, o: Talk): void {
+    const m = memory(this.save, b.seed), c = this.scene(), t = newChat(), w = this.speaker(b, o), a: Reply = o.first ?? converse(w, 'hello', c, t);
     m.met++;
     remember(this.save, b.seed, a.by, c.day).met = m.met;
-    this.line(b, name, a, o, []);
+    this.line(b, name, a, o, t, '');
   }
-  private line(b: Being, name: string, a: Answer, o: Parameters<PeopleUI['open']>[2], said: Act[]): void {
-    const c = this.scene(), m = memory(this.save, b.seed), mood = moodOf(b, c.day, gloomOf(c));
-    const card = `<div class="who"><b>${c.inside || o.staff ? '' : `${b.job[0].toUpperCase()}${b.job.slice(1)}. `}${b.words[0][0].toUpperCase()}${b.words[0].slice(1)} and ${b.words[1]}</b><span>Today: ${mood.word}</span><i style="--f:${(m.f + 100) / 2}%"></i><em>${opinion(m.f)}</em></div>`;
-    if (a.does) { this.show({ speaker: name, text: a.text, html: card, choices: [{ label: a.does === 'fight' ? (o.staff ? 'Take a step back.' : 'Put your hands up.') : a.does === 'police' ? 'Time to go.' : 'Let them go.', danger: a.does === 'fight', pick: () => { this.show(null); o.does(a.does!); } }] }); return; }
-    const say = (act: Act, label: string, danger = false): Choice => ({ label, danger, pick: () => {
-      const r = answerTo(b, memory(this.save, b.seed), act, this.scene());
-      if (act === 'gift') { if (r.by > 6) { this.st.state.cash -= 40; this.st.emit(); } }
-      remember(this.save, b.seed, r.by, c.day);
-      this.line(b, name, r, o, [...said, act]);
-    } });
-    const left = (['day', 'job', 'joke', 'praise', 'rumour'] as Act[]).filter((q) => !said.includes(q) && !(q === 'job' && o.staff));
-    const words: Record<string, string> = { day: 'How are you?', job: c.inside ? 'What are you in for?' : 'What do you do?', joke: 'Tell a joke.', praise: 'Say something nice.', rumour: 'Heard anything?' };
-    this.show({ speaker: name, text: a.text, html: card, choices: [
-      ...(o.also?.() ?? []),
-      ...(m.f <= -12 && !said.includes('sorry') ? [say('sorry', 'I am sorry about before.')] : []),
-      ...left.slice(0, 4).map((q) => say(q, words[q])),
-      ...(!said.includes('gift') && this.st.state.cash >= 40 ? [say('gift', 'Get yourself something. ($40)')] : []),
-      ...(!said.includes('insult') ? [say('insult', 'Insult them.', true)] : []),
-      { label: 'See you.', pick: () => { this.show(null); o.end?.(); } },
-    ] });
+  private speaker(b: Being, o: Pick<Talk, 'fem' | 'staff' | 'atHome'>): Speaker { return { b, m: memory(this.save, b.seed), fem: !!o.fem, staff: o.staff, atHome: o.atHome }; }
+  /** What it cost, what they learned, and what you did. */
+  private settle(b: Being, r: Reply, day: number): Reply {
+    if (r.cost) { if (this.st.state.cash < r.cost) return { text: '"With what?" You have both looked in your wallet now.', by: -1 }; this.st.state.cash -= r.cost; this.st.emit(); playSfx('coin'); if (r.treat) this.st.socialAction({ energy: 6, mood: 4, label: 'Coffee' }); }
+    const m = remember(this.save, b.seed, r.by, day);
+    if (r.you) m.you = r.you;
+    if (r.learn && !(m.k ?? '').includes(r.learn)) m.k = (m.k ?? '') + r.learn;
+    return r;
   }
+  /** One line with somebody who has a script of their own. */
+  word(key: string, _name: string, raw: string, t: Chat): Reply { const b = being(staffSeed(key)), c = this.scene(); return this.settle(b, converse(this.speaker(b, { staff: true }), raw, c, t), c.day); }
+  private line(b: Being, name: string, a: Reply, o: Talk, t: Chat, mine: string): void {
+    const c = this.scene(), m = memory(this.save, b.seed), mood = moodOf(b, c.day, gloomOf(c)), facts = factsOf(b, m.k), end = (): void => { this.show(null); this.st.save(); };
+    const card = `<div class="who"><b>${c.inside || o.staff ? '' : `${b.job[0].toUpperCase()}${b.job.slice(1)}. `}${b.words[0][0].toUpperCase()}${b.words[0].slice(1)} and ${b.words[1]}</b><span>Today: ${mood.word}</span><i style="--f:${(m.f + 100) / 2}%"></i><em>${opinion(m.f)}</em>${facts.length ? `<ul>${facts.map((f) => `<li>${f}</li>`).join('')}</ul>` : ''}</div>`;
+    if (a.does === 'bye') { end(); this.tell(name, a.text); o.end?.(); return; }
+    if (a.does) { // nobody waits for you to press a button
+      const d = !o.street && (a.does === 'slap' || a.does === 'rob') ? (a.does === 'slap' && c.inside ? 'fight' : 'leave') : a.does;
+      if (d !== 'invite' || o.street) { end(); this.tell(name, a.text); o.does(d); return; }
+    }
+    this.show({ speaker: name, text: `${mine ? `<span class="mine">${safe(mine)}</span>` : ''}${a.text}`, html: card,
+      input: { hint: m.you && (t.said.length + b.seed) % HINTS.length === 3 ? HINTS[0] : HINTS[(t.said.length + b.seed) % HINTS.length], send: (raw) => { const r = this.settle(b, converse(this.speaker(b, o), raw, this.scene(), t), c.day); this.line(b, name, r, o, t, raw); } },
+      choices: [...(o.also?.() ?? []), { label: 'Walk away.', pick: () => { end(); o.end?.(); } }] });
+  }
+  /** Out loud, as the world carries on: only the words, not the stage directions. */
+  private tell(name: string, text: string): void { const q = [...text.matchAll(/"([^"]+)"/g)].map((x) => x[1]).join(' '); if (q) this.say(name, q); }
 }
+const HINTS = ['Say something', 'Ask how they are', 'Ask about their family', 'Tell them your name', 'Ask what they do', 'Say something nice', 'Ask what they dream about', 'Tell them a joke', 'Ask where they are from'];
+const safe = (s: string): string => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+export interface Talk { staff?: boolean; fem?: boolean; street?: boolean; atHome?: boolean; first?: Answer; end?: () => void; also?: () => Choice[]; does: (a: Exclude<Deed, 'bye'>) => void }
 
 const cards = (h: Card[], hide = false): string => `<div class="hand">${h.map((c) => (hide ? '<b class="back"></b>' : `<b class="${c.s === 1 || c.s === 2 ? 'red' : ''}">${FACE(c.r)}<i>${SUIT[c.s]}</i></b>`)).join('')}</div>`;
 export interface Sharp { b: Being; name: string; anger: () => void }

@@ -51,7 +51,7 @@ import { Shady } from './shady';
 import { Roadworks } from './roadworks';
 import { squeezed, strike, swerve, under as holeUnder, type Hole, type RoadSave } from '../systems/roads';
 import type { OwnBoat } from '../systems/port';
-import { WORLD_BOUNDS, cellAt, type Cell } from '../systems/cityPlan';
+import { CITY_CELLS, WORLD_BOUNDS, cellAt, type Cell } from '../systems/cityPlan';
 import { CrashScene, type SceneEvent } from './crashScene';
 import { HeistWorld } from './heist';
 import { SITES, heistDef, type HeistId, type NoteId, type Plan } from '../systems/heist';
@@ -2238,6 +2238,8 @@ export class CityWorld {
     this.crime = new CrimeWorld({
       scene: this.scene,
       floor: (move, yaw) => this.flatten(move, yaw),
+      slapped: (side) => { if (Math.random() < 0.85) this.crime.blood.hand(this.me, side); this.addShake(0.09); this.onSlap(); },
+      route: (ax, az, bx, bz) => this.solids.walk(ax, az, bx, bz),
       player: () => {
         const v = this.isDriving ? this.heroCarPos : this.interiorId ? this.outside : this.playerPos;
         return {
@@ -3463,6 +3465,25 @@ export class CityWorld {
 
   public frontLabel: (key: string) => string = () => 'Press E — Go in';
 
+  private facing: { x: number; z: number; side: number } | null = null;
+  private shift = 0;
+  private sink = 0.5;
+  /** Stays close for a moment after the words stop. */
+  public linger = 0;
+  /** Turn to somebody, and let the camera come round so that you can both be seen over the words. */
+  public faceTo(x: number, z: number): void { const p = this.isDriving ? this.heroCarPos : this.playerPos; if (Math.hypot(x - p.x, z - p.z) > 0.2) this.facing = { x, z, side: Math.sin(this.camYaw - Math.atan2(x - p.x, z - p.z)) > 0 ? 1 : -1 }; }
+  public faceNpc(id: string): void { const it = this.interiorId ? this.getInterior(this.interiorId) : null, n = it?.npcs.find((q) => q.id === id); if (n) { const v = n.person.group.getWorldPosition(new THREE.Vector3()); this.faceTo(v.x, v.z); } }
+  /** Somebody at this spot in the room we are in. */
+  public faceIn(x: number, z: number): void { const it = this.interiorId ? this.getInterior(this.interiorId) : null; if (it) this.faceTo(it.origin.x + x, it.origin.z + z); }
+  private talkCam(dt: number): void {
+    if (this.frozen) this.linger = 0; else this.linger -= dt;
+    const on = !!this.facing && (this.frozen || this.linger > 0), k = 1 - Math.exp(-dt * 5), turn = (a: number, b: number): number => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k;
+    if (this.facing && !on) this.facing = null;
+    if (on && !this.isDriving) { const q = this.facing!, yaw = Math.atan2(q.x - this.playerPos.x, q.z - this.playerPos.z); this.playerYaw = turn(this.playerYaw, yaw); this.camYaw = turn(this.camYaw, yaw + Math.PI + q.side * 0.95); this.camPitch += (0.16 - this.camPitch) * k; }
+    this.shift += ((on ? 1 : 0) - this.shift) * k; this.sink += ((this.frozen ? 0.27 : 0.5) - this.sink) * k;
+    const w = window.innerWidth, h = window.innerHeight;
+    if (this.shift > 0.004) { const z = 1 - 0.42 * this.shift, y = 0.53 - (0.53 - 0.5 + 0.5 * z) * (1 - this.shift) - this.sink * z * this.shift; this.camera.setViewOffset(w, h, ((1 - z) / 2) * w, Math.max(0, Math.min(1 - z, y)) * h, z * w, z * h); } else if (this.camera.view?.enabled) this.camera.clearViewOffset();
+  }
   public setFrozen(f: boolean): void {
     this.frozen = f;
     if (f) this.unlockPointer();
@@ -3890,10 +3911,30 @@ export class CityWorld {
         this.interiorVenueId = key;
         this.playerYaw = 0;
         this.placeCameraBehind();
+        this.onHome();
       },
     });
   }
 
+  public onSlap: () => void = () => {};
+  /** Is there a hand on your face? */
+  public get marked(): boolean { return this.crime.blood.marked; }
+  /** A front door near here for somebody to live behind. */
+  public homeNear(x: number, z: number, seed: number, taken: string[]): string | null {
+    const near = CITY_CELLS.filter((c) => !taken.includes(c.id)).map((c) => ({ c, d: Math.hypot(c.cx - x, c.z1 + 1 - z) })).filter((q) => q.d > 28 && q.d < 190).sort((a, b) => a.d - b.d).slice(0, 7);
+    for (let i = 0; i < Math.min(3, near.length); i++) { const q = near[(i + (seed % 3)) % near.length], p = this.hide.spotFor(q.c.id, 2.2); if (p && this.solids.walk(x, z, p.x, p.z + 2.2).length) return q.c.id; }
+    const busy = [...[...this.venueInfo.values()].map((v) => ({ x: v.cx, z: 28 })), ...taken.map((t) => this.hide.spotFor(t)).filter((t): t is { x: number; z: number } => !!t), ...this.hide.doors()], walls = this.hide.wallNear(x, z, busy);
+    for (let i = 0, n = 0; i < walls.length && n < 4; i += 5, n++) { const p = walls[(i + (seed % 5)) % walls.length]; if (this.solids.walk(x, z, p.x, p.z + 2.2).length) return `@${p.x},${p.z}`; }
+    return null;
+  }
+  /** Round to somebody's house. */
+  public visit(seed: number, idx: number, first: string, lv: number, inside?: () => void): void {
+    const p = this.hide.at(`pal:${seed}`);
+    if (!p) return;
+    const was = this.onHome; this.onHome = () => { this.onHome = was; inside?.(); };
+    this.beginEnterHome(`pal_${seed}`, `${first}'s place`, `Guest|${first.replace(/[^\w -]/g, '')}|${idx}|${seed}`, lv, p.x, p.z - 1);
+  }
+  private onHome: () => void = () => {};
   /** Fade out, appear in the police cell. */
   public sendToJail(): void {
     if (this.cine) return;
@@ -5570,6 +5611,7 @@ export class CityWorld {
     this.year.update(clampedDt, this.simTime, this.day, clockTime, this.weatherLevel, this.camera.position, !this.interiorId);
     this.stepLeft(clampedDt);
     this.boarding.swing(clampedDt); this.leaf.step(clampedDt);
+    this.talkCam(clampedDt);
     this.loose.step(clampedDt, 0.35 - this.camPitch, !this.isDriving && !this.cine && !this.guns.gun && !this.boarding.on);
     this.crashScene.setSmoke(this.heroCarPos, this.carHealthPct < 60 ? Math.min(1, (60 - this.carHealthPct) / 50) : 0);
     this.crashScene.setFirePos(this.heroCarPos);

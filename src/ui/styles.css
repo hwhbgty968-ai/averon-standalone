@@ -1268,3 +1268,15 @@ body.in-scene .empire-chip, body:has(.panel-modal) .empire-chip, body.touch-on .
 .lift-prompt b { display: inline-block; margin: 0 7px 0 0; padding: 0 6px; border-radius: 4px; background: #fff; color: #17121c; }
 .lift-prompt b + b, .lift-prompt b:not(:first-child) { margin-left: 12px; }
 body.touch-on .lift-prompt { display: none !important; }
+
+.say-row { display: flex; gap: 8px; margin: 8px 0; grid-column: 1 / -1; }
+.say-row input { flex: 1; min-width: 0; padding: 11px 13px; border-radius: 9px; border: 1.5px solid rgba(255,255,255,.28); background: rgba(0,0,0,.34); color: #fff; font: 500 16px/1.2 var(--body, inherit); }
+.say-row input:focus { outline: none; border-color: #ff9a5c; }
+.say-row input::placeholder { color: rgba(255,255,255,.6); }
+.say-row .btn { flex: none; padding: 0 16px; background: #ff9a5c; color: #17121c; font-weight: 800; }
+.dlg-text .mine { display: block; margin-bottom: 8px; color: #ffc89f; }
+.dlg-text .mine::before { content: 'You: '; opacity: .75; }
+.who ul { grid-column: 1 / -1; margin: 2px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 5px; } .who li { padding: 3px 8px; border-radius: 6px; background: rgba(255,255,255,.1); font-size: 12px; }
+
+.vitals-hud ~ .controls-hint, .controls-hint { white-space: nowrap; }
+body:not(.touch-on) .subtitle { bottom: 178px; }

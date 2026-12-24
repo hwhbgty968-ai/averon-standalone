@@ -300,10 +300,45 @@ export class Blood {
     const f = this.faces.find((q) => q.m === g);
     if (f) f.t = 120; else this.faces.push({ m: g, t: 120 });
   }
+  private static palm: THREE.CanvasTexture | null = null;
+  /** A red handprint across one cheek: side is 1 for their left. It fades over a couple of minutes. */
+  hand(h: Human, side: number): void {
+    if (!h.head) return;
+    const key = side > 0 ? 'handL' : 'handR';
+    let m = h.head.userData[key] as THREE.Mesh | undefined;
+    if (!m) {
+      if (!Blood.palm) {
+        const c = document.createElement('canvas'); c.width = c.height = 128;
+        const g = c.getContext('2d')!; g.fillStyle = '#000'; g.fillRect(0, 0, 128, 128); g.strokeStyle = g.fillStyle = '#fff'; g.lineCap = 'round'; g.filter = 'blur(2.5px)';
+        g.beginPath(); g.ellipse(58, 86, 25, 23, 0, 0, 7); g.fill();
+        for (const [x0, y0, x1, y1, w] of [[40, 70, 30, 30, 13], [53, 64, 49, 16, 14], [67, 65, 69, 18, 13.5], [80, 72, 89, 34, 11.5], [80, 96, 112, 74, 14]]) { g.lineWidth = w; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); }
+        Blood.palm = new THREE.CanvasTexture(c);
+      }
+      // Laid over the real shape of the face, point by point
+      const skin: THREE.Mesh[] = []; h.head.updateWorldMatrix(true, true); h.head.traverse((o) => { if (o instanceof THREE.Mesh && !o.userData.mark && o.visible) skin.push(o); });
+      const f = { r: 0.1, ...((h.head.userData.face as { nose: number[]; r?: number } | undefined) ?? { nose: [0, 0.09, 0.115] }) }, N = 9, pos: number[] = [], uv: number[] = [], ix: number[] = [], ray = new THREE.Raycaster(), inv = h.head.matrixWorld.clone().invert(), v = new THREE.Vector3(), mid = new THREE.Vector3(0, f.nose[1] - 0.078, f.nose[2] - f.r);
+      for (let j = 0; j <= N; j++) for (let i = 0; i <= N; i++) {
+        const a = side * (0.86 - (i / N - 0.5) * 0.9), y = mid.y + (0.5 - j / N) * 0.112, d = new THREE.Vector3(Math.sin(a), 0, Math.cos(a)), from = new THREE.Vector3(mid.x, y, mid.z).addScaledVector(d, 0.3);
+        ray.set(from.clone().applyMatrix4(h.head.matrixWorld), d.clone().negate().transformDirection(h.head.matrixWorld)); ray.far = 0.4;
+        const hit = ray.intersectObjects(skin, false)[0];
+        if (hit) v.copy(hit.point).applyMatrix4(inv).addScaledVector(d, 0.0022); else v.set(mid.x, y, mid.z).addScaledVector(d, f.r * 0.82);
+        pos.push(v.x, v.y, v.z); uv.push(side > 0 ? 1 - i / N : i / N, 1 - j / N);
+        if (i < N && j < N) { const k = j * (N + 1) + i; ix.push(k, k + 1, k + N + 1, k + 1, k + N + 2, k + N + 1); }
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(ix); g.computeVertexNormals();
+      m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: '#a8232a', alphaMap: Blood.palm, transparent: true, opacity: 0.55, roughness: 0.6, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
+      m.userData.mark = true; h.head.add(m); h.head.userData[key] = m;
+    }
+    m.visible = true;
+    const had = this.hands.find((q) => q.m === m); if (had) had.t = 150; else this.hands.push({ m, t: 150 });
+  }
+  private hands: { m: THREE.Mesh; t: number }[] = [];
+  get marked(): boolean { return this.hands.length > 0; }
   static clean(h: Human): void { const g = h.head?.userData.hurt as THREE.Group | undefined; if (g) { g.userData.n = 0; g.children.forEach((c) => { c.visible = false; }); } }
 
   update(dt: number): void {
     this.root.visible = Blood.on;
+    for (let i = this.hands.length - 1; i >= 0; i--) { const q = this.hands[i]; q.t -= dt; (q.m.material as THREE.MeshStandardMaterial).opacity = 0.55 * Math.min(1, Math.max(0, q.t / 70)); if (q.t <= 0) { q.m.visible = false; this.hands.splice(i, 1); } }
     let n = 0;
     for (let i = this.drops.length - 1; i >= 0; i--) {
       const d = this.drops[i];

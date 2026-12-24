@@ -8,7 +8,7 @@ import {
 import { PROMISES, WORRIES, bondFee, openHearing, promise, rule, type Hearing, type Promise_ } from '../systems/custody';
 import type { CityWorld } from '../world/cityWorld';
 
-export interface SceneNode { speaker: string; text: string; choices: { label: string; danger?: boolean; pick: () => void }[]; html?: string }
+export interface SceneNode { speaker: string; text: string; choices: { label: string; danger?: boolean; pick: () => void }[]; html?: string; /** Say it in your own words. */ input?: { hint: string; send: (text: string) => void } }
 export interface SceneHost { showScene: (n: SceneNode | null) => void; busy: () => boolean }
 
 const DET = 'Detective Okafor';

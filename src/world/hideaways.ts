@@ -6,7 +6,7 @@ import { Kit } from './boats';
 import type { Solids } from './solids';
 import { createSignTexture } from './textures';
 
-export interface Front { key: string; site: string; name: string; sub: string; accent: string; kind: 'shop' | 'op'; /** Worth more than a shop window. */ big?: boolean; state: 'building' | 'open' | 'shut' }
+export interface Front { key: string; site: string; name: string; sub: string; accent: string; kind: 'shop' | 'op' | 'home'; /** Worth more than a shop window. */ big?: boolean; state: 'building' | 'open' | 'shut' }
 interface Host { scene: THREE.Scene; solids: Solids; clear: (x: number, z: number, r: number) => void; lamp: (x: number, y: number, z: number, hex: string, power: number, range: number) => void; groundAt: (x: number, z: number) => number }
 const hue = (s: string): string => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return `#${new THREE.Color().setHSL(h / 360, 0.5, 0.24).getHexString()}`; };
 
@@ -37,7 +37,20 @@ export class Hideaways {
   }
 
   /** The first clear stretch of pavement on that block. */
+  /** A stretch of blank wall on a pavement, facing the street, near here. The old town has no plan to look one up on. */
+  wallNear(x: number, z: number, busy: { x: number; z: number }[]): { x: number; z: number }[] {
+    const s = this.h.solids, out: { x: number; z: number; d: number }[] = [], flat = (px: number, pz: number): boolean => { const y = this.h.groundAt(px, pz); return y > 0.12 && y < 0.6; };
+    for (let i = -30; i <= 30; i++) for (let j = -60; j <= 60; j++) {
+      const px = Math.round(x) + i * 3, pz = Math.round(z) + j * 1.5, d = Math.hypot(px - x, pz - z);
+      if (d < 26 || d > 92 || !s.blocked(px, pz - 1.7, 3, 0.2, 1) || s.blocked(px, pz + 0.9, 0.3, 0.3)) continue;
+      if (![-2, 2].every((q) => s.blocked(px + q, pz - 1.7, 3, 0.2, 1)) || ![-2.4, -1.2, 0, 1.2, 2.4].every((q) => [-0.7, 0.3, 1.2, 2.4].every((v) => !s.blocked(px + q, pz + v, 0.3, 0.3)) && flat(px + q, pz + 1.4) && flat(px + q, pz + 2.4))) continue;
+      if (busy.some((b) => Math.abs(b.x - px) < 6.5 && Math.abs(b.z - pz) < 7)) continue;
+      out.push({ x: px, z: pz, d });
+    }
+    return out.sort((a, b) => a.d - b.d);
+  }
   spotFor(site: string, half = 2.6): { x: number; z: number } | null {
+    if (site[0] === '@') { const [x, z] = site.slice(1).split(',').map(Number); return { x, z }; }
     const key = `${site}|${half}`, had = this.spots.get(key), c = CITY_CELLS.find((q) => q.id === site);
     if (had || !c) return had ?? null;
     const y = 0.3, z = c.z1 + 1.1, free = (x: number): boolean => { for (let i = -half; i <= half; i += half / 4) for (const q of [-0.7, 0.3, 1.2, 2.2]) if (this.h.solids.blocked(x + i, z + q, y, 0.3)) return false; return true; };
@@ -45,6 +58,9 @@ export class Hideaways {
     this.spots.set(key, p);
     return p;
   }
+
+  /** Every front that is up. */
+  doors(): { x: number; z: number }[] { return [...this.shown.values()].map((v) => ({ x: v.x, z: v.z })); }
 
   /** Put up, repaint or take down fronts so the street matches the books. */
   sync(list: Front[]): void {
@@ -54,14 +70,14 @@ export class Hideaways {
     for (const [k, v] of [...this.shown]) if (!list.some((f) => f.key === k && JSON.stringify(f) === v.look)) { this.h.scene.remove(v.g); v.g.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); }); v.gone(); this.shown.delete(k); }
     for (const f of list) {
       if (this.shown.has(f.key)) continue;
-      const p = this.spotFor(f.site, f.big ? 4.4 : 2.6);
+      const p = this.spotFor(f.site, f.big ? 4.4 : f.kind === 'home' ? 2.2 : 2.6);
       if (!p) continue;
       this.h.clear(p.x, p.z, f.big ? 5.5 : 4);
-      const g = f.kind === 'op' ? this.door(f) : f.big ? this.house(f) : this.shop(f);
+      const g = f.kind === 'home' ? this.home(f) : f.kind === 'op' ? this.door(f) : f.big ? this.house(f) : this.shop(f);
       g.position.set(p.x, this.h.groundAt(p.x, p.z + 1.6), p.z);
       this.h.scene.add(g);
-      const w = f.big ? 8.8 : f.kind === 'shop' ? 5.3 : 3.1;
-      this.shown.set(f.key, { look: JSON.stringify(f), g, x: p.x, z: p.z, gone: this.h.solids.shed(p.x, p.z, w, f.kind === 'shop' ? 1.7 : 1.5, 0, 4) });
+      const w = f.big ? 8.8 : f.kind === 'shop' ? 5.3 : f.kind === 'home' ? 4.3 : 3.1;
+      this.shown.set(f.key, { look: JSON.stringify(f), g, x: p.x, z: p.z, gone: this.h.solids.shed(p.x, p.z, w, f.kind === 'shop' ? 1.7 : 1.5, 0, f.kind === 'home' ? 7 : 4) });
     }
   }
   private sign(name: string, sub: string, w: number, h: number, bg: string, y: number, z: number): THREE.Mesh {
@@ -97,6 +113,16 @@ export class Hideaways {
     g.add(s, over);
     const back = s.clone(); back.position.z = 0.22; back.rotation.y = Math.PI; g.add(back);
     return g;
+  }
+  /** Somebody's front door, with somebody's curtains. */
+  private home(f: Front): THREE.Group {
+    const k = new Kit(), c = hue(f.key + f.name), H = 7.2, wall = ['#9c5a45', '#c9b48f', '#8b9a94', '#b98f74', '#d9cfbb'][f.name.length % 5], lit = '#ffdca6';
+    k.finish = 'dull';
+    k.box(4.2, H, 1.5, 0, H / 2, 0, wall); k.box(4.5, 0.26, 1.85, 0, H + 0.1, 0, '#3a3632'); k.box(4.3, 0.14, 1.62, 0, 3.55, 0, '#e9e2d4');
+    k.box(1.5, 0.18, 0.7, -1.05, 0.09, 1.05, '#bdb6a8'); k.box(1.24, 2.5, 0.06, -1.05, 1.36, 0.77, '#efe8da'); k.box(1, 2.12, 0.08, -1.05, 1.24, 0.8, c); k.box(0.56, 0.3, 0.05, -1.05, 1.98, 0.83, lit, { part: 'lamp' }); k.ball(0.04, -0.68, 1.14, 0.88, '#d8b45a'); k.box(0.2, 0.05, 0.04, -1.05, 1.42, 0.86, '#d8b45a');
+    for (const [x, y, w, h] of [[0.95, 1.7, 1.5, 1.4], [-1.05, 5.1, 1.1, 1.5], [0.95, 5.1, 1.1, 1.5]] as const) { k.box(w + 0.22, h + 0.22, 0.06, x, y, 0.76, '#efe8da'); k.box(w, h, 0.05, x, y, 0.79, y > 3 ? '#2a3440' : lit, y > 3 ? {} : { part: 'lamp' }); for (const s of [-1, 1]) k.box(w * 0.2, h, 0.04, x + s * w * 0.4, y, 0.82, c); k.box(0.05, h, 0.05, x, y, 0.83, '#efe8da'); k.box(w + 0.36, 0.09, 0.24, x, y - h / 2 - 0.14, 0.86, '#e9e2d4'); }
+    k.box(1.5, 0.2, 0.24, 0.95, 0.98, 0.95, '#5a4330'); for (let i = 0; i < 7; i++) k.ball(0.09, 0.35 + i * 0.2, 1.14, 0.95 + (i % 2) * 0.05, i % 3 ? '#d6456a' : '#4c8a43');
+    return k.build();
   }
   /** Nothing to see here. */
   private door(f: Front): THREE.Group {

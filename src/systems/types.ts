@@ -179,7 +179,10 @@ export interface LifeState {
   /** Days since you arrived in the city. */
   day?: number;
   /** What people you have met think of you, by who they are. */
-  people?: Record<number, { f: number; met: number; day: number; grudge?: boolean }>;
+  people?: Record<number, { f: number; met: number; day: number; grudge?: boolean; you?: string; k?: string }>;
+  slapped?: boolean;
+  /** People who have asked you round: who, what they look like, which street, and how grand it is. */
+  pals?: { s: number; i: number; at: string; lv: number; ate?: number }[];
   hunger: number; // 0-100 (100 = full)
   energy: number; // 0-100
   health: number; // 0-100

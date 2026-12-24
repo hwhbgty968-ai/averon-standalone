@@ -19,6 +19,10 @@ export interface CrimeHost {
   scene: THREE.Scene;
   /** That one took your feet from under you, travelling this way. */
   floor?: (move: Move, yaw: number) => void;
+  /** Across the face, on this side. */
+  slapped?: (side: number) => void;
+  /** A walk round whatever is in the way. */
+  route?: (ax: number, az: number, bx: number, bz: number) => Pt[];
   player: () => { x: number; y: number; z: number; yaw: number; driving: boolean; speed: number; inCar: string; ride: string; rideName: string; indoors: 'none' | 'indoors' | 'home' };
   camera: () => { x: number; z: number; dx: number; dz: number };
   lineClear: (ax: number, az: number, bx: number, bz: number, y: number) => boolean;
@@ -56,10 +60,12 @@ export interface CrimeHost {
 export interface CrimeReport { kind: CrimeKind; witnesses: number; cop: boolean; gun: boolean; car: boolean }
 
 type Role = 'civ' | 'thug' | 'cop' | 'hostage' | 'crew' | 'ally';
-type Mood = 'flee' | 'fight' | 'down' | 'follow' | 'idle' | 'gone' | 'held' | 'talk' | 'stroll' | 'cross' | 'home';
+type Mood = 'slap' | 'lead' | 'flee' | 'fight' | 'down' | 'follow' | 'idle' | 'gone' | 'held' | 'talk' | 'stroll' | 'cross' | 'home';
 
 export interface Fighter {
   h: Human;
+  /** Where they are taking you, and what happens when you get there. */
+  goal?: { path: Pt[]; done: () => void; there: boolean; nag: number } | null;
   role: Role;
   mood: Mood;
   x: number;
@@ -478,10 +484,23 @@ export class CrimeWorld {
     const w = this.host.whoNear(p.x, p.z, r);
     return w ? { name: this.feel(w.who) ? being(w.who).first : '', cross: false } : null;
   }
+  /** They are taking you somewhere. They wait if you dawdle. */
+  lead(f: Fighter, to: Pt, done: () => void): void { f.goal = { path: this.host.route?.(f.x, f.z, to.x, to.z) ?? [to], done, there: false, nag: 5 }; if (!f.goal.path.length) f.goal.path = [to]; f.mood = 'lead'; f.t = 0; }
+  remove(f: Fighter): void { if (this.fighters.includes(f)) this.drop(f); }
+  private stepLead(f: Fighter, dt: number, d: number): { want: number; speed: number } {
+    const g = f.goal!, p = this.host.player(), you = Math.atan2(p.x - f.x, p.z - f.z), n = g.path[0];
+    if (n && Math.hypot(n.x - f.x, n.z - f.z) < 0.55) { g.path.shift(); return { want: f.yaw, speed: 1.9 }; }
+    if (n && d < 11) return { want: Math.atan2(n.x - f.x, n.z - f.z), speed: d > 6 ? 1.2 : 2.05 };
+    if (d > 75) { f.mood = 'stroll'; f.goal = null; f.t = 0; return { want: f.yaw, speed: 0 }; }
+    if ((g.nag -= dt) < 0) { g.nag = 9; this.host.say(f.name ?? 'Your friend', n ? KEEP_UP[Math.floor(Math.random() * KEEP_UP.length)] : 'This is me. In you come.'); }
+    if (!n && !g.there && d < 4.2 && !p.driving) { g.there = true; g.done(); }
+    return { want: you, speed: 0 };
+  }
   /** How a conversation ended. */
-  settle(f: Fighter, how: 'bye' | 'fight' | 'leave' | 'police' | 'square'): void {
+  settle(f: Fighter, how: 'bye' | 'fight' | 'leave' | 'police' | 'square' | 'slap'): void {
     if (f.mood === 'down' || f.mood === 'gone') return;
     f.t = 0;
+    if (how === 'slap') { f.mood = 'slap'; f.blow = null; return; }
     if (how === 'fight') { f.mood = 'fight'; f.wild = true; f.atk = 0.5; this.host.say(f.name ?? 'Stranger', MAD[Math.floor(Math.random() * MAD.length)]); return; }
     if (how === 'police') { f.mood = 'cross'; f.row ??= { why: 'grudge', cost: 0, shout: 9, kicks: 0, phone: 0, x: f.x, z: f.z, done: () => {} }; f.row.phone = 5; return; }
     if (how === 'bye' && f.mood === 'cross') return; // walking off does not make them less cross
@@ -767,6 +786,12 @@ export class CrimeWorld {
       g.rotation.x += (0 - g.rotation.x) * Math.min(1, dt * 6);
       if (f.stagger > 0) speed = 0;
       else if (f.mood === 'talk') { want = Math.atan2(dx, dz); if (d > 6) { f.mood = 'stroll'; f.t = 0; } }
+      else if (f.mood === 'lead' && f.goal) { const q = this.stepLead(f, dt, d); want = q.want; speed = q.speed; }
+      else if (f.mood === 'slap') { // two steps, one hand
+        want = Math.atan2(dx, dz); speed = d > 1.15 && !f.blow ? 3.4 : 0;
+        if (p.driving || p.indoors !== 'none' || f.t > 6) { f.mood = 'stroll'; f.t = 0; }
+        else if (!f.blow && d <= 1.3) { if (f.swing > 0) { f.mood = 'stroll'; f.swing = 0; f.t = 0; f.yaw += Math.PI * 0.9; } else { f.swing = 9; f.blow = { move: 'slap', t: 0, done: false, flip: Math.random() < 0.3 }; playSfx('whoosh'); } }
+      }
       else if (f.mood === 'stroll') { want = f.yaw + Math.sin(f.t * 0.5 + f.phase * 0.01) * 0.2; speed = 1.5; if ((f.t > 5 && d > 26) || d > 60) return this.drop(f); }
       else if (f.mood === 'cross' || f.mood === 'home') { const q = this.stepRow(f, dt, d); if (!q) return; want = q.want; speed = q.speed; }
       else if (f.mood === 'flee') {
@@ -833,11 +858,15 @@ export class CrimeWorld {
         b.done = true;
         if (d < FORCE[b.move].reach && !p.driving) {
           const full = FORCE[b.move].dmg * (f.role === 'thug' ? 0.58 : 0.4);
-          playSfx('punch');
-          this.myHurt = { move: this.blocking ? 'jab' : b.move, t: 0, side: Math.random() < 0.5 ? 1 : -1 };
+          const palm = b.move === 'slap';
+          playSfx(palm ? 'slap' : 'punch');
+          this.myHurt = { move: this.blocking ? 'jab' : b.move, t: 0, side: palm ? (b.flip ? 1 : -1) : Math.random() < 0.5 ? 1 : -1 };
+          if (palm) { if (!this.blocking) this.host.slapped?.(b.flip ? -1 : 1); this.onHurt(this.blocking ? 0 : 2, 'a slap'); }
+          else {
           if (!this.blocking && b.move !== 'jab') this.blood.spray(p.x, p.y + 1.5, p.z, f.yaw, 0.2);
           this.onHurt(this.blocking ? full * 0.2 : full, f.role === 'thug' ? 'a gang member' : 'an angry local');
           if (!this.blocking && b.move !== 'jab' && Math.random() < (b.move === 'cross' ? 0.08 : 0.3)) this.host.floor?.(b.move, f.yaw);
+          }
         }
       }
       if (b.t >= sec) f.blow = null;
@@ -1406,6 +1435,7 @@ const GRUDGE = ['You. I have been hoping to run into you.', 'Do you remember me?
 const SHRUG = ['You know what? You are not worth it.', 'I hope your milk goes off. All of it.', 'Unbelievable. Un-be-LIEVABLE.'];
 const OOPS = ['Oh! Sorry! That was me. Was that me?', 'Careful, love, there is only one of me.', 'Whoops. After you.', 'In a hurry? So was I, once.'];
 const OI = ['Oi! Walk much?', 'Do you mind?', 'Watch it.', 'I am not a door.'];
+const KEEP_UP = ['Keep up! It is not far.', 'This way. Mind the dog.', 'You walk like my uncle.', 'Come on, the kettle will not boil itself.'];
 const MAD = ['Right. RIGHT. Hold my shopping.', 'You hit me? You hit ME?', 'Oh, you have picked the wrong morning.', 'I did four years of judo and I have been waiting.', 'My mother hits harder than that!', 'Come here. Come HERE.'];
 const SCARED = ['Ow! What did I do?', 'Help! Somebody!', 'Take it, take it, whatever it is!', 'My nose! That is my actual nose!', 'You are insane!'];
 const SHOCK = ['Leave them alone!', 'I am ringing the police!', 'Did you SEE that?', 'What is wrong with you?', 'Oh my days.'];

@@ -924,7 +924,7 @@ export function buildInterior(
   } else if (kind === 'home') {
     music = 'calm';
     hemi = 0.64;
-    const rich = /Villa|Estate|House/.test(tier);
+    const guest = /^Guest\|([^|]*)\|(\d+)\|(\d+)/.exec(tier), rich = /Villa|Estate|House/.test(tier);
     const glass = new THREE.MeshBasicMaterial({ color: '#a9d4f0' });
     for (const wx of [-6.5, 0, 6.5]) {
       box(3.2, 2.2, 0.1, glass, wx, 2.5, D / 2 - 0.05);
@@ -933,7 +933,7 @@ export function buildInterior(
     counter(8.4, -6.4, 6.3, '#e8e4dc', '#4a4a4a');
     box(1.3, 2.3, 1.2, std('#f4f4f4', 0.3, 0.3), -10.0, 1.15, 6.2, true); // fridge
     box(0.06, 0.8, 0.06, std('#999999'), -9.65, 1.3, 5.55);
-    spot('fridge', 'Press E — Open the fridge (free meal)', -9.6, 4.7, 2.2);
+    spot('fridge', guest ? 'Press E — Help yourself from the fridge' : 'Press E — Open the fridge (free meal)', -9.6, 4.7, 2.2);
     box(2.2, 0.1, 0.9, new THREE.MeshBasicMaterial({ color: '#2a2f38' }), -6.4, 1.2, 6.3);
     table(-5.5, 1.8, 1.15, 4, '#cdb88f');
     // Living area: rug, sofa, coffee table, TV (ALL solid except flat rug!)
@@ -954,7 +954,7 @@ export function buildInterior(
     box(0.9, 0.2, 0.7, std('#ffffff', 0.9), -9.7, 0.66, -1.6);
     box(0.7, 0.6, 0.7, std('#5a4330', 0.6), -10.2, 0.3, -4.7, true);
     box(3.0, 3.2, 0.9, std('#7a5a3a', 0.6), -9, 1.6, -7.0, true);
-    spot('bed', 'Press E — Sleep in your bed', -7.0, -2.4, 2.2);
+    if (!guest) spot('bed', 'Press E — Sleep in your bed', -7.0, -2.4, 2.2);
     plant(10, -6);
     plant(-10.4, 4.0);
     lamp(-4, 0.4);
@@ -995,7 +995,8 @@ export function buildInterior(
       group.add(ch);
       light(0, H - 1.2, 0, '#ffe2a0', 22, 16);
     }
-    spot('deal', 'Press E — Homes: buy, rent or move in', 0, -2.0, 1.6);
+    if (guest) person(`pal_${guest[3]}`, guest[1], 'At home', `pal_${guest[3]}`, 1.6, -0.6, Math.PI, Number(guest[2]), 'idle', ['Sit anywhere. Not there.', 'Do you take sugar?', 'Ignore the washing.']);
+    else spot('deal', 'Press E — Homes: buy, rent or move in', 0, -2.0, 1.6);
   } else if (kind === 'cityhall') {
     music = 'calm';
     hemi = 0.8;
