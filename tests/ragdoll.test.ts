@@ -98,4 +98,9 @@ describe('where it landed', () => {
     room.updateMatrixWorld(true); const head = h.head!.getWorldPosition(new THREE.Vector3());
     expect(head.y).toBeLessThan(0.6); expect(head.distanceTo(V)).toBeLessThan(1);
   });
+  it('lets go of somebody however they are described', () => {
+    const h = dummy(), b = new Bodies(flat());
+    for (let i = 0; i < 5; i++) b.drop({ ...h }, { by: 'fall', yaw: 0, force: 1, dead: false, facing: 0 }, 0, 0, 0, true);
+    expect(b.all.length).toBe(1); b.release({ ...h }); expect(b.all.length).toBe(0);
+  });
 });

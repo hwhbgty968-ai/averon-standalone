@@ -610,8 +610,8 @@ export class Bodies {
     this.all.push(d);
     return d;
   }
-  of(h: Human): Doll | undefined { return this.all.find((d) => d.h === h); }
-  release(h: Human): void { const i = this.all.findIndex((d) => d.h === h); if (i >= 0) this.all.splice(i, 1); }
+  of(h: Human): Doll | undefined { return this.all.find((d) => d.h.group === h.group); }
+  release(h: Human): void { const i = this.all.findIndex((d) => d.h.group === h.group); if (i >= 0) this.all.splice(i, 1); }
   clear(): void { this.all.length = 0; }
   /** Something heavy going past, or a blast: wakes anybody lying there. */
   stir(x: number, z: number, r: number): void { const v = VT; for (const d of this.all) if (d.asleep && Math.hypot(d.spot(0, v).x - x, v.z - z) < r) d.wake(); }
