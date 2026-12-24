@@ -2427,6 +2427,7 @@ export class CityWorld {
   public warmUp(): void {
     this.crime.prewarm();
     for (let i = 0; i < 60; i++) personReady(i);
+    this.scenes.prewarm();
     if (this.usesPicture) this.renderer.setRenderTarget(this.picture!.scene3d);
     this.renderer.compile(this.scene, this.camera);
     this.renderer.setRenderTarget(null);

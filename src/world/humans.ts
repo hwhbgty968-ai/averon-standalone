@@ -923,14 +923,15 @@ function work(frame: number): void {
 /**
  * Is this passer-by ready to be shown in full? If not, they are put together in spare moments, so meeting somebody new
  * never holds up the game. Ask about everybody once behind the title screen and the whole crowd is ready early on.
+ * `lod` 1 and 0 are the closer, finer versions, for somebody who is going to be standing right in front of you.
  */
-export function personReady(idx: number): boolean {
-  const id = idx % 60, key = `${id}||2`;
+export function personReady(idx: number, uniform?: Uniform, lod = 2): boolean {
+  const id = idx % 60, key = `${id}|${uniform ? JSON.stringify(uniform) : ''}|${lod}`;
   if (cache.has(key)) return true;
   if (!later.some((j) => j.key === key)) later.push({ key, work: (function* (): Generator<void, THREE.BufferGeometry> {
-    const look = lookOf(id, false), shape = shapes.get(`${id}`) ?? crowdShape(id, look);
+    const look = lookOf(id, false, uniform), shape = shapes.get(`${id}`) ?? crowdShape(id, look);
     yield;
-    return yield* tailor(look, 2, shape);
+    return yield* tailor(look, lod, shape);
   })() });
   return false;
 }

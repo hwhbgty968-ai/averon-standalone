@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { playSfx } from '../systems/audio';
 import { rise } from './fight';
-import { buildHuman, type Human, type Uniform } from './humans';
+import { buildHuman, personReady, type Human, type Uniform } from './humans';
 
 type Pt = { x: number; z: number };
 export interface ScenesHost {
@@ -18,6 +18,7 @@ export interface ScenesHost {
 }
 const low = (m: THREE.Object3D, r: number): void => { const l = m.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x = r; };
 const COP: Uniform = { jacket: '#1b2a4a', pants: '#151c2c', hat: '#111827', stripe: '#c8d2e0' };
+const OFFICERS = [3, 9];
 const RIGHTS = [
   ['You are under arrest. Hands behind your back.', 'You do not have to say anything. Nobody ever takes us up on that.'],
   ['Stay still. It is much less undignified if you stay still.', 'Anything you say will be written down by somebody with bad handwriting.'],
@@ -52,11 +53,30 @@ export class Scenes {
   stop(): void { this.bed = null; this.walk = null; this.host.watch(null); this.clear(); }
   private clear(): void { for (const c of this.cops) c.group.visible = false; if (this.car) this.car.group.visible = false; }
 
+  /** The two officers and their car, made once. */
+  private muster(): void {
+    const h = this.host;
+    if (!this.cops.length) for (const i of OFFICERS) { const c = buildHuman(i, false, COP); c.group.rotation.order = 'YXZ'; c.group.visible = false; this.cops.push(c); h.scene.add(c.group); }
+    if (!this.car) { this.car = h.police(); this.car.group.visible = false; h.scene.add(this.car.group); }
+  }
+  private below = 0;
+  private forced: THREE.Object3D[] = [];
+  private settle(): void { this.below = 0; for (const o of this.forced) o.frustumCulled = true; this.forced = []; this.clear(); }
+  /** Behind the title screen: make them, and draw them for a moment under the city, so a first arrest does not hold up the game. */
+  prewarm(): void {
+    this.muster();
+    for (const g of [...this.cops.map((c) => c.group), this.car!.group]) {
+      g.position.set(0, -14, -90); g.visible = true;
+      g.traverse((o) => { if (o.frustumCulled) { o.frustumCulled = false; this.forced.push(o); } }); // drawn whichever way the camera is facing
+    }
+    this.below = 4;
+    for (const lod of [1, 0]) for (const i of OFFICERS) personReady(i, COP, lod);
+  }
+
   /** Cuffed, told your rights, and walked to the car. */
   arrest(done: () => void): void {
     const p = this.host.pos, h = this.host;
-    if (!this.cops.length) for (const i of [3, 9]) { const c = buildHuman(i, false, COP); c.group.rotation.order = 'YXZ'; this.cops.push(c); h.scene.add(c.group); }
-    if (!this.car) { this.car = h.police(); h.scene.add(this.car.group); }
+    this.muster(); this.settle();
     // Somewhere near with room for a car, and a clear walk to it
     let best: { x: number; z: number; a: number; s: number } | null = null;
     for (let i = 0; i < 16; i++) for (const r of [5.5, 8]) {
@@ -68,7 +88,7 @@ export class Scenes {
       if (ok && (!best || s < best.s)) best = { x, z, a, s };
     }
     if (!best) { done(); return; }
-    const g = this.car.group, to = { x: best.x - Math.sin(best.a) * 1.55, z: best.z - Math.cos(best.a) * 1.55 };
+    const g = this.car!.group, to = { x: best.x - Math.sin(best.a) * 1.55, z: best.z - Math.cos(best.a) * 1.55 };
     g.position.set(best.x, h.ground(best.x, best.z), best.z); g.rotation.set(0, best.a + Math.PI / 2, 0); g.visible = true; this.lit = 60;
     const b = this.cops[1].group; // the other one holds the door
     const sx = Math.cos(best.a), sz = -Math.sin(best.a);
@@ -92,6 +112,7 @@ export class Scenes {
   /** Moves whoever is leading. Before the player is drawn. */
   update(dt: number): void {
     this.time += dt;
+    if (this.below > 0 && --this.below === 0) this.settle();
     if (this.lit > 0 && this.car?.group.visible) { this.lit -= dt; const on = Math.floor(this.time * 6) % 2 === 0; this.car.lights[0].color.set(on ? '#ff1e1e' : '#3a0505'); this.car.lights[1].color.set(on ? '#0b1a55' : '#2a5bff'); }
     const w = this.walk;
     if (!w) return;
