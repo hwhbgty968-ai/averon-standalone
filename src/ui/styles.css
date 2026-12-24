@@ -582,6 +582,19 @@ body.in-scene .hud-top-bar, body.in-scene .world-pill, body.in-scene .top-right-
 .p-row { display: flex; gap: 8px; } .p-row button { flex: 1; padding: 10px; border-radius: 8px; border: 0; background: rgba(255,255,255,.1); color: #fff; font-family: inherit; font-weight: 700; font-size: 13px; cursor: pointer; }
 .p-keys { display: grid; grid-template-columns: auto 1fr; gap: 5px 14px; font-size: 12.5px; color: #ddd3d6; }
 .p-keys b { color: #ffb38a; }
+.k-card { width: min(860px, 94vw) !important; max-width: none !important; display: flex; flex-direction: column; max-height: 90vh; }
+.k-note { margin: 0 0 4px; font-size: 13px; color: #ddd3d6; min-height: 18px; }
+.k-list { overflow-y: auto; columns: 2; column-gap: 22px; padding-right: 6px; flex: 1; min-height: 0; }
+.k-list section { break-inside: avoid; margin-bottom: 14px; }
+.k-list h3 { margin: 0 0 5px; font-size: 13px; color: #ffb38a; font-weight: 700; }
+.shell .k-row { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 12px; padding: 5px 8px; margin: 0 0 3px; background: rgba(255,255,255,.05); border: 1px solid transparent; border-radius: 7px; color: #f3eef0; font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.shell .k-row:hover { background: rgba(255,255,255,.12); }
+.shell .k-row:focus-visible { outline: 2px solid #ffb38a; }
+.k-row kbd { min-width: 30px; text-align: center; padding: 3px 8px; border-radius: 6px; background: #17121c; border: 1px solid rgba(255,255,255,.22); border-bottom-width: 3px; font: 600 12px/1.2 inherit; white-space: nowrap; }
+.k-row.moved kbd { color: #ffb38a; border-color: #ffb38a; }
+.k-row.wait { border-color: #ffb38a !important; }
+.k-row.wait kbd { background: #ffb38a; color: #17121c; }
+@media (max-width: 640px) { .k-list { columns: 1; } }
 .fps { position: fixed; left: 50%; bottom: 4px; transform: translateX(-50%); z-index: 40; font: 700 11px system-ui; color: #fff; text-shadow: 0 1px 2px #000; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .panel-modal { animation: none; } }
 
@@ -1250,3 +1263,8 @@ body.in-scene .empire-chip, body:has(.panel-modal) .empire-chip, body.touch-on .
 /* How far a dealer trusts you */
 .street-word { height: 5px; margin: 6px 0 4px; border-radius: 3px; background: rgba(255, 255, 255, .1); overflow: hidden; }
 .street-word i { display: block; height: 100%; background: #e0a24a; transition: width .5s; }
+
+.lift-prompt { position: fixed; left: 50%; bottom: 134px; transform: translateX(-50%); padding: 5px 12px; border-radius: 8px; background: rgba(var(--lagoon), .82); color: #fff; font: 600 14px var(--disp); white-space: nowrap; pointer-events: none; }
+.lift-prompt b { display: inline-block; margin: 0 7px 0 0; padding: 0 6px; border-radius: 4px; background: #fff; color: #17121c; }
+.lift-prompt b + b, .lift-prompt b:not(:first-child) { margin-left: 12px; }
+body.touch-on .lift-prompt { display: none !important; }

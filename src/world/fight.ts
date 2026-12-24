@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FALLS } from './fallData';
 import { fist, type Human } from './humans';
 
 /**
@@ -6,12 +7,12 @@ import { fist, type Human } from './humans';
  * arrives last, then all of it comes back to guard. The blow lands at IMPACT, not when the button goes down, so it can be
  * seen coming, blocked, or missed.
  */
-export type Move = 'jab' | 'cross' | 'hook' | 'upper' | 'shove';
-export const MOVE_SEC: Record<Move, number> = { jab: 0.34, cross: 0.46, hook: 0.56, upper: 0.6, shove: 0.5 };
+export type Move = 'jab' | 'cross' | 'hook' | 'upper' | 'shove' | 'kick' | 'slap';
+export const MOVE_SEC: Record<Move, number> = { jab: 0.34, cross: 0.46, hook: 0.56, upper: 0.6, shove: 0.5, kick: 0.62, slap: 0.52 };
 /** Where in the move the fist arrives. */
-export const IMPACT: Record<Move, number> = { jab: 0.38, cross: 0.46, hook: 0.5, upper: 0.52, shove: 0.45 };
+export const IMPACT: Record<Move, number> = { jab: 0.38, cross: 0.46, hook: 0.5, upper: 0.52, shove: 0.45, kick: 0.46, slap: 0.5 };
 export const FORCE: Record<Move, { dmg: number; push: number; reach: number }> = {
-  jab: { dmg: 6, push: 1.2, reach: 2.1 }, cross: { dmg: 10, push: 2.6, reach: 2.2 }, hook: { dmg: 14, push: 3.4, reach: 1.95 }, upper: { dmg: 19, push: 4.6, reach: 1.8 }, shove: { dmg: 2, push: 7, reach: 1.9 },
+  jab: { dmg: 6, push: 1.2, reach: 2.1 }, cross: { dmg: 10, push: 2.6, reach: 2.2 }, hook: { dmg: 14, push: 3.4, reach: 1.95 }, upper: { dmg: 19, push: 4.6, reach: 1.8 }, shove: { dmg: 2, push: 7, reach: 1.9 }, kick: { dmg: 13, push: 7.5, reach: 2.3 }, slap: { dmg: 3, push: 0.8, reach: 1.8 },
 };
 /** One, two, and then something that ends it. */
 export const COMBO: Move[] = ['jab', 'cross', 'hook', 'jab', 'cross', 'upper'];
@@ -26,7 +27,8 @@ const mix = (a: number, b: number, k: number): number => a + (b - a) * k;
 /** Shoulders, spine and knees back where walking expects them. */
 export function unwind(h: Human): void {
   h.leftArm.rotation.y = h.rightArm.rotation.y = h.leftArm.rotation.z = h.rightArm.rotation.z = 0;
-  h.leftLeg.rotation.z = h.rightLeg.rotation.z = 0;
+  h.leftLeg.rotation.z = h.rightLeg.rotation.z = h.leftLeg.rotation.y = h.rightLeg.rotation.y = 0;
+  for (const m of [h.leftArm, h.rightArm, h.leftLeg, h.rightLeg]) { const l = lowOf(m); if (l) l.rotation.y = l.rotation.z = 0; }
   if (h.body) { h.body.rotation.set(0, 0, 0); h.body.position.set(0, 0, 0); }
   if (h.head) h.head.rotation.set(0, 0, 0);
 }
@@ -52,6 +54,8 @@ function stance(h: Human, dip: number): void {
 
 /** The whole body throws it. k runs 0 to 1 over the move. `flip` swaps which side it comes from. */
 export function strike(h: Human, move: Move, k: number, t = 0, flip = false): void {
+  if (move === 'kick') return kick(h, k, t, flip);
+  if (move === 'slap') return slap(h, k, flip);
   guard(h, t);
   const hit = IMPACT[move], wind = ease(k / (hit * 0.55)), out = ease((k - hit * 0.55) / (hit * 0.45)), back = ease((k - hit - 0.1) / (0.9 - hit));
   const load = wind * (1 - out), go = out * (1 - back);
@@ -81,27 +85,129 @@ export function strike(h: Human, move: Move, k: number, t = 0, flip = false): vo
   if (head) { head.rotation.y = -(body?.rotation.y ?? 0) * 0.85; head.rotation.x = 0.1 - lean * 0.5; }
 }
 
+/** Knee up to the chest, then the heel goes out in a straight line and comes back the way it went. */
+function kick(h: Human, k: number, t: number, flip: boolean): void {
+  guard(h, t);
+  const hit = IMPACT.kick, up = ease(k / (hit * 0.62)), out = ease((k - hit * 0.6) / (hit * 0.4)), back = ease((k - hit - 0.08) / 0.34), down = ease((k - hit - 0.24) / 0.3);
+  const go = out * (1 - back), held = up * (1 - down), leg = flip ? h.leftLeg : h.rightLeg, stand = flip ? h.rightLeg : h.leftLeg, s = flip ? -1 : 1;
+  leg.rotation.x = mix(leg.rotation.x, -1.75 + 0.28 * go, held); bend(leg, mix(lowOf(leg)?.rotation.x ?? 0.4, 2.05 - 1.98 * go, held));
+  stand.rotation.x = mix(stand.rotation.x, 0.22 + 0.2 * go, held); bend(stand, mix(0.4, 0.34 - 0.2 * go, held)); stand.rotation.z = 0.06 * s * held;
+  if (h.body) { h.body.rotation.x = 0.06 * held - 0.46 * go; h.body.rotation.y = mix(0.28, -0.35 * s, held); h.body.position.y = -0.05 - 0.05 * held; h.body.position.z = 0.12 * up * (1 - down) + 0.2 * go; }
+  if (h.head) { h.head.rotation.x = 0.1 + 0.4 * go; h.head.rotation.y = 0.3 * s * held; }
+  // arms swing out to keep the balance
+  const a = flip ? h.rightArm : h.leftArm, b = flip ? h.leftArm : h.rightArm;
+  a.rotation.x += 0.35 * go; bend(a, mix(-2.05, -1.35, go)); b.rotation.x = mix(b.rotation.x, 0.75, go); b.rotation.y *= 1 - go; b.rotation.z = -0.35 * s * go * -1; bend(b, mix(-2.1, -0.7, go));
+}
+/** Open hand, all wrist and indignation. No guard: this is not that kind of fight. */
+function slap(h: Human, k: number, flip: boolean): void {
+  const hit = IMPACT.slap, wind = ease(k / (hit * 0.7)), out = ease((k - hit * 0.62) / (hit * 0.55)), back = ease((k - hit - 0.18) / 0.3), a = flip ? h.leftArm : h.rightArm, s = flip ? 1 : -1;
+  unwind(h);
+  const load = wind * (1 - out), go = out * (1 - back);
+  a.rotation.x = -1.15 * load - 1.5 * go; a.rotation.y = (-0.95 * load + 0.85 * go) * s * -1 * -1; a.rotation.z = (1.05 * load + 0.15 * go) * -s; bend(a, -0.95 * load - 0.35 * go);
+  fist(a, 0);
+  if (h.body) { h.body.rotation.y = (-0.5 * load + 0.6 * go) * -s * -1; h.body.rotation.x = 0.07 * go; h.body.position.z = 0.1 * go; }
+  if (h.head) { h.head.rotation.y = -(h.body?.rotation.y ?? 0) * 0.9; h.head.rotation.x = 0.06; }
+  h.leftLeg.rotation.x = -0.12 * go; h.rightLeg.rotation.x = 0.16 * go;
+}
+
 /** What being hit does: the head goes first, then everything it is attached to. k 0 to 1, side -1 or 1. */
 export function reel(h: Human, move: Move, k: number, side: number): void {
   const snap = Math.sin(clamp(k * 2.6) * Math.PI) * (1 - k * 0.4), sway = Math.sin(clamp(k) * Math.PI);
-  const big = move === 'jab' ? 0.55 : move === 'cross' ? 0.8 : 1;
-  if (h.head) { h.head.rotation.x += (move === 'upper' ? -0.85 : -0.42) * snap * big; h.head.rotation.y += (move === 'hook' ? 0.95 : 0.3) * side * snap * big; h.head.rotation.z += 0.22 * side * snap * big; }
+  if (move === 'kick') { // folded in the middle
+    if (h.body) { h.body.rotation.x += 0.62 * sway; h.body.position.z -= 0.2 * sway; h.body.position.y -= 0.07 * sway; }
+    if (h.head) h.head.rotation.x += 0.35 * snap - 0.2 * sway;
+    for (const [a, q] of [[h.leftArm, 1], [h.rightArm, -1]] as const) { a.rotation.x = mix(a.rotation.x, -0.55, sway); a.rotation.y = 0.75 * q * sway; bend(a, mix(lowOf(a)?.rotation.x ?? 0, -1.75, sway)); }
+    for (const l of [h.leftLeg, h.rightLeg]) { l.rotation.x -= 0.4 * sway; bend(l, (lowOf(l)?.rotation.x ?? 0) + 0.7 * sway); }
+    return;
+  }
+  const big = move === 'slap' ? 0.7 : move === 'jab' ? 0.55 : move === 'cross' ? 0.8 : 1;
+  if (h.head) { h.head.rotation.x += (move === 'upper' ? -0.85 : -0.42) * snap * big; h.head.rotation.y += (move === 'hook' || move === 'slap' ? 0.95 : 0.3) * side * snap * big; h.head.rotation.z += 0.22 * side * snap * big; }
   if (h.body) { h.body.rotation.x += -0.24 * sway * big; h.body.rotation.y += 0.35 * side * sway * big; h.body.position.z -= 0.12 * sway * big; }
   for (const a of [h.leftArm, h.rightArm]) { a.rotation.x += 0.5 * sway * big; bend(a, mix(lowOf(a)?.rotation.x ?? 0, -0.7, sway * big * 0.8)); fist(a, 1 - sway * 0.8); }
   h.rightLeg.rotation.x += 0.3 * sway * big;
 }
 
-/** Going down: knees first, then the hips, then flat. `t` seconds since the blow. Returns how far the figure has tipped, in radians. */
-export function fall(h: Human, t: number, seed = 0): number {
-  unwind(h);
-  const knees = ease(t / 0.32), over = ease((t - 0.14) / 0.42), settle = t > 0.56 ? Math.exp(-(t - 0.56) * 7) * Math.sin((t - 0.56) * 24) * 0.05 : 0, s = seed % 2 ? 1 : -1;
-  for (const [l, q] of [[h.leftLeg, 1], [h.rightLeg, 0.45]] as const) { l.rotation.x = -0.75 * knees * (1 - over * 0.55) * q; bend(l, 1.5 * knees * (1 - over * 0.45) * q); l.rotation.z = 0.12 * over * (l === h.leftLeg ? -1 : 1); }
-  arm(h.leftArm, mix(-0.6, -0.35, over), 0, mix(-1.2, -0.5, over), -0.75 * over); arm(h.rightArm, mix(-0.9, 0.1, over), 0, mix(-1.4, -0.95, over), 0.95 * over);
-  fist(h.leftArm, 0.4); fist(h.rightArm, 0.3);
-  if (h.head) { h.head.rotation.y = 0.7 * s * over; h.head.rotation.x = 0.35 * knees * (1 - over); }
-  if (h.body) { h.body.position.y = -0.36 * knees * (1 - over); h.body.rotation.y = 0.15 * s * over; }
-  return -(Math.PI / 2) * over + settle;
+// ---------------------------------------------------------------- Falling
+
+/** Every way of going down, worked out with real weights and joints in Unreal and played back here. */
+export type Fall = keyof typeof FALLS;
+const FPS = 24, ROW = 33;
+interface Clip { n: number; at: (f: number, k: number) => number }
+const clips = new Map<Fall, Clip>();
+function clip(kind: Fall): Clip {
+  let c = clips.get(kind);
+  if (!c) { const raw = atob(FALLS[kind]), b = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) b[i] = raw.charCodeAt(i); const v = new DataView(b.buffer); clips.set(kind, (c = { n: b.length / 2 / ROW, at: (f, k) => v.getInt16((f * ROW + k) * 2, true) })); }
+  return c;
 }
+export const fallSec = (kind: Fall): number => (clip(kind).n - 1) / FPS;
+/** Which way somebody goes down, from what did it. Kept on the figure until they are up again. */
+export function fell(h: Human, kind: Fall, flip = Math.random() < 0.5): void { h.group.userData.fell = { kind, flip }; }
+export const FALL_OF: Record<Move, Fall[]> = { jab: ['knees', 'back'], cross: ['back', 'knees', 'back'], hook: ['spin'], upper: ['lift'], shove: ['back'], kick: ['gut'], slap: ['spin'] };
+const QA = new THREE.Quaternion(), QB = new THREE.Quaternion(), QC = new THREE.Quaternion(), PV = new THREE.Vector3();
+const SWAP = [0, 1, 4, 5, 2, 3, 8, 9, 6, 7];
+function bones(h: Human): (Body | undefined)[] { return [h.body, h.head, h.leftArm, lowOf(h.leftArm), h.rightArm, lowOf(h.rightArm), h.leftLeg, lowOf(h.leftLeg), h.rightLeg, lowOf(h.rightLeg)]; }
+function quat(c: Clip, f: number, b: number, flip: boolean, out: THREE.Quaternion): THREE.Quaternion {
+  const o = 3 + (flip ? SWAP[b] : b) * 3, x = c.at(f, o) / 32767, y = c.at(f, o + 1) / 32767, z = c.at(f, o + 2) / 32767;
+  return out.set(x, flip ? -y : y, flip ? -z : z, Math.sqrt(Math.max(0, 1 - x * x - y * y - z * z)));
+}
+/** Puts the figure `t` seconds into a fall, mixed in by `w`. */
+function lay(h: Human, kind: Fall, flip: boolean, t: number, w: number): void {
+  const c = clip(kind), at = Math.max(0, Math.min(c.n - 1, t * FPS)), f = Math.floor(at), g = Math.min(c.n - 1, f + 1), u = at - f;
+  bones(h).forEach((b, i) => { if (!b) return; QC.copy(b.quaternion); quat(c, f, i, flip, QA).slerp(quat(c, g, i, flip, QB), u); b.quaternion.copy(QC.slerp(QA, w)); });
+  if (h.body) {
+    PV.set((mix(c.at(f, 0), c.at(g, 0), u) / 1000) * (flip ? -1 : 1), mix(c.at(f, 1), c.at(g, 1), u) / 1000 + 0.045 * ease(t * 2), mix(c.at(f, 2), c.at(g, 2), u) / 1000);
+    h.body.position.lerp(PV, w);
+  }
+}
+/** Going down, `t` seconds since the blow. Starts from however they were standing. */
+export function fall(h: Human, t: number, seed = 0): void {
+  const q = (h.group.userData.fell ??= { kind: (['back', 'knees', 'spin'] as const)[Math.abs(Math.floor(seed)) % 3], flip: Math.floor(seed) % 2 === 0 }) as { kind: Fall; flip: boolean };
+  lay(h, q.kind, q.flip, t, ease(t / 0.12));
+  fist(h.leftArm, 0.35); fist(h.rightArm, 0.25);
+}
+/** Picks a way down that fits the blow and the room: `yaw` is the way they were knocked, `facing` the way they were looking. */
+export function choose(h: Human, move: Move | 'shot' | 'car', yaw: number, facing: number, x: number, z: number, clear: (x: number, z: number) => boolean): void {
+  const pushed = Math.cos(yaw - facing), list: Fall[] = move === 'car' ? ['car'] : move === 'shot' ? (pushed > 0.3 ? ['front', 'knees'] : ['shot', 'knees', 'back']) : pushed > 0.3 ? ['front', 'knees'] : FALL_OF[move], first = Math.random() < 0.5;
+  const off = Math.floor(Math.random() * list.length), all: Fall[] = [...list.map((_, i) => list[(i + off) % list.length]), 'knees', 'back', 'front'];
+  for (const kind of all) for (const flip of [first, !first]) {
+    fell(h, kind, flip);
+    const l = landed(h), wx = x + Math.cos(facing) * l.x + Math.sin(facing) * l.z, wz = z - Math.sin(facing) * l.x + Math.cos(facing) * l.z;
+    if (clear(wx, wz) && clear((x + wx) / 2, (z + wz) / 2)) return;
+  }
+  fell(h, 'knees', first);
+}
+/** Where somebody's hips are now, in the world, so whoever moves them can start them getting up from there. */
+export function restAt(h: Human, x: number, z: number, yaw: number): { x: number; z: number } { const l = landed(h); return { x: x + Math.cos(yaw) * l.x + Math.sin(yaw) * l.z, z: z - Math.sin(yaw) * l.x + Math.cos(yaw) * l.z }; }
+
+/** How far from where they were standing they ended up, on the ground, before turning with the figure. */
+export function landed(h: Human): { x: number; z: number } {
+  const q = h.group.userData.fell as { kind: Fall; flip: boolean } | undefined;
+  if (!q) return { x: 0, z: 0 };
+  const c = clip(q.kind), f = c.n - 1, r = quat(c, f, 0, q.flip, QA), v = PV.set(0, 0.95, 0).applyQuaternion(r);
+  return { x: (c.at(f, 0) / 1000) * (q.flip ? -1 : 1) + v.x, z: c.at(f, 2) / 1000 + v.z };
+}
+/**
+ * Up off the ground from whatever position they came to rest in: an elbow, a knee, a hand on it, and standing.
+ * k 0 to 1. `moved` is set once whoever owns the figure has moved it to where the hips are.
+ */
+export function getUp(h: Human, k: number): void {
+  const q = h.group.userData.fell as { kind: Fall; flip: boolean } | undefined, rest = q ? landed(h) : { x: 0, z: 0 };
+  unwind(h);
+  const kneel = ease(k / 0.5), stand = ease((k - 0.42) / 0.58), a = 1 - stand;
+  // One knee down, one foot flat, a hand pushing on it
+  h.leftLeg.rotation.x = -1.5 * a; bend(h.leftLeg, 1.65 * a); h.rightLeg.rotation.x = -0.12 * a; bend(h.rightLeg, 1.75 * a);
+  arm(h.leftArm, -0.95 * a, 0.1 * a, -0.65 * a, 0); arm(h.rightArm, -0.35 * a, 0, -0.35 * a, 0.25 * a);
+  if (h.head) h.head.rotation.x = 0.35 * a - 0.2 * Math.sin(clamp(k) * Math.PI);
+  if (h.body) { h.body.rotation.x = 0.5 * a; h.body.position.set(0, -0.44 * a, -0.4 * a); }
+  if (q && kneel < 1) {
+    const held = bones(h).map((b) => b?.quaternion.clone()), at = h.body?.position.clone();
+    lay(h, q.kind, q.flip, 99, 1);
+    if (h.body) { h.body.position.x -= rest.x; h.body.position.z -= rest.z; h.body.position.lerp(at!, kneel); }
+    bones(h).forEach((b, i) => { if (b && held[i]) b.quaternion.slerp(held[i]!, i ? ease(k / 0.38) : kneel); });
+  }
+  if (k >= 1) { delete h.group.userData.fell; unwind(h); }
+}
+
 /** Getting up again: k 0 to 1. Returns the tilt. */
 export function rise(h: Human, k: number): number {
   unwind(h);

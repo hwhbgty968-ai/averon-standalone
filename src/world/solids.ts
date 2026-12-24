@@ -53,6 +53,14 @@ export class Solids {
     return () => { q.y0 = q.y1 = -1e3; };
   }
 
+  /** Something inside this space has been carried off: nothing small there is in the way any more. */
+  lift(b: THREE.Box3): void {
+    for (const l of new Set([[b.min.x, b.min.z], [b.max.x, b.min.z], [b.min.x, b.max.z], [b.max.x, b.max.z]].map(([x, z]) => this.near(x, z)))) for (const q of l) {
+      const r = Math.max(0.01, Math.min(q.hw, q.hd));
+      if (q.x - r > b.min.x - 0.06 && q.x + r < b.max.x + 0.06 && q.z - r > b.min.z - 0.06 && q.z + r < b.max.z + 0.06 && q.y1 < b.max.y + 0.1 && q.y1 - q.y0 > 0.02) q.y0 = q.y1 = -1e3;
+    }
+  }
+
   cyl(x: number, z: number, r: number, y0: number, y1: number, rz = r): void {
     this.add({ x, z, hw: r, hd: rz, y0, y1, c: 1, s: 0, round: true });
   }

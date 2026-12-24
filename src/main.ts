@@ -1,3 +1,4 @@
+import { listenForKeys } from './systems/keys';
 import { SHADY } from './systems/shady';
 import { being } from './systems/people';
 import { staffSeed } from './systems/found';
@@ -33,6 +34,7 @@ import { TouchGamepadController } from './ui/touchGamepad';
 import { AddictiveLoopSystem } from './systems/addictiveLoop';
 import { ProgressionUI } from './ui/progressionUI';
 
+listenForKeys();
 for (const ev of ['pointerdown', 'keydown', 'touchstart']) window.addEventListener(ev, () => unlockAudio(), { passive: true });
 
 const canvasRoot = document.getElementById('canvas-root')!;
@@ -247,6 +249,7 @@ const touchPad = new TouchGamepadController(uiRoot, {
   setVirtualKey: (code, down) => world.setVirtualKey(code, down),
   addLookDelta: (dx, dy) => world.addLookDelta(dx, dy),
   onInteract: () => ui.triggerInteract(),
+  onHandle: () => world.handle(),
   onMenu: () => ui.openQuickMenu(),
   onCamera: () => {
     const m = world.cycleCameraMode();
@@ -464,6 +467,7 @@ function animate(now: number): void {
   flying.tick(dt);
   heist.tick(dt);
   touchPad.tick();
+  world.myHealth = store.life.health;
   world.update(smoothDt, store.clockTime);
   ui.updateGpsHud();
   ui.updateCrimeHud();
@@ -471,7 +475,8 @@ function animate(now: number): void {
   {
     const m = world.getMinimapState();
     const motor = m.afloat === 'ferry' ? 0.22 : m.afloat && store.myBoat !== 'sail' ? 0.06 + Math.min(0.75, m.knots / 60) : null;
-    if (m.driving) setEngine(Math.min(1, m.speedKmh / 130), world.pedal, world.tyreSqueal);
+    if (m.driving && !world.engineOn) setEngine(null);
+    else if (m.driving) setEngine(Math.min(1, m.speedKmh / 130), world.pedal, world.tyreSqueal);
     else setEngine(m.flying && world.air.mine ? 0.25 + world.air.mine.f.thr * 0.75 : motor, 0.5, 0, false);
 
     // In-car radio + coastal surf ambience

@@ -1,3 +1,4 @@
+import { keyed, keyFor } from '../systems/keys';
 import type { UnderTab, UnderUI } from './underUI';
 import { chargeList, evidence } from '../systems/justice';
 import type { SceneNode } from './justiceFlow';
@@ -28,7 +29,7 @@ import { isMuted, playSfx, setMuted, setRainSound, startMusic, stopMusic } from 
 import { getTalkGift, getTalkTree, GOSSIP, type DialogueTree } from '../systems/dialogue';
 import type { GameStore, StoreUpdateReason } from '../systems/gameStore';
 import type { QualityPreset, ToastMessage } from '../systems/types';
-import type { CityWorld } from '../world/cityWorld';
+import type { CityWorld, WorldPrompt } from '../world/cityWorld';
 import { CONTACTS } from '../systems/phone';
 import { PER_FILL, TYRE_FEE, WASH_FEE } from '../systems/roads';
 import { PLATE_FEE, SLACK } from '../systems/speed';
@@ -353,7 +354,7 @@ export class AppUI {
     // Auto-fading Controls Hint (clears itself once you start exploring so the screen stays pure)
     const hint = document.createElement('div');
     hint.className = 'controls-hint';
-    hint.textContent = 'E interact / car · V camera · R radio · B menu · Esc controls';
+    hint.textContent = `${keyFor('interact')} interact · ${keyFor('pickup')} pick up · ${keyFor('kick')} kick · ${keyFor('menu')} menu`;
     this.hudWrapper.appendChild(hint);
     const fadeHint = () => hint.classList.add('faded');
     window.setTimeout(fadeHint, 12000);
@@ -376,6 +377,10 @@ export class AppUI {
     this.hudWrapper.appendChild(this.speedBadge);
 
     // Floating Press-E World Interaction Prompt
+    this.liftEl = document.createElement('div');
+    this.liftEl.className = 'lift-prompt';
+    this.liftEl.style.display = 'none';
+    this.hudWrapper.appendChild(this.liftEl);
     this.interactPromptEl = document.createElement('button');
     this.interactPromptEl.className = 'interact-prompt interactive';
     this.interactPromptEl.onclick = () => this.triggerWorldInteract();
@@ -422,6 +427,8 @@ export class AppUI {
     this.fadeTitleEl.className = 'fade-title';
     this.fadeEl.appendChild(this.fadeTitleEl);
     this.root.appendChild(this.fadeEl);
+    this.world.onHands = (t, m) => this.store.toast(t, m, 'info');
+    this.world.onSeat = (v) => { if (this.seatHints++ < 3) this.store.toast(v.own ? 'Your car' : v.name[0].toUpperCase() + v.name.slice(1), `${['fwd', 'left', 'back', 'right'].map(keyFor).join(' ')} to drive, ${keyFor('sprint')} to boost, ${keyFor('jump')} for the handbrake, ${keyFor('signal')} for the horn, ${keyFor('interact')} to get out.`, 'info'); };
     this.world.onFade = (a, t) => {
       this.fadeEl.style.opacity = String(a);
       this.fadeEl.style.pointerEvents = a > 0.02 ? 'auto' : 'none';
@@ -438,10 +445,10 @@ export class AppUI {
     this.root.appendChild(this.toastStack);
   }
 
-  private triggerWorldInteract(): void {
+  private triggerWorldInteract(at?: WorldPrompt): void {
     if (this.world.scenes.busy && !this.activePanel) return this.world.scenes.skip();
     if (this.world.isBusy() || this.activePanel) return;
-    const prompt = this.world.getNearestPrompt();
+    const prompt = at ?? this.world.getNearestPrompt();
     if (!prompt) return;
     if (prompt.id === 'port_talk' && prompt.target) return this.openDialogue(prompt.target);
     if ((prompt.id !== 'talk' || prompt.target === 'ped' || prompt.target === 'cop') && this.under?.interact(prompt.id, prompt.target)) return;
@@ -452,12 +459,7 @@ export class AppUI {
     if (this.fly?.interact(prompt.id, prompt.target)) return;
     if (this.port?.interact(prompt.id, prompt.target)) return;
     if (prompt.id === 'car') {
-      const driving = this.world.toggleDriveCar();
-      this.store.toast(
-        driving ? 'Driving AVERON GT Supercar' : 'Exited Vehicle',
-        driving ? 'Use WASD to drive, Shift for turbo boost, Space to brake, E to exit.' : 'Back on foot.',
-        'info'
-      );
+      this.world.useCar();
     } else if (prompt.id === 'businesses') {
       this.togglePanel('Businesses');
     } else if (prompt.id === 'stocks') {
@@ -489,6 +491,9 @@ export class AppUI {
     }
   }
 
+  private seatHints = 0;
+  private liftEl!: HTMLElement;
+  private liftSaid = '';
   public updateWorldHud(): void {
     const ch = this.world.pollChatter();
     if (ch) {
@@ -504,10 +509,14 @@ export class AppUI {
     const prompt = this.activePanel || this.photoMode ? null : this.world.getNearestPrompt();
     if (prompt) {
       this.interactPromptEl.style.display = 'block';
-      this.interactPromptEl.textContent = document.body.classList.contains('touch-on') ? prompt.label.replace(/^Press E\b/, 'Tap') : prompt.label;
+      this.interactPromptEl.textContent = document.body.classList.contains('touch-on') ? prompt.label.replace(/^Press E\b/, 'Tap') : keyed(prompt.label);
     } else {
       this.interactPromptEl.style.display = 'none';
     }
+
+    const lift = this.activePanel || this.photoMode || this.world.isBusy() || this.world.isDrivingCar() ? null : this.world.loose.prompt(), touch = document.body.classList.contains('touch-on');
+    const said = lift ? `${touch ? '' : `<b>${keyFor('pickup')}</b>`}${lift}${this.world.loose.held && !touch ? ` <b>${keyFor('punch')}</b>Throw it` : ''}` : '';
+    if (said !== this.liftSaid) { this.liftSaid = said; this.liftEl.innerHTML = said; this.liftEl.style.display = said ? 'block' : 'none'; }
 
     // 2. Live City Minimap & Speedometer
     const ms = this.world.getMinimapState();
@@ -705,6 +714,9 @@ export class AppUI {
         this.togglePanel('GPS');
       } else if (e.code === 'KeyE') {
         this.triggerWorldInteract();
+      } else if (e.code === 'KeyY') {
+        const q = this.world.isBusy() || this.activePanel ? null : this.world.talkPrompt();
+        if (q) this.triggerWorldInteract(q);
       } else if (e.code === 'KeyP') {
         this.togglePhotoMode();
       } else if (e.code === 'KeyV') {
@@ -874,7 +886,7 @@ export class AppUI {
   private showToast(t: ToastMessage): void {
     const el = document.createElement('div');
     el.className = `toast ${t.kind}`;
-    el.innerHTML = `<div class="toast-title">${t.title}</div><div class="toast-msg">${t.message}</div>`;
+    el.innerHTML = `<div class="toast-title">${t.title}</div><div class="toast-msg">${keyed(t.message)}</div>`;
     this.toastStack.appendChild(el);
     setTimeout(() => el.remove(), 4200);
   }
@@ -1441,12 +1453,12 @@ export class AppUI {
       ${this.store.crime.dirty ? `<div class="dirty">$${this.store.crime.dirty.toLocaleString()} dirty</div>` : ''}
       ${m ? `<div class="cjob"><div class="job-top"><b>${m.title}</b><span>${time}</span></div><div class="job-row">${m.dist ? `<div class="job-arrow" style="transform:rotate(${arrow}rad)">&#10148;</div>` : ''}<div><div class="job-leg">${m.label}</div><div class="job-sub">${[m.dist ? `${Math.round(m.dist)} m` : '', m.hint].filter(Boolean).join(' · ')}</div></div></div>${m.hold > 0 ? `<div class="job-bar"><i style="width:${Math.round(m.hold * 100)}%"></i></div>` : ''}</div>` : ''}
       ${st < 40 && !ms.driving ? `<div class="stam"><b style="width:${st * 2.5}%"></b></div>` : ''}
-      ${gun ? `<div class="cross${g.aiming ? ' aim' : ''}" style="--g:${bloom}px"><i></i><i></i><i></i><i></i></div><div class="ammo${ms.driving ? ' car' : ''}"><b class="${g.jammed ? 'jam' : ''}">${g.jammed ? (g.reloading > 0 ? 'Clearing' : 'Jammed: R') : g.reloading > 0 ? 'Reloading' : g.mag}</b><span>/ ${spare}</span><small>${gun.name}</small></div>` : ''}
+      ${gun ? `<div class="cross${g.aiming ? ' aim' : ''}" style="--g:${bloom}px"><i></i><i></i><i></i><i></i></div><div class="ammo${ms.driving ? ' car' : ''}"><b class="${g.jammed ? 'jam' : ''}">${g.jammed ? (g.reloading > 0 ? 'Clearing' : `Jammed: ${keyFor('rob')}`) : g.reloading > 0 ? 'Reloading' : g.mag}</b><span>/ ${spare}</span><small>${gun.name}</small></div>` : ''}
       ${arm > 0 ? `<div class="arm"><b style="width:${arm}%"></b></div>` : ''}
       ${ms.driving ? `<div class="fuel${ms.fuel! < 15 ? ' low' : ''}"><b style="width:${Math.round(ms.fuel!)}%"></b></div>` : ''}
       ${strip ? `<div class="strip">${strip}</div>` : ''}
-      ${pump ? `<div class="chint">Hold F: ${this.world.flatTyre ? `new tyre, $${TYRE_FEE}, at` : ms.fuel! > 99.5 && this.world.carDirt > 0.12 ? `wash the car, $${WASH_FEE}, at` : 'fill up at'} ${pump.name}</div>` : ''}
-      ${rob ? `<div class="chint">Hold R: rob ${rob.name}${rob.progress > 0 ? `<div class="job-bar"><i style="width:${Math.round(rob.progress * 100)}%"></i></div>` : ''}</div>` : mug && !gun ? '<div class="chint">R mug · Q punch</div>' : ''}`;
+      ${pump ? `<div class="chint">Hold ${keyFor('use')}: ${this.world.flatTyre ? `new tyre, $${TYRE_FEE}, at` : ms.fuel! > 99.5 && this.world.carDirt > 0.12 ? `wash the car, $${WASH_FEE}, at` : 'fill up at'} ${pump.name}</div>` : ''}
+      ${rob ? `<div class="chint">Hold ${keyFor('rob')}: rob ${rob.name}${rob.progress > 0 ? `<div class="job-bar"><i style="width:${Math.round(rob.progress * 100)}%"></i></div>` : ''}</div>` : mug && !gun ? `<div class="chint">${keyFor('rob')} mug · ${keyFor('punch')} punch · ${keyFor('kick')} kick</div>` : ''}`;
   }
 
 

@@ -1,3 +1,4 @@
+import { ACTIONS, keyFor, keyName, keymap, nextKey, saveKeys } from '../systems/keys';
 import { isMuted, playSfx, setMuted, setVolume, unlockAudio } from '../systems/audio';
 import type { CityWorld } from '../world/cityWorld';
 import { Blood } from '../world/fight';
@@ -75,6 +76,7 @@ export class Shell {
   }
 
   resume(): void {
+    nextKey(null);
     this.paused = false;
     this.el.style.display = 'none';
     playSfx('click');
@@ -90,8 +92,8 @@ export class Shell {
       <label class="no-touch"><span>Always look with the mouse (captures the cursor)</span><input type="checkbox" ${s.mouseLook ? 'checked' : ''} data-k="mouseLook"></label>
       <label><span>Show frame rate</span><input type="checkbox" ${s.fps ? 'checked' : ''} data-k="fps"></label>
       <label><span>Show blood</span><input type="checkbox" ${s.blood ? 'checked' : ''} data-k="blood"></label>
-      <div class="p-row"><button data-a="gfx">Graphics: ${this.hooks.quality()}</button><button data-a="mute">Sound: ${isMuted() ? 'Off' : 'On'}</button></div>
-      <div class="p-keys"><b class="touch-only">Touch</b><span class="touch-only">Stick moves and steers, drag the screen to look. Where it says Shift use Sprint or Boost, for Space use Jump or Drift, for F use Use, for Z use Crouch</span><b>Menu</b><span>B opens the menu, I your bag, L you and the law, Tab phone, M messages, G GPS, J journal</span><b>On foot</b><span>WASD move, Shift sprint, Space jump, E interact</span><b>Boats</b><span>E beside the boat, W/S throttle, A/D steer, Shift full speed</span><b>Planes</b><span>W/S power, A/D turn, Space nose up, Shift nose down, E climb out</span><b>Fishing</b><span>F to cast, F when it bites, hold F to reel</span><b>Journal</b><span>J</span><b>Fighting</b><span>Click or Q punch, X block, R mug or rob</span><b>Guns</b><span>1 hands, 2 sidearm, 3 long gun, 4 bandage, 5 armour, right mouse aim, Shift hold your breath, click fire, R reload or clear a jam</span><b>Heists</b><span>Z crouch, hold F to work, Q from behind to knock out</span><b>Driving</b><span>E take a car, Shift boost, Space handbrake, F fill up or change a tyre at a petrol station, 2 then right mouse to shoot from the window</span><b>Roads</b><span>E beside a pothole reports it, hold F to fill one on a road crew shift</span><b>Menus</b><span>C city, G GPS, M messages, Tab stocks, P photo</span></div>
+      <div class="p-row"><button data-a="gfx">Graphics: ${this.hooks.quality()}</button><button data-a="keys" class="no-touch">Keys</button><button data-a="mute">Sound: ${isMuted() ? 'Off' : 'On'}</button></div>
+      <div class="p-keys"><b class="touch-only">Touch</b><span class="touch-only">Stick moves and steers, drag the screen to look. Where it says Shift use Sprint or Boost, for Space use Jump or Drift, for F use Use, for Z use Crouch</span>${this.help()}</div>
       <button class="t-play" data-a="go">Resume</button></div>`;
     this.el.querySelectorAll<HTMLInputElement>('input').forEach((i) => {
       i.oninput = () => {
@@ -103,9 +105,53 @@ export class Shell {
     this.el.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
       b.onclick = () => {
         if (b.dataset.a === 'go') return this.resume();
+        if (b.dataset.a === 'keys') return this.keys();
         if (b.dataset.a === 'gfx') this.hooks.cycleQuality();
         if (b.dataset.a === 'mute') setMuted(!isMuted());
         this.draw();
+      };
+    });
+  }
+
+  private help(): string {
+    const k = (...l: string[]): string => l.map(keyFor).join(' '), rows: [string, string][] = [
+      ['On foot', `${k('fwd', 'left', 'back', 'right')} move · ${k('sprint')} sprint · ${k('jump')} jump · ${k('interact')} doors, cars and people · ${k('talk')} talk · ${k('pickup')} pick up or put down · ${k('punch')} punch or throw · ${k('kick')} kick · hold ${k('block')} to block · hold ${k('rob')} to rob · hold ${k('use')} to use · hold ${k('signal')} for hands up`],
+      ['Driving', `${k('fwd', 'back')} go and brake · ${k('left', 'right')} steer · ${k('sprint')} boost · ${k('jump')} handbrake · ${k('signal')} horn · ${k('rob')} radio · ${k('interact')} get out`],
+      ['Weapons', `${k('s1', 's2', 's3')} choose · right mouse aims · left mouse or ${k('punch')} fires · ${k('rob')} reloads · ${k('s4')} bandage · ${k('s5')} plate`],
+      ['Boats and planes', `${k('interact')} beside it gets in · ${k('fwd', 'back')} power · ${k('left', 'right')} turn · ${k('jump')} nose up · ${k('sprint')} full speed at sea, nose down in the air`],
+      ['Fishing', `${k('use')} casts, ${k('use')} again when it bites, hold ${k('use')} to reel`],
+      ['Heists', `${k('crouch')} crouch · hold ${k('use')} to work · ${k('punch')} from behind knocks out`],
+      ['Roads', `hold ${k('use')} at a petrol station to fill up or change a tyre · ${k('interact')} beside a pothole reports it · hold ${k('use')} to fill one on a road crew shift`],
+      ['Menus', `${k('menu')} menu · ${k('phone')} messages · ${k('bag')} bag · ${k('gps')} GPS · ${k('journal')} journal · ${k('city')} city · ${k('law')} the law · ${k('stocks')} stocks · ${k('view')} camera · ${k('photo')} photo`],
+    ];
+    return rows.map(([a, b]) => `<b>${a}</b><span>${b}</span>`).join('');
+  }
+
+  /** Every key, and what it does. Press one, then press what you would rather have. */
+  private keys(note = ''): void {
+    const map = keymap(), groups = [...new Set(ACTIONS.map((a) => a.group))];
+    this.el.className = 'shell pause';
+    const was = this.el.querySelector('.k-list')?.scrollTop ?? 0;
+    this.el.innerHTML = `<div class="p-card k-card"><h2>Keys</h2><p class="k-note">${note || 'Choose one, then press the key you want for it. If that key is taken, the two swap.'}</p>
+      <div class="k-list">${groups.map((g) => `<section><h3>${g}</h3>${ACTIONS.filter((a) => a.group === g).map((a) => `<button class="k-row${map.moved[a.id] ? ' moved' : ''}" data-id="${a.id}"><span>${a.label}</span><kbd>${keyFor(a.id)}</kbd></button>`).join('')}</section>`).join('')}</div>
+      <div class="p-row"><button data-a="reset" ${Object.keys(map.moved).length ? '' : 'disabled'}>Put them all back</button><button data-a="back">Done</button></div></div>`;
+    this.el.querySelector('.k-list')!.scrollTop = was;
+    const leave = (): void => { nextKey(null); this.draw(); };
+    (this.el.querySelector('[data-a="back"]') as HTMLButtonElement).onclick = leave;
+    (this.el.querySelector('[data-a="reset"]') as HTMLButtonElement).onclick = () => { nextKey(null); map.moved = {}; saveKeys(); playSfx('click'); this.keys('Back to how they came.'); };
+    this.el.querySelectorAll<HTMLButtonElement>('.k-row').forEach((b) => {
+      b.onclick = () => {
+        const id = b.dataset.id!, label = ACTIONS.find((a) => a.id === id)!.label;
+        this.el.querySelectorAll('.k-row.wait').forEach((q) => { q.classList.remove('wait'); (q.querySelector('kbd') as HTMLElement).textContent = keyFor((q as HTMLElement).dataset.id!); });
+        b.classList.add('wait'); (b.querySelector('kbd') as HTMLElement).textContent = 'Press a key';
+        b.blur();
+        nextKey((code) => {
+          if (code === 'Escape') return this.keys('Left as it was.');
+          const got = map.set(id, code);
+          if (got === false) { playSfx('error'); return this.keys(`${keyName(code)} is needed for something else.`); }
+          saveKeys(); playSfx('click');
+          this.keys(got ? `${label}: ${keyName(code)}. ${got.label} is now ${keyFor(got.id)}.` : `${label}: ${keyFor(id)}.`);
+        });
       };
     });
   }

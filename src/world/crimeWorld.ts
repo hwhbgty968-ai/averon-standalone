@@ -11,12 +11,14 @@ import { ShotFx, aimPose, buildGun, gunArm, letGo } from './gunplay';
 import { falloff } from '../systems/inventory';
 import type { CarRig } from './carFx';
 import { being, rings, stepsIn, swings, type Being } from '../systems/people';
-import { Blood, COMBO, FORCE, IMPACT, MOVE_SEC, fall, guard, reel, rise, strike, unwind, type Move } from './fight';
+import { Blood, COMBO, FORCE, IMPACT, MOVE_SEC, fall, guard, reel, strike, unwind, type Move, choose, getUp, restAt } from './fight';
 import { buildHuman, fist, type Human, type Uniform } from './humans';
 
 /** What the crime layer needs from the city. */
 export interface CrimeHost {
   scene: THREE.Scene;
+  /** That one took your feet from under you, travelling this way. */
+  floor?: (move: Move, yaw: number) => void;
   player: () => { x: number; y: number; z: number; yaw: number; driving: boolean; speed: number; inCar: string; ride: string; rideName: string; indoors: 'none' | 'indoors' | 'home' };
   camera: () => { x: number; z: number; dx: number; dz: number };
   lineClear: (ax: number, az: number, bx: number, bz: number, y: number) => boolean;
@@ -80,6 +82,8 @@ export interface Fighter {
   loot: number;
   home: number; // index of the police car they came from
   /** The punch they are throwing: seconds in, and whether it has arrived. */
+  /** On the floor, but getting straight back up, in this mood. */
+  soon?: 'fight' | 'flee';
   blow: { move: Move; t: number; done: boolean; flip: boolean } | null;
   /** What just hit them. */
   hurt: { move: Move; t: number; side: number } | null;
@@ -425,6 +429,8 @@ export class CrimeWorld {
   }
 
   /** An officer on foot within r metres. */
+  /** Somebody close by means you harm. */
+  get pressed(): boolean { const p = this.host.player(); return this.fighters.some((f) => f.mood === 'fight' && f.role !== 'ally' && f.role !== 'crew' && Math.hypot(f.x - p.x, f.z - p.z) < 16); }
   officers(x: number, z: number, r: number): boolean { return this.fighters.some((f) => f.role === 'cop' && f.mood !== 'down' && Math.hypot(f.x - x, f.z - z) < r); }
 
   private drop(f: Fighter): void {
@@ -459,7 +465,7 @@ export class CrimeWorld {
   greet(): Fighter | null {
     const p = this.host.player(), f = this.closest(2.9, (q) => q.role === 'civ' && !!q.b && ['talk', 'cross', 'stroll', 'idle', 'home'].includes(q.mood));
     if (f) { if (f.mood !== 'cross') f.mood = 'talk'; f.t = 0; return f; }
-    const t = this.host.takePasser(p.x, p.z, 2.6);
+    const t = this.host.takePasser(p.x, p.z, 3.4);
     if (!t) return null;
     const n = this.known(this.spawn('civ', t.x, t.z, 'talk', 34, t.idx), t.who);
     n.yaw = t.ry;
@@ -556,13 +562,16 @@ export class CrimeWorld {
   /** Throw a punch. Every third one in a row lands heavy. Returns the yaw to face, or null if on cooldown. */
   /** How strong you are, 0 to 100. */
   strength = 0;
-  punch(): number | null {
+  /** A swing at nothing in particular. */
+  swing(move: Move): void { const sec = MOVE_SEC[move]; this.punchCd = this.punchAnim = sec; this.mine = { move, t: 0, sec, f: null, done: false, flip: false }; }
+  get kicking(): boolean { return this.mine?.move === 'kick'; }
+  punch(kick = false): number | null {
     const p = this.host.player();
     if (p.driving || p.indoors !== 'none' || this.punchCd > 0) return null;
-    this.combo = this.comboT > 0 ? (this.combo + 1) % COMBO.length : 0;
-    const move = COMBO[this.combo], sec = MOVE_SEC[move];
+    if (!kick) this.combo = this.comboT > 0 ? (this.combo + 1) % COMBO.length : 0;
+    const move: Move = kick ? 'kick' : COMBO[this.combo], sec = MOVE_SEC[move];
     this.comboT = sec + 0.8;
-    this.punchCd = sec * 0.86 + (move === 'hook' || move === 'upper' ? 0.3 : 0); // big ones leave you open
+    this.punchCd = sec * 0.86 + (move === 'hook' || move === 'upper' || kick ? 0.3 : 0); // big ones leave you open
     this.punchAnim = sec;
     const f = this.closest(2.4, (q) => q.mood !== 'down' && (q.role === 'thug' || q.role === 'cop' || q.mood === 'fight'), p.yaw) ?? this.closest(2.1, (q) => q.mood === 'fight') ?? this.reach(2.2, p.yaw);
     this.mine = { move, t: 0, sec, f, done: false, flip: false };
@@ -583,7 +592,7 @@ export class CrimeWorld {
     if (!f || f.mood === 'down' || f.mood === 'gone' || Math.hypot(f.x - p.x, f.z - p.z) > FORCE[m.move].reach + 0.35) return;
     const yaw = Math.atan2(f.x - p.x, f.z - p.z), caught = f.loot > 0, q = FORCE[m.move];
     // People who know what they are doing cover up, and then it is their turn
-    if (f.mood === 'fight' && f.role !== 'civ' && m.move !== 'hook' && m.move !== 'upper' && Math.random() < 0.3) {
+    if (f.mood === 'fight' && f.role !== 'civ' && m.move !== 'hook' && m.move !== 'upper' && m.move !== 'kick' && Math.random() < 0.3) {
       f.cover = 0.55; f.hp -= q.dmg * 0.2; f.atk = Math.min(f.atk, 0.3); f.vx += Math.sin(yaw) * 0.8; f.vz += Math.cos(yaw) * 0.8;
       playSfx('step'); this.host.shake(0.008);
       return;
@@ -623,7 +632,7 @@ export class CrimeWorld {
     f.mood = 'flee'; f.t = 0; f.blow = null;
     this.host.say('Gang member', BOLT[Math.floor(Math.random() * BOLT.length)]);
   }
-  private hit(f: Fighter, dmg: number, yaw: number, push: number, move: Move | null = null): void {
+  private hit(f: Fighter, dmg: number, yaw: number, push: number, move: Move | null = null, how: 'shot' | 'car' = 'shot'): void {
     f.hp -= dmg;
     if (f.b) this.onUpset(f.b, move === 'jab' ? -14 : -26);
     const light = move === 'jab' || move === 'cross';
@@ -636,10 +645,11 @@ export class CrimeWorld {
     const left = f.hp / f.full, side = move === 'hook' ? 1 : Math.random() < 0.5 ? 1 : -1, y = this.host.ground(f.x, f.z);
     if (this.breaks(f) && f.hp > 0 && left < 0.5) this.bolt(f);
     if (move) {
-      playSfx('punch');
+      playSfx(move === 'kick' ? 'kick' : move === 'slap' ? 'slap' : 'punch');
+      this.host.shake(move === 'jab' ? 0.02 : move === 'cross' ? 0.04 : 0.07);
       f.hurt = { move, t: 0, side };
-      if (move !== 'jab' && move !== 'shove') this.blood.spray(f.x, y + 1.52, f.z, yaw + side * 0.5, dmg / 40);
-      if (left < 0.8) this.blood.face(f.h, left <= 0.05 ? 3 : left < 0.45 ? 2 : 1);
+      if (move !== 'jab' && move !== 'shove' && move !== 'kick' && move !== 'slap') this.blood.spray(f.x, y + 1.52, f.z, yaw + side * 0.5, dmg / 40);
+      if (left < 0.8 && move !== 'kick') this.blood.face(f.h, left <= 0.05 ? 3 : left < 0.45 ? 2 : 1);
     } else {
       this.blood.spray(f.x, y + 1.15, f.z, yaw, 0.55);
       if (f.hp <= 0) this.blood.spot(f.x - Math.sin(f.yaw) * 0.8, f.z - Math.cos(f.yaw) * 0.8, y, 0.85);
@@ -647,7 +657,7 @@ export class CrimeWorld {
     if (f.loot > 0 && f.hp <= 14) { const n = f.loot; f.loot = 0; f.hp = 0; this.thief = null; this.onCaughtThief(n); }
     if (f.hp <= 0) {
       if (f.role === 'thug' && f.mood !== 'down') { const q = this.fighters.find((o) => o !== f && this.breaks(o) && (o.nerve ?? 60) < 34 && Math.hypot(o.x - f.x, o.z - f.z) < 12); if (q) this.bolt(q); }
-      if (f.mood !== 'down') { f.mood = 'down'; f.t = 0; f.up = 0; if (move) this.blood.spot(f.x + Math.sin(yaw) * 0.9, f.z + Math.cos(yaw) * 0.9, y, 0.28); }
+      if (f.mood !== 'down') { f.mood = 'down'; f.t = 0; f.up = 0; f.vx *= 0.35; f.vz *= 0.35; choose(f.h, move ?? how, yaw, f.yaw, f.x, f.z, (x, z) => !this.host.blocked(x, z, 0.3)); window.setTimeout(() => playSfx('thud'), 560); if (move) this.blood.spot(f.x + Math.sin(yaw) * 0.9, f.z + Math.cos(yaw) * 0.9, y, 0.28); }
     } else if (f.role === 'civ' && f.mood !== 'fight') {
       f.mood = f.wild ?? Math.random() < 0.3 ? 'fight' : 'flee';
       f.t = 0;
@@ -685,9 +695,28 @@ export class CrimeWorld {
   }
 
   /** A driver pulled out of their car: most run, some want it back. */
-  ejectDriver(x: number, z: number): void {
+  ejectDriver(x: number, z: number, away?: number): void {
     const f = this.spawn('civ', x, z, Math.random() < 0.25 ? 'fight' : 'flee', 34);
     f.stagger = 0.8;
+    if (away !== undefined) { f.yaw = away + Math.PI; this.topple(f, 'shove', away, 1.9, Math.random() < 0.25 ? 'fight' : 'flee'); }
+  }
+  /** Something you threw has come down here. */
+  clobber(x: number, z: number, dmg: number, yaw: number): boolean {
+    let f = this.fighters.filter((q) => q.mood !== 'down' && Math.hypot(q.x - x, q.z - z) < 0.75)[0];
+    if (!f) { const t = this.host.takePasser(x, z, 0.85); if (t) f = this.known(this.spawn('civ', t.x, t.z, 'stroll', 40, t.idx), t.who); }
+    if (!f) return false;
+    if (f.role === 'ally' || f.role === 'crew') return false;
+    if (dmg < 3) { this.host.say(f.name ?? 'Stranger', 'Did you just throw that at me?'); if (f.mood === 'stroll') { f.mood = Math.random() < 0.3 ? 'fight' : 'flee'; f.t = 0; } return true; }
+    this.commit(f.role === 'cop' ? 'hit_officer' : 'assault', f.role === 'cop');
+    if (dmg > 15 && dmg < f.hp) { f.hp -= dmg; this.topple(f, 'cross', yaw, 1.4, f.role === 'cop' || Math.random() < 0.4 ? 'fight' : 'flee'); playSfx('punch'); } else this.hit(f, dmg, yaw, 1.5, 'cross');
+    return true;
+  }
+  /** Put on the floor but not out of it: back up in a few seconds, and in this mood. */
+  private topple(f: Fighter, move: Move, yaw: number, push: number, then: 'fight' | 'flee'): void {
+    f.mood = 'down'; f.t = 0; f.up = 0; f.soon = then; f.blow = null;
+    f.vx += Math.sin(yaw) * push; f.vz += Math.cos(yaw) * push;
+    choose(f.h, move, yaw, f.yaw, f.x, f.z, (x, z) => !this.host.blocked(x, z, 0.3));
+    const at = f; window.setTimeout(() => { if (at.mood === 'down') playSfx('thud'); }, 520);
   }
 
   /** Car knocks a pedestrian down. No gore: they tumble, lie there, and get up. */
@@ -696,7 +725,7 @@ export class CrimeWorld {
     if (!p.driving || Math.abs(p.speed) < 5) return;
     const f = this.closest(1.9, (q) => q.mood !== 'down' && q.role !== 'hostage' && q.role !== 'crew' && q.role !== 'ally') ?? (this.host.witnesses(p.x, p.z, 1.7) > 0 ? this.reach(1.9) : null);
     if (!f) return;
-    this.hit(f, 200, p.yaw, Math.min(13, Math.abs(p.speed) * 0.5));
+    this.hit(f, 200, p.yaw, Math.min(13, Math.abs(p.speed) * 0.5), null, 'car');
     this.commit(f.role === 'cop' ? 'hit_officer' : 'hit_ped', f.role === 'cop');
   }
 
@@ -730,8 +759,8 @@ export class CrimeWorld {
 
     if (f.mood === 'down') {
       if (f.dead) { if (f.t > 40 && d > 22 || f.t > 120) return this.drop(f); }
-      else if (f.t > (f.role === 'cop' ? 11 : 16)) {
-        if (f.role === 'civ' || f.role === 'cop') { if ((f.up += dt / 1.5) >= 1) { f.up = 0; f.mood = f.role === 'cop' ? 'fight' : 'flee'; f.hp = 30; f.t = 0; } }
+      else if (f.t > (f.soon ? 2.1 : f.role === 'cop' ? 11 : 16)) {
+        if (f.soon || f.role === 'civ' || f.role === 'cop') { if (!f.up) { const q = restAt(f.h, f.x, f.z, f.yaw); f.x = q.x; f.z = q.z; } if ((f.up += dt / 1.9) >= 1) { f.up = 0; f.mood = f.soon ?? (f.role === 'cop' ? 'fight' : 'flee'); if (!f.soon) f.hp = 30; f.soon = undefined; f.t = 0; } }
         else if (d > 40) return this.drop(f);
       }
     } else {
@@ -808,6 +837,7 @@ export class CrimeWorld {
           this.myHurt = { move: this.blocking ? 'jab' : b.move, t: 0, side: Math.random() < 0.5 ? 1 : -1 };
           if (!this.blocking && b.move !== 'jab') this.blood.spray(p.x, p.y + 1.5, p.z, f.yaw, 0.2);
           this.onHurt(this.blocking ? full * 0.2 : full, f.role === 'thug' ? 'a gang member' : 'an angry local');
+          if (!this.blocking && b.move !== 'jab' && Math.random() < (b.move === 'cross' ? 0.08 : 0.3)) this.host.floor?.(b.move, f.yaw);
         }
       }
       if (b.t >= sec) f.blow = null;
@@ -830,14 +860,14 @@ export class CrimeWorld {
       const sz = f.z + Math.cos(f.yaw + side * 1.35) * speed * dt;
       if (!this.host.blocked(sx, sz, 0.35)) { f.x = sx; f.z = sz; }
     }
-    g.position.set(f.x, this.host.ground(f.x, f.z) + (f.mood === 'down' ? 0.17 : 0), f.z);
+    g.position.set(f.x, this.host.ground(f.x, f.z) , f.z);
     g.rotation.y = f.yaw;
     f.phase += speed * dt * 1.9;
     this.host.gait(f.h, speed > 0.2 ? Math.sin(f.phase) * Math.min(0.85, 0.3 + speed * 0.08) : 0);
     f.swing = Math.max(0, f.swing - dt);
     unwind(f.h);
     letGo(f.h);
-    if (f.mood === 'down') { g.rotation.x = f.up > 0 ? rise(f.h, f.up) : fall(f.h, f.t, Math.floor(f.full + f.phase)); return; }
+    if (f.mood === 'down') { g.rotation.x = 0; if (f.up > 0) getUp(f.h, f.up); else fall(f.h, f.t, Math.floor(f.full + f.phase)); return; }
     if (f.gun?.visible) fist(f.h.leftArm, 0.8);
     if (f.armed && (f.role === 'thug' ? f.mood === 'fight' : f.swing > 0 || f.atk < 0.9)) aimPose(f.h, f.swing * 3);
     else if (f.blow) strike(f.h, f.blow.move, f.blow.t / (MOVE_SEC[f.blow.move] * 1.35), f.phase, f.blow.flip);
@@ -897,7 +927,7 @@ export class CrimeWorld {
     if (d < 1.7) f.grab += dt;
     else f.grab = Math.max(0, f.grab - dt * 1.5);
     if (f.grab > 1.25) return this.bust();
-    if (r.taser && d > 2 && d < 7.5 && f.tase <= 0 && f.t > 2 && this.host.lineClear(f.x, f.z, p.x, p.z, 1.2)) {
+    if (r.taser && !this.calm && d > 2 && d < 7.5 && f.tase <= 0 && f.t > 2 && this.host.lineClear(f.x, f.z, p.x, p.z, 1.2)) {
       f.tase = 9;
       playSfx('taser');
       this.host.slowPlayer(1.5);
@@ -905,6 +935,10 @@ export class CrimeWorld {
     }
   }
 
+  /** Your hands are up and you are standing still. */
+  calm = false;
+  /** Giving yourself up to whoever is close enough to accept. */
+  giveUp(): boolean { const p = this.host.player(); if (!this.wanted.stars || !this.officers(p.x, p.z, 18)) return false; this.bust(); return true; }
   bust(): void {
     const s = Math.max(1, this.wanted.stars);
     this.reset('You were arrested');

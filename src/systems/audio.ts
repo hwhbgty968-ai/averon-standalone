@@ -12,6 +12,7 @@ export type Sfx =
   | 'pothole' | 'burst' | 'cone' | 'breaker'
   | 'firework'
   | 'buy' | 'clink' | 'siren' | 'crash' | 'blackout' | 'thunder' | 'error' | 'coin'
+  | 'car_open' | 'car_shut' | 'slide' | 'door_shut' | 'thud' | 'slap' | 'kick' | 'pick' | 'put' | 'throw' | 'clatter'
   | 'click' | 'door' | 'clang' | 'taser' | 'bell' | 'step' | 'cheer' | 'horn';
 
 let ctx: AudioContext | null = null;
@@ -151,6 +152,39 @@ export function playSfx(name: Sfx): void {
       tone(c, 180, 0.02, 0.22, 'sine', 0.25, 80);
       tone(c, 1500, 0.2, 0.25, 'sine', 0.12);
       tone(c, 1900, 0.28, 0.3, 'sine', 0.1);
+      break;
+    case 'car_open': // latch, seal, hinge
+      tone(c, 1250, 0, 0.03, 'square', 0.07); noise(c, 0.01, 0.05, 0.3, 2600, 500); noise(c, 0.07, 0.24, 0.09, 900, 200); tone(c, 310, 0.1, 0.16, 'triangle', 0.035, 380);
+      break;
+    case 'car_shut':
+      tone(c, 86, 0, 0.17, 'sine', 0.75, 44); noise(c, 0, 0.07, 0.5, 900); noise(c, 0.03, 0.04, 0.22, 3200, 1200); tone(c, 190, 0.01, 0.07, 'triangle', 0.16, 120);
+      break;
+    case 'slide':
+      noise(c, 0, 0.42, 0.2, 1700, 350); tone(c, 120, 0.05, 0.12, 'sine', 0.2, 70);
+      break;
+    case 'door_shut':
+      tone(c, 120, 0, 0.12, 'sine', 0.3, 66); noise(c, 0, 0.06, 0.26, 1100); tone(c, 900, 0.05, 0.03, 'square', 0.035);
+      break;
+    case 'thud': // somebody meeting the ground
+      tone(c, 74, 0, 0.2, 'sine', 0.8, 34); noise(c, 0, 0.1, 0.42, 520); noise(c, 0.16, 0.12, 0.16, 800, 120);
+      break;
+    case 'slap':
+      noise(c, 0, 0.035, 0.85, 7200, 1300); noise(c, 0.012, 0.1, 0.22, 2600, 700);
+      break;
+    case 'kick':
+      tone(c, 96, 0, 0.16, 'sine', 0.7, 42); noise(c, 0, 0.08, 0.5, 1300);
+      break;
+    case 'pick':
+      noise(c, 0, 0.05, 0.12, 1900, 400); tone(c, 520, 0.03, 0.05, 'triangle', 0.05);
+      break;
+    case 'put':
+      tone(c, 170, 0, 0.07, 'triangle', 0.22, 110); noise(c, 0, 0.05, 0.2, 1600);
+      break;
+    case 'throw':
+      noise(c, 0, 0.2, 0.16, 2000, 500);
+      break;
+    case 'clatter':
+      for (const [t, f] of [[0, 1900], [0.09, 1500], [0.16, 2300], [0.24, 1700]]) { tone(c, f, t, 0.05, 'triangle', 0.09); noise(c, t, 0.03, 0.16, 3600, 900); }
       break;
     case 'bell':
       tone(c, 1568, 0, 0.7, 'sine', 0.2);
@@ -372,13 +406,59 @@ export function setEngine(level: number | null, gas = 0.5, skid = 0, geared = tr
   while (gear > 1 && v < GEARS[gear - 1] - 0.025) gear--;
   if (!geared) gear = 1; // planes and boats just rev
   const rev = !geared ? v : Math.min(1, Math.max(0, (v - GEARS[gear - 1] * 0.62) / (GEARS[gear] - GEARS[gear - 1] * 0.62)));
-  const hz = 34 + rev * 92 + gear * 5;
+  const M = MOTORS[geared ? motorKind : 'sedan'], hz = (34 + rev * 92 + gear * 5) * M.pitch;
   engOsc.frequency.setTargetAtTime(hz, c.currentTime, 0.06);
   engSub!.frequency.setTargetAtTime(hz / 2, c.currentTime, 0.06);
-  engTone!.frequency.setTargetAtTime(230 + rev * 620 + gas * 620, c.currentTime, 0.08);
+  engTone!.frequency.setTargetAtTime((230 + rev * 620 + gas * 620) / Math.sqrt(M.rough), c.currentTime, 0.08);
   engGain!.gain.setTargetAtTime(0.07 + gas * 0.06 + v * 0.05, c.currentTime, 0.08);
   tyreTone!.frequency.setTargetAtTime(760 + v * 520 + Math.random() * 60, c.currentTime, 0.05);
   tyreGain!.gain.setTargetAtTime(Math.max(0, skid - 0.2) * 0.42, c.currentTime, 0.05);
+}
+
+export type MotorKind = 'sedan' | 'suv' | 'sport' | 'van' | 'bus';
+/** What sets one engine apart from another: how high it sits, how rough it is, and how quickly its starter turns. */
+const MOTORS: Record<MotorKind, { pitch: number; rough: number; churn: number; bark: number }> = {
+  sedan: { pitch: 1, rough: 1, churn: 9.5, bark: 105 }, suv: { pitch: 0.86, rough: 1.15, churn: 8.6, bark: 92 }, sport: { pitch: 1.34, rough: 0.85, churn: 12, bark: 210 },
+  van: { pitch: 0.72, rough: 1.4, churn: 7.6, bark: 70 }, bus: { pitch: 0.56, rough: 1.7, churn: 6.2, bark: 56 },
+};
+let motorKind: MotorKind = 'sedan';
+export function setMotor(k: MotorKind): void { motorKind = k; }
+/** How long an engine takes to start. A tired one gives up once or twice first; one without its key takes some finding. */
+export function crankSecs(hp: number, hot: boolean, rush: boolean, roll = Math.random()): { fails: number; secs: number } {
+  const fails = hp < 22 ? 2 : hp < 45 ? (roll < 0.6 ? 1 : 2) : hp < 62 && roll < 0.35 ? 1 : 0;
+  return { fails, secs: (hot ? (rush ? 0.55 : 0.95) : 0) + fails * 0.72 + (rush ? 0.42 : 0.62) };
+}
+/** The starter motor turning it over, any coughs and failures, and the moment it catches. */
+export function crank(k: MotorKind, fails: number, hot: boolean, secs: number): void {
+  const c = getCtx();
+  setMotor(k);
+  if (!c) return;
+  const M = MOTORS[k], last = secs - fails * 0.72 - (hot ? secs - fails * 0.72 - Math.min(secs - fails * 0.72, 0.62) : 0);
+  let t = 0;
+  const churn = (from: number, len: number, tired: number): void => {
+    const n = Math.max(2, Math.round(len * M.churn * (1 - tired * 0.3)));
+    for (let i = 0; i < n; i++) { const at = from + (i / n) * len, f = (118 + (i % 2) * 26) * M.pitch * (1 - tired * (i / n) * 0.35); tone(c, f, at, (len / n) * 0.85, 'sawtooth', 0.12, f * 0.72); noise(c, at, 0.04, 0.13, 1500, 260); }
+  };
+  tone(c, 1900, 0, 0.025, 'square', 0.045); // key, or two bare wires
+  if (hot) { const len = secs - fails * 0.72 - last; for (let i = 0; i < 6; i++) { const at = (i / 6) * len + Math.random() * 0.05; noise(c, at, 0.03, 0.28, 9000, 3500); tone(c, 2600 + Math.random() * 900, at, 0.02, 'square', 0.035); } t += len; }
+  for (let i = 0; i < fails; i++) { churn(t, 0.46, 1); tone(c, 70 * M.pitch, t + 0.46, 0.14, 'sawtooth', 0.1, 32); noise(c, t + 0.47, 0.1, 0.18, 700); t += 0.72; }
+  churn(t, Math.max(0.2, last - 0.1), 0);
+  t = secs - 0.08; // and it catches
+  const o = c.createOscillator(), g = c.createGain(), f = c.createBiquadFilter(), T = c.currentTime + t;
+  o.type = 'sawtooth'; f.type = 'lowpass'; f.Q.value = 2.4;
+  o.frequency.setValueAtTime(30 * M.pitch, T); o.frequency.exponentialRampToValueAtTime(M.bark, T + 0.16); o.frequency.exponentialRampToValueAtTime(39 * M.pitch, T + 0.75);
+  f.frequency.setValueAtTime(260, T); f.frequency.exponentialRampToValueAtTime(1500, T + 0.15); f.frequency.exponentialRampToValueAtTime(260, T + 0.75);
+  g.gain.setValueAtTime(0.0001, T); g.gain.exponentialRampToValueAtTime(0.26, T + 0.09); g.gain.exponentialRampToValueAtTime(0.0001, T + 0.85);
+  o.connect(f).connect(g).connect(out()); o.start(T); o.stop(T + 0.9);
+  noise(c, t, 0.3, 0.3, 480); if (k === 'sport') noise(c, t + 0.3, 0.08, 0.3, 1500, 200);
+}
+/** Turned off: it runs down and ticks. */
+export function engineOff(): void {
+  const c = getCtx();
+  if (!c) return;
+  const M = MOTORS[motorKind];
+  tone(c, 40 * M.pitch, 0, 0.42, 'sawtooth', 0.11, 18); noise(c, 0.05, 0.3, 0.1, 380);
+  for (const t of [0.7, 1.25, 2.1]) tone(c, 3200, t, 0.015, 'sine', 0.02);
 }
 
 /** Looping police siren (chase). */

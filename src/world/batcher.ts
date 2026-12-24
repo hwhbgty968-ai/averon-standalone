@@ -8,6 +8,10 @@ const plain = (m: THREE.Material): m is THREE.MeshStandardMaterial | THREE.MeshB
   return !m.map && !m.bumpMap && !m.normalMap && !m.roughnessMap && !m.metalnessMap && !m.emissiveMap && m.emissive.getHex() === 0;
 };
 
+/** Small things low enough to reach that were welded in, and where in the weld each one is, so one can be lifted out again. */
+export interface Piece { src: THREE.Mesh; weld: THREE.Mesh; from: number; n: number }
+export const PIECES: Piece[] = [];
+
 /**
  * Welds scenery that never moves into a few big meshes. Thousands of small draw calls are what makes a browser city
  * stutter; the result looks identical because untextured colours are baked into the vertices.
@@ -86,6 +90,14 @@ export function batchStatic(scene: THREE.Scene, skip: Set<THREE.Object3D>, keepM
     m.receiveShadow = b.receive;
     m.matrixAutoUpdate = false;
     scene.add(m);
+    let from = 0;
+    b.src.forEach((src, i) => {
+      const n = b.geos[i].index!.count;
+      box.setFromObject(src);
+      const s = box.getSize(new THREE.Vector3());
+      if (Math.max(s.x, s.y, s.z) < 2.2 && box.min.y < 2.4 && box.min.y > -0.4 && !src.children.length) PIECES.push({ src, weld: m, from, n });
+      from += n;
+    });
     for (const s of b.src) {
       // Keep parents alive for anything still attached to them
       if (s.children.length) { s.geometry = new THREE.BufferGeometry(); s.layers.disableAll(); } else s.removeFromParent();

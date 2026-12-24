@@ -7,6 +7,8 @@ export interface TouchGamepadHooks {
   setVirtualKey: (code: string, down: boolean) => void;
   addLookDelta: (dx: number, dy: number) => void;
   onInteract: () => void;
+  /** Pick up or put down. */
+  onHandle: () => void;
   onMenu: () => void;
   onCamera: () => void;
   onRadio: () => void;
@@ -69,6 +71,8 @@ export class TouchGamepadController {
       this.makeTapBtn('Interact (E)', () => this.hooks.onInteract(), 'primary'),
       this.makeHoldBtn('Use (F)', 'KeyF', 'secondary'), // work, fishing, fuel and jobs all ask for F
       this.fight = this.makeHoldBtn('Fight (Q)', 'KeyQ', 'mini', true),
+      this.makeHoldBtn('Kick', 'KeyK', 'mini', true),
+      this.makeTapBtn('Pick up', () => this.hooks.onHandle(), 'mini'),
       this.fire = this.makeHoldBtn('Fire', '', 'mini danger', (on) => this.setFire(on)),
       this.rob = this.makeHoldBtn('Rob (R)', 'KeyR', 'mini', true),
       this.crouch = this.makeHoldBtn('Crouch (Z)', 'KeyZ', 'mini', true),

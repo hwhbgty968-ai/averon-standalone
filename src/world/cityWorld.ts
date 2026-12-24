@@ -4,7 +4,7 @@ import { Picture } from './picture';
 import { Smooth, rungsFor } from './smooth';
 import type { QualityPreset } from '../systems/types';
 import { VENUES } from '../systems/catalogs';
-import { playSfx, setRainSound, setIndoors, startMusic, stopMusic, startSiren, stopSiren, playMurmur } from '../systems/audio';
+import { playSfx, setRainSound, setIndoors, startMusic, stopMusic, startSiren, stopSiren, playMurmur, crank, crankSecs, engineOff } from '../systems/audio';
 import { buildHuman, personReady, fist, redress, type Human } from './humans';
 import { HomesDistrict } from './homes';
 import { Beacon } from './beacon';
@@ -44,7 +44,9 @@ import { Port } from './port';
 import { Outlands } from './outlands';
 import { Flight } from './planes';
 import { FAR, LAND_Z, levelled } from '../systems/outlands';
-import { strike as throwIt, unwind } from './fight';
+import { choose, fall, fallSec, fell, getUp, restAt, strike as throwIt, unwind, type Fall, type Move } from './fight';
+import { Boarding, Leaf } from './boarding';
+import { Loose } from './loose';
 import { Shady } from './shady';
 import { Roadworks } from './roadworks';
 import { squeezed, strike, swerve, under as holeUnder, type Hole, type RoadSave } from '../systems/roads';
@@ -125,7 +127,11 @@ const HANDLING: Record<RideKind, { top: number; pull: number; turn: number; back
   bus: { top: 0.64, pull: 0.44, turn: 0.55, back: 15, up: 5, half: 4.2, lift: 2.6, word: 'bus' },
 };
 const rideWord = (l: CarLook): string => (l.livery === 'taxi' ? 'taxi' : HANDLING[l.kind].word);
-interface Vehicle { id: number; ride: CarLook; look: string; group: THREE.Group; pos: THREE.Vector3; yaw: number; hp: number; own: boolean; name: string; target: boolean; plate?: string; wear?: Wear; goes?: number; fuel: number; flat?: boolean }
+interface Vehicle { id: number; ride: CarLook; look: string; group: THREE.Group; pos: THREE.Vector3; yaw: number; hp: number; own: boolean; name: string; target: boolean; roll?: number; started?: boolean; plate?: string; wear?: Wear; goes?: number; fuel: number; flat?: boolean }
+
+interface Leafing { big?: boolean; x: number; y: number; z: number; yaw: number; colour: string; glow: string }
+/** A door to go through, and the same door seen from the other side. */
+interface DoorWay extends Leafing { after?: () => Leafing | null }
 
 export interface WorldPrompt {
   id: 'skip' | 'jail' | 'pothole' | 'road_crew' | 'heist' | 'heist_door' | 'court' | 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft' | 'metro' | 'cityhall' | 'boat' | 'port_talk' | 'port_spot' | 'port_fish' | 'story' | 'shady' | 'plane' | 'stray' | 'far_talk' | 'front' | 'bus';
@@ -604,11 +610,33 @@ export class CityWorld {
     const keep = new Set<THREE.Material>(this.windowMaterials);
     for (const q of this.signalLamps) for (const m of [q.r, q.a, q.g]) keep.add(m);
     this.batchInfo = batchStatic(this.scene, skip, keep);
+    const copies: THREE.InstancedMesh[] = [];
+    this.scene.traverse((o) => { if (o instanceof THREE.InstancedMesh && o.userData.lift) copies.push(o); });
+    this.loose = this.makeLoose(copies);
     this.lights = new LightPool(this.scene, 10);
     this.lights.sources = this.nightLights.map((l) => toSource(l as THREE.PointLight, true));
     for (const l of this.nightLights) l.removeFromParent();
     this.nightLights = [];
   }
+  public loose!: Loose;
+  public onHands: (title: string, text: string) => void = () => {};
+  private makeLoose(copies: THREE.InstancedMesh[]): Loose {
+    return new Loose({
+      scene: this.scene,
+      player: () => ({ x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z, yaw: this.playerYaw }),
+      strength: () => this.crime.strength, health: () => this.myHealth,
+      room: () => (this.interiorId ? this.interiors.get(this.interiorId) ?? null : null),
+      floor: (x, z, from) => { const d = this.interiorId ? this.interiors.get(this.interiorId) : null; return d ? d.solids.floorAt(x, z, from, 0.02) ?? 0.02 : this.solids.floorAt(x, z, from, 0.02); },
+      blocked: (x, y, z, r) => { const d = this.interiorId ? this.interiors.get(this.interiorId) : null; return d ? x < d.bounds.minX || x > d.bounds.maxX || z < d.bounds.minZ || z > d.bounds.maxZ || d.solids.blocked(x, z, y, r, 0.2, 0.05) : this.solids.blocked(x, z, y, r, 0.2, 0.05) || !!(y < 1.3 && this.street.carContact(x, z, 0.1)); },
+      clear: (b) => { const d = this.interiorId ? this.interiors.get(this.interiorId) : null; (d ? d.solids : this.solids).lift(b); for (const c of [...(d ? [...d.colliders, ...(d.hard ?? [])] : this.colliders)]) if (b.clone().expandByScalar(0.12).containsBox(new THREE.Box3(new THREE.Vector3(c.min.x, b.min.y, c.min.z), new THREE.Vector3(c.max.x, b.max.y, c.max.z)))) { c.min.y = -999; c.max.y = -998; } },
+      strike: (x, y, z, dmg, yaw) => { if (y > this.playerPos.y + 2.1) return false; const jo = this.inJail && this.interiors.get('greywater')!.origin; return jo ? this.jail!.clobber(x - jo.x, z - jo.z, dmg, yaw) : this.interiorId ? false : this.crime.clobber(x, z, dmg, yaw); },
+      say: (t, m) => this.onHands(t, m), shake: (v) => this.addShake(v),
+    }, copies);
+  }
+  /** Kept up to date by the game, for what you can lift. */
+  public myHealth = 100;
+  /** The pick-up button. */
+  public handle(): void { if (this.frozen || this.cine || this.isDriving || this.sprawl || this.boarding.on || this.swimming || this.scenes.busy || this.impLocked || this.port.mode !== 'ashore' || this.air.flying || (this.heist.live && !this.loose.held)) return; if (this.guns.gun) this.selectWeapon(null); this.loose.press(this.me); }
   public batchInfo = { before: 0, after: 0 };
   private lights!: LightPool;
   private interiorLights = new Map<string, LightSource[]>();
@@ -1542,6 +1570,7 @@ export class CityWorld {
     const umbTop = new THREE.InstancedMesh(new THREE.ConeGeometry(2.3, 0.9, 10), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.7 }), UMB);
     const umbPole = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.07, 0.07, 3, 5), steel, UMB);
     const towels = new THREE.InstancedMesh(new THREE.BoxGeometry(1.2, 0.05, 2.6), new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 }), UMB);
+    towels.userData.lift = true; towels.userData.thing = 'beach towel';
     const uPal = ['#ef4444', '#3b82f6', '#f59e0b', '#10b981', '#ec4899', '#8b5cf6', '#ffffff'];
     for (let i = 0; i < UMB; i++) {
       const ux = bx - 60 + rnd() * 120, uz = bz - 20 + rnd() * 40;
@@ -1608,6 +1637,7 @@ export class CityWorld {
       new THREE.BoxGeometry(0.06, 0.34, 0.06).translate(-0.3, 0.17, -0.4), new THREE.BoxGeometry(0.06, 0.34, 0.06).translate(0.3, 0.17, -0.4),
     ])!;
     const beds = new THREE.InstancedMesh(bedG, new THREE.MeshStandardMaterial({ roughness: 0.75 }), 48);
+    beds.userData.lift = true; beds.userData.thing = 'sun lounger';
     for (let i = 0; i < 48; i++) {
       m4.makeRotationY(Math.PI + (rnd() - 0.5) * 0.12).setPosition(bx - 18 + (i % 16) * 4.6 + Math.floor((i % 16) / 2) * -1.6, 0.06, bz + 14 + Math.floor(i / 16) * 5);
       beds.setMatrixAt(i, m4);
@@ -1901,6 +1931,8 @@ export class CityWorld {
     const hyd = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.28, 0.32, 0.95, 8), new THREE.MeshStandardMaterial({ color: '#d1352b', roughness: 0.5 }), 24);
     const bin = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.42, 0.38, 1.0, 10), new THREE.MeshStandardMaterial({ color: '#2f4f46', roughness: 0.6, metalness: 0.3 }), 24);
     const mail = new THREE.InstancedMesh(new THREE.BoxGeometry(0.8, 1.3, 0.8), new THREE.MeshStandardMaterial({ color: '#1f4fa8', roughness: 0.5 }), 12);
+    for (const m of [hyd, bin, mail]) m.userData.lift = true;
+    hyd.userData.thing = 'fire hydrant'; bin.userData.thing = 'litter bin'; mail.userData.thing = 'postbox';
     let hi = 0, bi = 0, mi = 0;
     for (let x = -392; x <= 392; x += 24) {
       if (Math.abs(x + 44) < 14 || Math.abs(x - 240) < 14 || Math.abs(x + 240) < 14) continue;
@@ -2065,6 +2097,14 @@ export class CityWorld {
   /** Drivers who have got back in, driving off. */
   private stepLeft(dt: number): void {
     this.rageCd = Math.max(0, this.rageCd - dt);
+    for (const v of [...this.left, this.taken, this.ownCar]) if (v?.roll && v !== null) { // nobody at the wheel
+      if (v === this.cur && this.isDriving) { v.roll = 0; continue; }
+      const x = v.pos.x + Math.sin(v.yaw) * v.roll * dt, z = v.pos.z + Math.cos(v.yaw) * v.roll * dt;
+      if (this.collidesAt(x + Math.sin(v.yaw) * 2 * Math.sign(v.roll), v.pos.y, z + Math.cos(v.yaw) * 2 * Math.sign(v.roll), 1.2)) { if (Math.abs(v.roll) > 5) { playSfx('crash'); this.wearOf(v).hit(0, Math.sign(v.roll), Math.abs(v.roll) * 3.8); } v.roll = 0; continue; }
+      v.pos.x = x; v.pos.z = z; v.yaw += Math.sin(this.simTime) * 0.002 * v.roll * dt * 6; v.roll *= Math.pow(0.45, dt);
+      v.group.position.copy(v.pos); v.group.rotation.y = v.yaw; (v.group.userData.car as CarRig).drive.uSpin.value += (v.roll * dt) / 0.35;
+      if (Math.abs(v.roll) < 0.3) v.roll = 0;
+    }
     for (const v of [...this.left]) {
       if (!v.goes || v === this.cur) continue;
       v.goes = Math.min(9, v.goes + dt * 2.5);
@@ -2193,8 +2233,11 @@ export class CityWorld {
   public setOwnPlate(text: string): void { this.setPlate(this.ownCar.group, text); this.ownCar.plate = text; }
   private setupCrime(): void {
     const look = new THREE.Vector3();
+    this.boarding = new Boarding(() => this.me, this.playerPos, (h, sw) => this.applyGait(h.leftArm, h.rightArm, h.leftLeg, h.rightLeg, sw));
+    this.leaf = new Leaf(this.scene);
     this.crime = new CrimeWorld({
       scene: this.scene,
+      floor: (move, yaw) => this.flatten(move, yaw),
       player: () => {
         const v = this.isDriving ? this.heroCarPos : this.interiorId ? this.outside : this.playerPos;
         return {
@@ -2292,6 +2335,9 @@ export class CityWorld {
     this.crime.onDuty = { near: (x, z, r) => this.beat!.near(x, z, r), eyes: () => this.beat!.eyes() };
     window.addEventListener('keydown', (e) => {
       if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement || e.repeat) return;
+      if (e.code === 'KeyT') this.handle();
+      if (e.code === 'KeyH' && this.isDriving && !this.frozen && !this.cine && this.simTime > this.hornAt) { this.hornAt = this.simTime + 0.5; playSfx('horn'); this.street.panic(this.heroCarPos.x + Math.sin(this.heroCarYaw) * 6, this.heroCarPos.z + Math.cos(this.heroCarYaw) * 6, 5); }
+      if (e.code === 'KeyK') this.throwPunch(true);
       if (e.code === 'KeyQ') { if (this.armedNow()) this.guns.press(); else this.throwPunch(); }
       if (e.code === 'KeyR' && !this.polite && !this.frozen && !this.cine) { if (this.guns.gun || this.interiorId) this.guns.reload(); else this.crime.mug(); }
       const slot = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code);
@@ -2906,17 +2952,52 @@ export class CityWorld {
   private playerBody?: THREE.Object3D;
   private playerHead?: THREE.Object3D;
   /** Fists, blocks and blows, keeping your feet under you if you are walking. */
-  private fightPose(me: Human, moving: boolean, by: { pose(h: Human, t: number): boolean } = this.crime): boolean {
+  private fightPose(me: Human, moving: boolean, by: { pose(h: Human, t: number): boolean; kicking: boolean } = this.crime): boolean {
     const legs = [me.leftLeg, me.rightLeg].map((l) => [l.rotation.x, (l.userData.lower as THREE.Object3D).rotation.x]);
     if (!by.pose(me, this.simTime)) return false;
-    if (moving) [me.leftLeg, me.rightLeg].forEach((l, i) => { l.rotation.x = legs[i][0]; (l.userData.lower as THREE.Object3D).rotation.x = legs[i][1]; });
+    if (moving && !by.kicking) [me.leftLeg, me.rightLeg].forEach((l, i) => { l.rotation.x = legs[i][0]; (l.userData.lower as THREE.Object3D).rotation.x = legs[i][1]; });
     return true;
   }
-  private throwPunch(): void {
+  private hornAt = 0;
+  private upFor = 0;
+  /** Both hands where they can see them. Hold it for a moment near the police and that is that. */
+  private handsUp(dt: number, moving: boolean): void {
+    const on = this.keys.has('KeyH') && !this.frozen && !this.cine && !this.sprawl && !this.boarding.on && !this.swimming && !this.loose.busy, was = this.upFor;
+    this.upFor = on ? Math.min(9, this.upFor + dt) : Math.max(0, Math.min(0.3, this.upFor) - dt);
+    this.crime.calm = on && this.upFor > 0.3;
+    if (this.upFor <= 0) return;
+    if (was === 0) { this.loose.letFall(this.me); if (this.guns.gun) this.selectWeapon(null); }
+    const k = Math.min(1, this.upFor / 0.3), e = k * k * (3 - 2 * k);
+    for (const [a, s] of [[this.me.leftArm, 1], [this.me.rightArm, -1]] as const) { a.rotation.x += (-2.5 - a.rotation.x) * e; a.rotation.z += (s * 0.35 - a.rotation.z) * e; const l = a.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x += (-0.55 - l.rotation.x) * e; }
+    if (on && !moving && !this.interiorId && was < 1.1 && this.upFor >= 1.1) this.crime.giveUp();
+  }
+  /** The car your foot has just met, if any. */
+  private bootCar(): boolean {
+    const p = this.playerPos, x = p.x + Math.sin(this.playerYaw) * 0.9, z = p.z + Math.cos(this.playerYaw) * 0.9;
+    for (const v of [this.ownCar, this.taken, this.targetCar, ...this.left]) {
+      if (!v || !v.group.visible) continue;
+      const dx = x - v.pos.x, dz = z - v.pos.z, c = Math.cos(v.yaw), s = Math.sin(v.yaw), sd = dx * c - dz * s, ah = dx * s + dz * c;
+      if (Math.abs(sd) > 1.25 || Math.abs(ah) > 2.6) continue;
+      const l = Math.hypot(sd, ah * 0.5) || 1;
+      this.wearOf(v).hit(sd / l, (ah * 0.5) / l, 16); if (v.own) this.onWear?.(v.wear!.save());
+      playSfx('thud'); this.addShake(0.05);
+      return true;
+    }
+    if (!this.street.carContact(x, z, 0.15)) return false;
+    playSfx('thud'); this.addShake(0.04);
+    if (this.simTime > this.hornAt) { this.hornAt = this.simTime + 6; for (let i = 0; i < 4; i++) window.setTimeout(() => playSfx('horn'), 350 + i * 520); } // it had an alarm
+    return true;
+  }
+  public throwPunch(kick = false): void {
+    if (this.isDriving || this.boarding.on || this.sprawl || this.scenes.busy) return;
     if (this.frozen || this.cine || this.impLocked || this.activeShotIdx >= 0 || this.slowT > 0 || this.stamina < 0.06) return;
+    if (this.loose.busy) return;
+    if (!kick && this.loose.held) { this.playerYaw = this.camYaw + Math.PI; this.loose.hurl(); this.stamina = Math.max(0, this.stamina - 0.06); return; }
+    if (kick && !this.loose.held && this.loose.boot(this.playerYaw)) { (this.inJail ?? this.crime).swing('kick'); return; }
     const jail = this.inJail;
+    if (kick && !this.interiorId && !this.crime.passer(1.4)) window.setTimeout(() => this.bootCar(), 190);
     if (jail?.heat === 'held') { this.stamina = Math.max(0, this.stamina - 0.05); jail.struggle(shrugOff(this.crime.strength)); return; }
-    const yaw = this.heist.live ? this.heist.punch(this.playerYaw) : jail ? jail.punch() : this.crime.punch();
+    const yaw = this.heist.live ? this.heist.punch(this.playerYaw) : jail ? jail.punch(kick) : this.crime.punch(kick);
     if (yaw === null) return;
     this.playerYaw = yaw;
     this.stamina = Math.max(0, this.stamina - 0.045);
@@ -3357,6 +3438,8 @@ export class CityWorld {
     title: string;
     then?: () => void;
     doorPlayed: boolean;
+    door: DoorWay | null;
+    stepped: number;
   } | null = null;
   public onFade: ((alpha: number, title: string) => void) | null = null;
   private chatterOut: { who: string; text: string } | null = null;
@@ -3694,6 +3777,7 @@ export class CityWorld {
   }
 
   private startCine(opts: {
+    door?: DoorWay;
     walkTo?: THREE.Vector3;
     camPos?: THREE.Vector3;
     camLook?: THREE.Vector3;
@@ -3705,8 +3789,11 @@ export class CityWorld {
     then?: () => void;
   }): void {
     if (this.cine) return;
+    if (this.boarding.on) this.boarding.drop();
     this.activeShotIdx = -1;
     this.cine = {
+      door: opts.door ?? null,
+      stepped: 0,
       t: 0,
       phase: 0,
       dur0: opts.dur0 ?? (opts.walkTo ? 1.9 : 0.9),
@@ -3722,17 +3809,28 @@ export class CityWorld {
     };
   }
 
+  private wayIn = new Map<string, number>();
+  /** Where the wall is at somebody's front door, by feeling for it. */
+  private sill(key: string, x: number, z: number): number {
+    let at = z - 0.3;
+    for (let q = z + 1.2; q > z - 2.4; q -= 0.1) if (this.solids.blocked(x, q, 0.4, 0.05, 1.6, 0.4)) { at = q + 0.1; break; }
+    this.wayIn.set(key, at);
+    return at;
+  }
+  private doorLook(kind: string): { colour: string; glow: string } {
+    return ({ pub: { colour: '#361c12', glow: '#ffae52' }, restaurant: { colour: '#452418', glow: '#ffd18c' }, fastfood: { colour: '#7c1d18', glow: '#ffe48c' }, store: { colour: '#14532d', glow: '#e0fff2' }, clinic: { colour: '#1e3a5f', glow: '#d8f3ff' }, hotel: { colour: '#2a1d3a', glow: '#ffdf9e' }, police: { colour: '#172554', glow: '#bfe0ff' } } as Record<string, { colour: string; glow: string }>)[kind] ?? { colour: '#3a2a20', glow: '#ffd9a0' };
+  }
   /** Smooth walk-in clip: walk to the door, fade, appear inside and walk in. */
   public beginEnter(venueId: string): void {
     const info = this.venueInfo.get(venueId);
     if (!info || this.cine || this.isDriving) return;
     const cx = info.cx;
+    const look = this.doorLook(info.kind);
     this.startCine({
-      walkTo: new THREE.Vector3(cx, 0.32, 29.2),
-      camPos: new THREE.Vector3(cx - 3.5, 2.7, 21.0),
-      camLook: new THREE.Vector3(cx, 3.0, 30),
+      walkTo: new THREE.Vector3(cx, 0.32, 28.7),
+      door: { big: true, x: cx, y: 0.32, z: 29.5, yaw: Math.PI, ...look, after: () => this.inside(look.colour, '#ffffff') },
       postDir: new THREE.Vector3(0, 0, 1),
-      title: info.name,
+      title: '',
       mid: () => {
         this.activateInterior(venueId);
         this.interiorVenueId = venueId;
@@ -3747,8 +3845,8 @@ export class CityWorld {
     const info = venueId ? this.venueInfo.get(venueId) : null;
     if (!d || !info || this.cine) return;
     this.startCine({
-      walkTo: new THREE.Vector3(d.exitPos.x, 0.02, d.exitPos.z - 0.3),
-      camPos: null as unknown as THREE.Vector3,
+      walkTo: new THREE.Vector3(d.exitPos.x, 0.02, d.exitPos.z + (d.hard ? -0.3 : 0.25)),
+      door: d.hard ? undefined : { big: true, x: d.exitPos.x, y: 0, z: d.exitPos.z - 0.42, yaw: 0, ...this.doorLook(info.kind), after: () => info.outPos ? { x: info.outPos.x, y: 0.32, z: this.wayIn.get(venueId!) ?? info.outPos.z - 1.6, yaw: 0, ...this.doorLook(info.kind) } : { big: true, x: info.cx, y: 0.32, z: 29.5, yaw: Math.PI, ...this.doorLook(info.kind) } },
       postDir: new THREE.Vector3(0, 0, info.outPos ? 1 : -1),
       title: '',
       mid: () => {
@@ -3763,11 +3861,10 @@ export class CityWorld {
     if (this.cine || this.isDriving) return;
     if (!this.venueInfo.has(key)) this.venueInfo.set(key, { kind, name, accent, cx: doorX, outPos: new THREE.Vector3(doorX, 0.32, doorZ + 1.6) });
     this.startCine({
-      walkTo: new THREE.Vector3(doorX, 0.32, doorZ),
-      camPos: new THREE.Vector3(doorX - 2.6, 2.2, doorZ + 5.4),
-      camLook: new THREE.Vector3(doorX, 1.8, doorZ - 0.8),
+      walkTo: new THREE.Vector3(doorX, 0.32, doorZ + 0.75),
+      door: { x: doorX, y: 0.32, z: this.sill(key, doorX, doorZ), yaw: 0, ...this.doorLook(kind), after: () => this.inside(this.doorLook(kind).colour, '#ffffff') },
       postDir: new THREE.Vector3(0, 0, 1),
-      title: name,
+      title: '',
       mid: () => {
         this.activateInterior(key);
         this.interiorVenueId = key;
@@ -3784,11 +3881,10 @@ export class CityWorld {
       this.venueInfo.set(key, { kind: 'home', name, accent: '#f5b942', cx: doorX, outPos: new THREE.Vector3(doorX, 0.32, doorZ + 2.6), level, tier });
     }
     this.startCine({
-      walkTo: new THREE.Vector3(doorX, 0.32, doorZ),
-      camPos: new THREE.Vector3(doorX - 3.5, 2.7, doorZ + 8.2),
-      camLook: new THREE.Vector3(doorX, 3.0, doorZ - 0.8),
+      walkTo: new THREE.Vector3(doorX, 0.32, doorZ + 0.75),
+      door: { x: doorX, y: 0.32, z: this.sill(key, doorX, doorZ), yaw: 0, ...this.doorLook('home'), after: () => this.inside(this.doorLook('home').colour, '#ffffff') },
       postDir: new THREE.Vector3(0, 0, 1),
-      title: name,
+      title: '',
       mid: () => {
         this.activateInterior(key);
         this.interiorVenueId = key;
@@ -3851,6 +3947,7 @@ export class CityWorld {
     });
     this.jail.on = (n, a) => this.onJail(n, a);
     this.jail.onHurt = (dmg, by) => this.crime.onHurt(dmg, by);
+    this.jail.onFloor = (move, yaw) => this.flatten(move, yaw);
   }
   private toCell(max: boolean): void {
     if (!this.venueInfo.has('greywater')) this.venueInfo.set('greywater', { kind: 'prison', name: 'Greywater Prison', accent: '#d8c777', cx: 0 });
@@ -3960,6 +4057,7 @@ export class CityWorld {
     if (!c) return;
     c.t += dt;
     const player = this.playerPos;
+    if (c.door) return this.throughDoor(dt, c);
     if (c.phase === 0) {
       if (c.walkTo) {
         const dx = c.walkTo.x - player.x;
@@ -3977,6 +4075,7 @@ export class CityWorld {
           playSfx('door');
         }
       }
+      if (this.sprawl) this.sprawlFrame(dt, false); // still going down
       this.playerGroup.position.copy(player);
       this.playerGroup.rotation.y = this.playerYaw;
       this.playerGroup.visible = true;
@@ -3989,6 +4088,7 @@ export class CityWorld {
       const fadeStart = c.dur0 - 0.8;
       this.onFade?.(Math.max(0, Math.min(1, (c.t - fadeStart) / 0.8)), c.title);
       if (c.t >= c.dur0) {
+        this.sprawl = null;
         c.mid();
         c.phase = 1;
         c.t = 0;
@@ -4017,6 +4117,41 @@ export class CityWorld {
         c.then?.();
       }
     }
+  }
+
+  /** Through a real door: up to it, a hand out, in, and it swings shut behind you. Nothing else stops for it. */
+  private throughDoor(dt: number, c: NonNullable<CityWorld['cine']>): void {
+    const p = this.playerPos, d = c.door!, rush = this.rushing, me = this.me;
+    const walk = (dx: number, dz: number, v: number): void => { p.x += dx * v * dt; p.z += dz * v * dt; this.playerYaw += Math.atan2(Math.sin(Math.atan2(dx, dz) - this.playerYaw), Math.cos(Math.atan2(dx, dz) - this.playerYaw)) * this.ease(0.3); this.animateWalk(rush ? 12.5 : 8.5); };
+    unwind(me);
+    if (c.phase === 0) {
+      const w = c.walkTo!, dx = w.x - p.x, dz = w.z - p.z, l = Math.hypot(dx, dz), v = rush ? 8.6 : 4.4;
+      if (!this.leaf.root.visible) this.leaf.at(d.x, d.y, d.z, d.yaw, d.colour, d.glow, false, d.big);
+      if (l < (rush ? 3 : 1.7) && !c.doorPlayed) { c.doorPlayed = true; this.leaf.want = 1.45; this.leaf.speed = rush ? 8 : 3.6; playSfx('door'); if (rush) this.addShake(0.05); }
+      if (l > 0.12 && c.t < 3 && !c.stepped) { walk(dx / l, dz / l, Math.min(v, l / dt)); }
+      else { c.stepped += dt; walk(-Math.sin(d.yaw), -Math.cos(d.yaw), v * 0.55); }
+      if (c.doorPlayed) { // a hand out, or a shoulder
+        const k = Math.min(1, this.leaf.angle / 0.5) * (1 - Math.min(1, c.stepped * 4)), a = this.playerRA, e = a.userData.lower as THREE.Object3D | undefined;
+        a.rotation.x += (-1.35 - a.rotation.x) * k; a.rotation.z += (-0.2 - a.rotation.z) * k; if (e) e.rotation.x += (-0.25 - e.rotation.x) * k;
+        if (rush && this.playerBody) { this.playerBody.rotation.y = 0.5 * k; this.playerBody.rotation.x = 0.2 * k; }
+      }
+      const out = rush ? 0.16 : 0.26;
+      this.onFade?.(Math.min(1, c.stepped / out), '');
+      if (c.stepped >= out) { c.mid(); c.phase = 1; c.t = 0; if (c.postDir) this.playerYaw = Math.atan2(c.postDir.x, c.postDir.z); if (d.after) { const q = d.after(); if (q) { this.leaf.at(q.x, q.y, q.z, q.yaw, q.colour, q.glow, true, q.big); this.leaf.want = 0; this.leaf.speed = rush ? 5 : 2.6; } else this.leaf.hide(); } }
+    } else {
+      const dur = rush ? 0.3 : 0.48;
+      if (c.postDir) { const wb = this.walkBounds(), v = rush ? 7 : 3.4, nx = Math.max(wb.minX, Math.min(wb.maxX, p.x + c.postDir.x * v * dt)), nz = Math.max(wb.minZ, Math.min(wb.maxZ, p.z + c.postDir.z * v * dt)); if (!this.collidesAt(nx, p.y, nz)) { p.x = nx; p.z = nz; } this.animateWalk(rush ? 12.5 : 8.5); }
+      this.onFade?.(Math.max(0, 1 - c.t / 0.3), '');
+      if (c.t >= dur) { this.cine = null; this.onFade?.(0, ''); c.then?.(); }
+    }
+    this.playerGroup.position.copy(p); this.playerGroup.rotation.set(0, this.playerYaw, 0, 'YXZ'); this.playerGroup.visible = true;
+    this.thirdPersonCam(c.phase === 1 && c.t < 0.05 ? 1 : 0.16);
+  }
+  /** The doorway as you see it from inside this room. */
+  private inside(colour: string, glow: string): Leafing | null {
+    const d = this.interiorId ? this.interiors.get(this.interiorId) : null;
+    if (!d || d.hard) return null;
+    return { big: true, x: d.exitPos.x, y: 0, z: d.exitPos.z - 0.42, yaw: 0, colour, glow };
   }
 
   /** Natural gait: hip/shoulder swing plus knee and elbow bend. swing is -0.55..0.55 radians. */
@@ -4914,7 +5049,15 @@ export class CityWorld {
     });
   }
 
+  /** Whoever is nearest, whatever else is close by. */
+  public talkPrompt(): WorldPrompt | null {
+    const p = this.getNearestPrompt();
+    if (p && (['talk', 'shady', 'port_talk', 'far_talk'].includes(p.id) || (p.id === 'jail' && p.target !== 'skip' && p.target !== 'slip'))) return p;
+    if (this.sprawl || this.boarding.on || this.scenes?.busy || this.cine || this.intro || this.stage || this.interiorId || this.isDriving) return null;
+    return this.crime.passer(3.4) ? { id: 'talk', label: '', target: 'ped' } : null;
+  }
   public getNearestPrompt(): WorldPrompt | null {
+    if (this.sprawl || (this.boarding.on && !this.boarding.early)) return null;
     if (this.scenes?.busy) return this.scenes.lying ? null : { id: 'skip', label: 'Press E — Skip ahead' };
     if (this.cine || this.intro || this.stage) return null;
     if (this.interiorId) return this.interiorPrompt();
@@ -4994,6 +5137,103 @@ export class CityWorld {
     return null;
   }
 
+  // ---------- In and out of cars, and off your feet ----------
+  private boarding!: Boarding;
+  private leaf!: Leaf;
+  private ignite = 0;
+  /** Running, as opposed to being sat in. */
+  public get engineOn(): boolean { return this.isDriving && this.ignite <= 0 && !this.carWrecked; }
+  /** Somebody is after you, or you are in that much of a hurry anyway. */
+  private get rushing(): boolean { return this.crime.wanted.stars > 0 || this.crime.pressed || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'); }
+  public onSeat: (v: { own: boolean; name: string }) => void = () => {};
+  /** The interact key at a car: walk round, open it, get in. Or get out. The street carries on. */
+  public useCar(): void {
+    if (this.boarding.on) { if (this.boarding.early) this.boarding.drop(); return; }
+    if (this.sprawl || this.port.mode !== 'ashore' || this.air.flying) return;
+    if (this.isDriving) return this.climbOut();
+    this.loose.letFall(this.me);
+    const reach = this.carInReach();
+    if (!reach) return;
+    const v = this.claim(reach.kind);
+    if (!v) return;
+    const full = reach.kind === 'moving' || reach.kind === 'core', hot = !v.own && !full && !v.started, rush = this.rushing;
+    if (full) (v.group.userData.car as CarRig).driver.visible = true;
+    this.boarding.enter({ group: v.group, pos: v.pos, get yaw() { return v.yaw; } }, v.ride.kind, {
+      rush, smash: reach.kind === 'parked',
+      pull: full ? (x, z) => { (v.group.userData.car as CarRig).driver.visible = false; this.crime.ejectDriver(x, z, v.yaw + Math.PI / 2 + 0.25); this.addShake(0.05); } : undefined,
+      done: () => {
+        this.sitDown();
+        const c = crankSecs(v.hp, hot, rush); this.ignite = full ? 0.12 : c.secs; v.started = true;
+        if (!full) crank(v.ride.kind, c.fails, hot, c.secs); else crank(v.ride.kind, 0, false, 0.3);
+        this.onSeat({ own: v.own, name: v.name });
+      },
+    });
+  }
+  private climbOut(): void {
+    const v = this.cur, fast = Math.abs(this.heroCarSpeed), yaw = this.heroCarYaw, c = Math.cos(yaw), s = Math.sin(yaw), k = CAR_SCALE;
+    const free = (lx: number, lz: number): boolean => { const x = v.pos.x + (c * lx + s * lz) * k, z = v.pos.z + (-s * lx + c * lz) * k; return !this.collidesAt(x, v.pos.y, z) && this.solids.floorAt(x, z, v.pos.y) !== null && !this.street.carContact(x, z, 0.3); };
+    if (fast > 8.5 && free(2.3, -0.4)) { // out of a moving car
+      this.isDriving = false; v.yaw = yaw; v.roll = this.heroCarSpeed; this.heroCarSpeed = 0; (v.group.userData.car as CarRig).driver.visible = false;
+      this.playerPos.set(v.pos.x + c * 2.2, v.pos.y, v.pos.z - s * 2.2); this.playerYaw = yaw; this.playerGroup.visible = true;
+      playSfx('car_open');
+      this.floorMe(Math.random() < 0.5 ? 'car' : 'trip', yaw + 0.35, Math.min(13, fast * 0.55), 0.5);
+      this.crime.onHurt(Math.min(34, (fast - 6) * 1.5), 'the road');
+      return;
+    }
+    if (!free(1.6, -0.5) || !free(1.3, 0.1)) { this.toggleDriveCar(); playSfx('car_shut'); return; }
+    v.yaw = yaw; v.hp = v.own ? v.hp : this.carHealthPct;
+    this.isDriving = false; this.heroCarSpeed = 0; this.playerGroup.visible = true; this.playerYaw = yaw;
+    (v.group.userData.car as CarRig).driver.visible = false; (v.group.userData.car as CarRig).brakes.visible = false;
+    if (this.ignite <= 0) engineOff();
+    this.ignite = 0;
+    this.playerPos.copy(v.pos);
+    this.boarding.leave({ group: v.group, pos: v.pos, yaw }, v.ride.kind, { rush: this.rushing, done: () => { this.playerPos.y = this.standY(this.playerPos.x, this.playerPos.z, v.pos.y); this.playerVelY = 0; } });
+  }
+  private boardFrame(dt: number): void {
+    if (this.scenes.busy || this.jailed) { this.boarding.drop(); return; }
+    if (this.boarding.early && this.boarding.stage === 'walk' && ['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((q) => this.keys.has(q)) && !this.boardKeys) { this.boarding.drop(); return; } // changed your mind
+    if (!['KeyW', 'KeyA', 'KeyS', 'KeyD'].some((q) => this.keys.has(q))) this.boardKeys = false;
+    const yaw = this.boarding.step(dt, this.simTime);
+    if (yaw === null) return;
+    this.playerYaw += Math.atan2(Math.sin(yaw - this.playerYaw), Math.cos(yaw - this.playerYaw)) * this.ease(0.3);
+    this.playerGroup.position.copy(this.playerPos); this.playerGroup.rotation.set(0, this.playerYaw, 0, 'YXZ'); this.playerGroup.visible = !this.hideMe;
+    const y = this.playerPos.y; this.playerPos.y = Math.max(y, this.cur.pos.y); this.thirdPersonCam(0.14); this.playerPos.y = y;
+  }
+  private boardKeys = false;
+
+  /** You, on the floor: how long so far, how long you stay there, and how far up again. */
+  private sprawl: { t: number; stay: number; up: number; vx: number; vz: number; hit: boolean } | null = null;
+  public get floored(): boolean { return !!this.sprawl; }
+  private get me(): Human { return { group: this.playerGroup, leftArm: this.playerLA, rightArm: this.playerRA, leftLeg: this.playerLL, rightLeg: this.playerRL, body: this.playerBody, head: this.playerHead }; }
+  private floorMe(kind: Fall, yaw: number, speed: number, stay = 0.7): void { fell(this.me, kind); this.drops(yaw, speed, stay); }
+  private drops(yaw: number, speed: number, stay: number): void { this.boarding.drop(); this.loose.letFall(this.me); this.sprawl = { t: 0, stay, up: 0, vx: Math.sin(yaw) * speed, vz: Math.cos(yaw) * speed, hit: false }; this.guns.ready = 0; }
+  /** Knocked down by this, going this way. */
+  private flatten(move: Move | 'car', yaw: number, stay = 0.7): void {
+    if (this.sprawl || this.isDriving || this.swimming || this.scenes.busy || this.cine || !this.playerGroup.visible) return;
+    choose(this.me, move, yaw, this.playerYaw, this.playerPos.x, this.playerPos.z, (x, z) => !this.collidesAt(x, this.playerPos.y, z));
+    this.drops(yaw, move === 'car' ? 5 : 1.6, stay);
+  }
+  private sprawlFrame(dt: number, cam = true): void {
+    const q = this.sprawl!, p = this.playerPos, me = this.me, kind = this.playerGroup.userData.fell as { kind: Fall };
+    unwind(me);
+    q.t += dt;
+    if (!q.hit && q.t > 0.5) { q.hit = true; playSfx('thud'); this.addShake(0.1); }
+    const nx = p.x + q.vx * dt, nz = p.z + q.vz * dt, hold = Math.pow(0.16, dt);
+    if (!this.collidesAt(nx, p.y, p.z)) p.x = nx; else q.vx = 0;
+    if (!this.collidesAt(p.x, p.y, nz)) p.z = nz; else q.vz = 0;
+    q.vx *= hold; q.vz *= hold;
+    const over = q.t > fallSec(kind.kind) + q.stay;
+    if (over && !this.cine) {
+      if (!q.up) { const at = restAt(me, p.x, p.z, this.playerYaw); if (!this.collidesAt(at.x, p.y, at.z)) { p.x = at.x; p.z = at.z; } }
+      q.up += dt / (this.rushing ? 0.95 : 1.4);
+      if (q.up >= 1) { this.sprawl = null; unwind(me); if (this.playerBody) this.playerBody.position.set(0, 0, 0); }
+    }
+    if (this.sprawl) { if (q.up) getUp(me, q.up); else fall(me, q.t, 1); }
+    this.settle(dt, false);
+    this.playerGroup.position.copy(p); this.playerGroup.rotation.set(0, this.playerYaw, 0, 'YXZ');
+    if (cam) { this.playerGroup.visible = !this.hideMe; this.thirdPersonCam(0.12); }
+  }
+
   public toggleDriveCar(): boolean {
     if (this.port.mode !== 'ashore' || this.air.flying) return false;
     if (this.isDriving) {
@@ -5016,7 +5256,24 @@ export class CityWorld {
     }
     const reach = this.carInReach();
     if (!reach) return false;
-    const p = this.playerPos;
+    const v = this.claim(reach.kind);
+    if (!v) return false;
+    if (reach.kind === 'moving' || reach.kind === 'core') this.crime.ejectDriver(v.pos.x - Math.cos(v.yaw) * 1.9, v.pos.z + Math.sin(v.yaw) * 1.9);
+    this.sitDown();
+    this.ignite = 0;
+    return true;
+  }
+  private sitDown(): void {
+    this.isDriving = true;
+    this.chaseYaw = this.heroCarYaw;
+    this.lookRound = this.steerNow = this.skid = 0;
+    this.kerbY = this.heroCarPos.y;
+    this.playerGroup.visible = false;
+    this.camYaw = this.heroCarYaw + Math.PI;
+  }
+  /** Settles which car you mean, and makes it the one you are using. */
+  private claim(kind: NonNullable<ReturnType<CityWorld['carInReach']>>['kind']): Vehicle | null {
+    const reach = { kind }, p = this.playerPos;
     if (reach.kind === 'own') this.useVehicle(this.ownCar);
     else if (reach.kind === 'taken') this.useVehicle(this.taken!);
     else if (reach.kind === 'left') { const v = this.leftNear()!; this.setTaken(v); this.useVehicle(v); }
@@ -5036,20 +5293,12 @@ export class CityWorld {
           c.posX = c.dir > 0 ? c.minX : c.maxX;
         }
       }
-      if (!v) return false;
+      if (!v) return null;
       this.setTaken(v);
       this.useVehicle(v);
-      if (reach.kind !== 'parked') this.crime.ejectDriver(v.pos.x - Math.cos(v.yaw) * 1.9, v.pos.z + Math.sin(v.yaw) * 1.9);
       this.crime.commit(reach.kind === 'parked' ? 'theft' : 'carjack');
-      playSfx('door');
     }
-    this.isDriving = true;
-    this.chaseYaw = this.heroCarYaw;
-    this.lookRound = this.steerNow = this.skid = 0;
-    this.kerbY = this.heroCarPos.y;
-    this.playerGroup.visible = false;
-    this.camYaw = this.heroCarYaw + Math.PI;
-    return true;
+    return this.cur;
   }
 
   public getMinimapState(): MinimapState {
@@ -5254,7 +5503,12 @@ export class CityWorld {
     this.playerVelY -= 24 * dt;
     p.y += this.playerVelY * dt;
     this.grounded = p.y <= ground;
-    if (this.grounded) { p.y = ground; this.playerVelY = 0; }
+    if (this.grounded) {
+      const v = -this.playerVelY;
+      p.y = ground; this.playerVelY = 0;
+      if (v > 13.2 && !this.sprawl && !this.heist?.live) { this.floorMe(v > 17 ? 'front' : 'knees', this.playerYaw, 1.4, v > 17 ? 1.1 : 0.15); this.crime.onHurt(Math.min(60, (v - 12) * 5), 'the ground'); }
+      else if (v > 6) playSfx('step');
+    }
   }
   /** Somebody went into the sea. */
   public onSplash: ((x: number, z: number) => void) | null = null;
@@ -5315,6 +5569,8 @@ export class CityWorld {
     this.updateWeather(clampedDt);
     this.year.update(clampedDt, this.simTime, this.day, clockTime, this.weatherLevel, this.camera.position, !this.interiorId);
     this.stepLeft(clampedDt);
+    this.boarding.swing(clampedDt); this.leaf.step(clampedDt);
+    this.loose.step(clampedDt, 0.35 - this.camPitch, !this.isDriving && !this.cine && !this.guns.gun && !this.boarding.on);
     this.crashScene.setSmoke(this.heroCarPos, this.carHealthPct < 60 ? Math.min(1, (60 - this.carHealthPct) / 50) : 0);
     this.crashScene.setFirePos(this.heroCarPos);
     this.crashScene.update(clampedDt, this.simTime);
@@ -5371,9 +5627,14 @@ export class CityWorld {
         this.boatFrame(clampedDt);
       } else if (this.air.flying) {
         this.flightFrame(clampedDt);
+      } else if (this.sprawl) {
+        this.sprawlFrame(clampedDt);
+      } else if (this.boarding.on) {
+        this.boardFrame(clampedDt);
       } else if (this.isDriving) {
         // Arcade-smooth supercar driving physics!
-        const lockedDrive = this.impLocked || this.frozen || this.carWrecked ? 0 : 1;
+        const lockedDrive = this.impLocked || this.frozen || this.carWrecked || this.ignite > 0 ? 0 : 1;
+        if (this.ignite > 0) { this.ignite -= clampedDt; if (this.ignite <= 0) { this.springs.bump(0.35); this.addShake(0.03); } else if (Math.random() < 0.3) this.springs.bump(0.05); }
         const throttle = lockedDrive * (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0) - (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0);
         const steerTo = (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) - (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) + (this.impTipsy > 20 && Math.abs(this.heroCarSpeed) > 3 ? Math.sin(this.simTime * 1.9) * this.impTipsy * 0.012 : 0);
         // Hands take a moment to turn a wheel, and less of it at speed
@@ -5573,7 +5834,7 @@ export class CityWorld {
           moveF /= len;
           moveR /= len;
           const sprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && !this.winded && !this.heist.crouch;
-          const speed = (this.heist.crouch ? 0.45 : 1) * (this.swimming ? (sprinting ? 3.6 : 2.5) : sprinting ? 9.6 : 5.8) * (this.slowT > 0 ? 0.22 : 1) * (this.crime.punchAnim > 0 || this.heist.punchT > 0 || this.crime.blocking ? 0.35 : 1) * (this.guns.aiming ? 0.5 : 1) * this.load();
+          const speed = (this.heist.crouch ? 0.45 : 1) * (this.swimming ? (sprinting ? 3.6 : 2.5) : sprinting ? 9.6 : 5.8) * (this.slowT > 0 ? 0.22 : 1) * (this.crime.punchAnim > 0 || this.heist.punchT > 0 || this.crime.blocking ? 0.35 : 1) * (this.guns.aiming ? 0.5 : 1) * this.load() * this.loose.pace;
           const fwdX = -Math.sin(this.camYaw);
           const fwdZ = -Math.cos(this.camYaw);
           const rightX = Math.cos(this.camYaw);
@@ -5669,6 +5930,9 @@ export class CityWorld {
           else if (this.port.fishing) { this.playerYaw = this.camYaw + Math.PI; pose(me, 0, false); me.leftArm.rotation.x = -0.75; me.rightArm.rotation.x = -0.85; for (const a of [me.leftArm, me.rightArm]) { const l = a.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x = -0.8; } }
         }
 
+        if (this.loose.held && (this.guns.gun || this.swimming || this.scenes.busy)) this.loose.letFall(this.me);
+        this.loose.pose(this.me, clampedDt);
+        this.handsUp(clampedDt, isMoving);
         this.settle(clampedDt, isMoving);
         this.playerGroup.position.copy(this.playerPos);
         if (this.heist.crouch) this.playerGroup.position.y -= 0.3;

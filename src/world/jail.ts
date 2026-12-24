@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { playSfx } from '../systems/audio';
 import { being, swings, type Being } from '../systems/people';
 import { minds, zoneAt, type Slot, type Zone } from '../systems/prison';
-import { Blood, COMBO, FORCE, IMPACT, MOVE_SEC, fall, guard, reel, rise, strike, unwind, type Move } from './fight';
+import { Blood, COMBO, FORCE, IMPACT, MOVE_SEC, fall, guard, reel, strike, unwind, type Move, choose, getUp, restAt } from './fight';
 import { GUARD_WEAR, INMATE, WINGS } from './halls';
 import { buildHuman, fist, type Human } from './humans';
 import type { InteriorDef, InteriorNpc } from './interiors';
@@ -90,6 +90,7 @@ export class JailWorld {
   blood: Blood;
   on: (n: JailNews, a?: Agent) => void = () => {};
   onHurt: (dmg: number, by: string) => void = () => {};
+  onFloor: (move: Move, yaw: number) => void = () => {};
   private seenOut = 0;
   private nagged = '';
   private chief: Agent | null = null;
@@ -265,16 +266,25 @@ export class JailWorld {
   near(r = 2.1): Agent | null { const p = this.host.player(); let b: Agent | null = null; for (const a of this.folk) if (a.doing !== 'down' && !a.npc) { const d = Math.hypot(a.x - p.x, a.z - p.z); if (d < r && !(this.slot === 'lock' && a.kind === 'inmate' && a.z > 15)) { r = d; b = a; } } return b; }
 
   /** Swing at whoever is in front of you. Returns the way to face. */
-  punch(): number | null {
+  /** Something you threw has come down here. */
+  clobber(x: number, z: number, dmg: number, yaw: number): boolean {
+    const f = this.folk.find((a) => a.doing !== 'down' && Math.hypot(a.x - x, a.z - z) < 0.75);
+    if (!f) return false;
+    this.land(f, Math.max(1, dmg), 1.2, yaw, dmg > 15 ? 'hook' : 'cross', 'you');
+    return true;
+  }
+  swing(move: Move): void { const sec = MOVE_SEC[move]; this.cd = sec; this.mine = { move, t: 0, sec, f: null, done: false }; }
+  get kicking(): boolean { return this.mine?.move === 'kick'; }
+  punch(kick = false): number | null {
     if (this.leads || this.cd > 0) return null;
     if (this.heat === 'held') return null;
     const p = this.host.player();
-    this.combo = this.comboT > 0 ? (this.combo + 1) % COMBO.length : 0;
-    const move = COMBO[this.combo], sec = MOVE_SEC[move];
+    if (!kick) this.combo = this.comboT > 0 ? (this.combo + 1) % COMBO.length : 0;
+    const move: Move = kick ? 'kick' : COMBO[this.combo], sec = MOVE_SEC[move];
     let f: Agent | null = null, r = 2.3;
     for (const a of this.folk) if (a.doing !== 'down') { const d = Math.hypot(a.x - p.x, a.z - p.z) + (a.foe === 'you' ? -0.4 : 0) + (Math.abs(wrap(Math.atan2(a.x - p.x, a.z - p.z) - p.yaw)) > 1.5 ? 0.9 : 0); if (d < r) { r = d; f = a; } }
     this.mine = { move, t: 0, sec, f, done: false };
-    this.comboT = sec + 0.8; this.cd = sec * 0.86 + (move === 'hook' || move === 'upper' ? 0.3 : 0); this.lastPunch = 0;
+    this.comboT = sec + 0.8; this.cd = sec * 0.86 + (move === 'hook' || move === 'upper' || kick ? 0.3 : 0); this.lastPunch = 0;
     playSfx('whoosh');
     return f ? Math.atan2(f.x - p.x, f.z - p.z) : p.yaw;
   }
@@ -306,14 +316,14 @@ export class JailWorld {
   private egg(): void { if (this.eggCd > 0) return; this.eggCd = 4; const p = this.host.player(), l = this.inmates.filter((a) => a.doing !== 'down' && a.foe !== 'you' && Math.hypot(a.x - p.x, a.z - p.z) < 14); if (l.length) { const a = any(l); this.host.say(a.name, any(EGG)); } }
 
   private land(f: Agent, dmg: number, push: number, yaw: number, move: Move, by: Agent | 'you'): void {
-    if (f.doing === 'fight' && move !== 'hook' && move !== 'upper' && Math.random() < (f.kind === 'guard' ? 0.36 : 0.22)) { f.cover = 0.5; f.hp -= dmg * 0.2; f.atk = Math.min(f.atk, 0.3); playSfx('step'); return; }
+    if (f.doing === 'fight' && move !== 'hook' && move !== 'upper' && move !== 'kick' && Math.random() < (f.kind === 'guard' ? 0.36 : 0.22)) { f.cover = 0.5; f.hp -= dmg * 0.2; f.atk = Math.min(f.atk, 0.3); playSfx('step'); return; }
     const side = Math.random() < 0.5 ? 1 : -1;
     f.hp -= dmg; f.hurt = { move, t: 0, side }; f.vx += Math.sin(yaw) * push; f.vz += Math.cos(yaw) * push; f.atk = Math.max(f.atk, move === 'jab' ? 0.12 : 0.45);
     if (move !== 'jab') f.blow = null;
     playSfx('punch');
-    if (move !== 'jab') this.blood.spray(f.x, 1.52, f.z, yaw + side * 0.4, dmg / 40);
-    if (f.hp < f.full * 0.8) this.blood.face(f.h, f.hp <= 0 ? 3 : f.hp < f.full * 0.45 ? 2 : 1);
-    if (f.hp <= 0) { f.doing = 'down'; f.t = 0; f.up = 0; f.path = []; f.foe = null; f.blow = null; this.blood.spot(f.x + Math.sin(yaw) * 0.8, f.z + Math.cos(yaw) * 0.8, 0.015, 0.26); }
+    if (move !== 'jab' && move !== 'kick') this.blood.spray(f.x, 1.52, f.z, yaw + side * 0.4, dmg / 40);
+    if (f.hp < f.full * 0.8 && move !== 'kick') this.blood.face(f.h, f.hp <= 0 ? 3 : f.hp < f.full * 0.45 ? 2 : 1);
+    if (f.hp <= 0) { f.doing = 'down'; f.t = 0; f.up = 0; f.vx *= 0.35; f.vz *= 0.35; { const o = this.host.def.origin; choose(f.h, move, yaw, f.yaw, f.x, f.z, (x, z) => !this.host.def.solids.blocked(o.x + x, o.z + z, 0.28, 0.3, 1.2, 0.4)); } f.path = []; f.foe = null; f.blow = null; this.blood.spot(f.x + Math.sin(yaw) * 0.8, f.z + Math.cos(yaw) * 0.8, 0.015, 0.26); }
     if (by === 'you') {
       this.egg();
       if (f.kind === 'guard') { this.on('hitGuard', f); if (f.hp <= 0) this.on('beatGuard', f); this.hunt(); if (f.hp > 0) this.provoke(f); }
@@ -422,9 +432,10 @@ export class JailWorld {
     let speed = 0;
     unwind(h);
     if (a.doing === 'down') {
-      if (a.up > 0 || a.t > (a.kind === 'guard' ? 14 : 18)) { a.up += dt / 1.5; g.rotation.x = rise(h, a.up); if (a.up >= 1) { a.up = 0; a.hp = a.full * 0.6; a.doing = 'idle'; g.rotation.x = 0; if (a.kind === 'guard') this.patrol(a); else { const [x, z, f, act] = DAYS[this.slot][this.inmates.indexOf(a) % 9]; this.go(a, x, z, act, f); } } }
-      else g.rotation.x = fall(h, a.t, a.full);
-      g.position.set(a.x, 0.17 * Math.min(1, a.up ? 1 - a.up : a.t * 2), a.z);
+      g.rotation.x = 0;
+      if (a.up > 0 || a.t > (a.kind === 'guard' ? 14 : 18)) { if (!a.up) { const q = restAt(h, a.x, a.z, a.yaw); a.x = q.x; a.z = q.z; } a.up += dt / 1.9; getUp(h, a.up); if (a.up >= 1) { a.up = 0; a.hp = a.full * 0.6; a.doing = 'idle'; g.rotation.x = 0; if (a.kind === 'guard') this.patrol(a); else { const [x, z, f, act] = DAYS[this.slot][this.inmates.indexOf(a) % 9]; this.go(a, x, z, act, f); } } }
+      else fall(h, a.t, a.full);
+      g.position.set(a.x, 0, a.z);
       return;
     }
     const led = this.lead?.by === a;
@@ -455,7 +466,7 @@ export class JailWorld {
             b.done = true;
             const q = FORCE[b.move];
             if (d < q.reach) {
-              if (f === 'you') { const full = q.dmg * (a.kind === 'guard' ? 0.62 : 0.5); playSfx('punch'); this.myHurt = { move: p.blocking ? 'jab' : b.move, t: 0, side: Math.random() < 0.5 ? 1 : -1 }; if (!p.blocking && b.move !== 'jab') this.blood.spray(p.x, 1.5, p.z, a.yaw, 0.2); this.onHurt(p.blocking ? full * 0.2 : full, a.name); }
+              if (f === 'you') { const full = q.dmg * (a.kind === 'guard' ? 0.62 : 0.5); playSfx('punch'); this.myHurt = { move: p.blocking ? 'jab' : b.move, t: 0, side: Math.random() < 0.5 ? 1 : -1 }; if (!p.blocking && b.move !== 'jab') this.blood.spray(p.x, 1.5, p.z, a.yaw, 0.2); this.onHurt(p.blocking ? full * 0.2 : full, a.name); if (!p.blocking && b.move !== 'jab' && Math.random() < (b.move === 'cross' ? 0.06 : 0.24)) this.onFloor(b.move, a.yaw); }
               else this.land(f as Agent, q.dmg * 0.8, q.push, a.yaw, b.move, a);
             }
           }
