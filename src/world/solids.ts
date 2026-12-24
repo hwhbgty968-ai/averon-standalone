@@ -79,6 +79,20 @@ export class Solids {
     return this.grid.get(this.key(Math.floor(x / CELL), Math.floor(z / CELL))) ?? [];
   }
 
+  /** Every solid thing within r of a point, for anything that has to bounce off it. */
+  around(x: number, z: number, r: number, out: Solid[]): void {
+    const i0 = Math.floor((x - r) / CELL), i1 = Math.floor((x + r) / CELL), j0 = Math.floor((z - r) / CELL), j1 = Math.floor((z + r) / CELL);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      const l = this.grid.get(this.key(i, j));
+      if (l) for (const q of l) if (q.y1 > -900 && Solids.inside(q, x, z, r) && (i1 + j1 === i0 + j0 || !out.includes(q))) out.push(q);
+    }
+  }
+  /** Open ground here, whatever has been built on it. Null is water. */
+  base(x: number, z: number): number | null {
+    if (z > SHORE_Z) { const h = this.hill(x, z); return h !== null && h > -0.75 ? h : null; }
+    return z < this.landZ && this.land ? this.land(x, z) : EARTH;
+  }
+
   private static inside(q: Solid, x: number, z: number, pad: number): boolean {
     const dx = x - q.x, dz = z - q.z;
     if (q.round) return (dx / (q.hw + pad)) ** 2 + (dz / (q.hd + pad)) ** 2 < 1;

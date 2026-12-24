@@ -5,7 +5,7 @@ export type Sfx =
   | 'whoosh'
   | 'screech' | 'splash' | 'reel' | 'gull' | 'foghorn'
   | 'shot'
-  | 'shot_quiet'
+  | 'shot_quiet' | 'whiz' | 'belt' | 'scrape' | 'gasp' | 'cloth'
   | 'shotgun'
   | 'reload' | 'rifle' | 'case' | 'mag_out' | 'rack'
   | 'gavel'
@@ -17,6 +17,7 @@ export type Sfx =
 
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
+let to: AudioNode | null = null;
 let volume = 0.8;
 
 export function setVolume(v: number): void {
@@ -53,7 +54,7 @@ function getCtx(): AudioContext | null {
   }
 }
 
-const out = (): AudioNode => master as GainNode;
+const out = (): AudioNode => to ?? (master as GainNode);
 
 /** Call from any user gesture. Starts the audio engine and the city ambience. */
 export function unlockAudio(): void {
@@ -127,10 +128,53 @@ function noise(c: AudioContext, start: number, dur: number, vol: number, lp: num
   src.start(c.currentTime + start);
 }
 
+/** Where a sound goes, if it is not right in front of you. */
+function from(c: AudioContext, vol: number, pan: number, lp = 0): AudioNode {
+  const g = c.createGain(); g.gain.value = vol;
+  let node: AudioNode = g;
+  if (lp) { const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; node = node.connect(f); }
+  if (pan && c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan)); node = node.connect(p); }
+  node.connect(out());
+  return g;
+}
+/** Runs some sounds as if they came from `far` metres away on that side. */
+function placed(far: number, pan: number, f: (c: AudioContext) => void): void {
+  const c = getCtx(); if (!c) return;
+  to = from(c, 1 / (1 + (far / 9) ** 2), pan, far > 12 ? Math.max(700, 9000 - far * 130) : 0);
+  try { f(c); } finally { to = null; }
+}
+/** The same sounds, but from over there. */
+export function playAt(name: Sfx, far: number, pan = 0): void { placed(far, pan, () => playSfx(name)); }
+/** Somebody meeting something, this hard (0 to 1). */
+export function thump(k: number, on: 'hard' | 'soft' | 'metal' | 'water', far = 0, pan = 0): void {
+  placed(far, pan, (c) => {
+    if (on === 'water') { noise(c, 0, 0.35, 0.3 * k, 1400, 250); return; }
+    tone(c, 92 - 26 * k, 0, 0.13 + 0.08 * k, 'sine', 0.05 + 0.42 * k, 38); // the weight
+    noise(c, 0, 0.05 + 0.05 * k, 0.1 + 0.32 * k, on === 'soft' ? 320 : 850); // the cloth and the ground
+    if (on === 'metal') { tone(c, 148, 0.004, 0.2, 'triangle', 0.24 * k, 70); noise(c, 0.006, 0.17, 0.3 * k, 2400, 300); if (k > 0.7) noise(c, 0.02, 0.4, 0.18 * k, 7500, 2600); }
+    else if (on === 'hard' && k > 0.45) noise(c, 0.015, 0.16, 0.06 * k, 3200, 900); // and the slide
+  });
+}
+
 export function playSfx(name: Sfx): void {
   const c = getCtx();
   if (!c) return;
   switch (name) {
+    case 'whiz': // past your ear
+      noise(c, 0, 0.09, 0.5, 9000, 3800); tone(c, 3100, 0, 0.16, 'sine', 0.05, 900);
+      break;
+    case 'belt':
+      noise(c, 0, 0.16, 0.05, 3000, 900); noise(c, 0.2, 0.03, 0.3, 6000, 1800); tone(c, 1900, 0.2, 0.03, 'square', 0.05);
+      break;
+    case 'scrape':
+      noise(c, 0, 0.42, 0.24, 5200, 1500); tone(c, 420, 0, 0.3, 'sawtooth', 0.02, 250);
+      break;
+    case 'gasp':
+      noise(c, 0, 0.3, 0.1, 2300, 700); noise(c, 0.38, 0.5, 0.05, 1200, 300);
+      break;
+    case 'cloth':
+      noise(c, 0, 0.13, 0.07, 1500, 400);
+      break;
     case 'buy':
       tone(c, 880, 0, 0.14, 'sine', 0.3);
       tone(c, 1320, 0.1, 0.24, 'sine', 0.26);
@@ -549,4 +593,17 @@ export function setRainSound(level: number): void {
     src.start();
   }
   rainGain.gain.linearRampToValueAtTime(Math.max(0, Math.min(1, level)) * 0.4, c.currentTime + 1.5);
+}
+
+/** One footstep: what it lands on, and how hard. */
+export function stepOn(on: 'stone' | 'wet' | 'grass' | 'wood' | 'floor', k: number): void {
+  const c = getCtx();
+  if (!c) return;
+  const v = 0.35 + k * 0.65, r = 0.92 + Math.random() * 0.16;
+  if (on === 'grass') { noise(c, 0, 0.12, 0.06 * v, 2100 * r, 700); noise(c, 0.03, 0.09, 0.035 * v, 900 * r, 200); return; }
+  if (on === 'wood') { tone(c, 128 * r, 0, 0.09, 'sine', 0.11 * v, 80); noise(c, 0, 0.04, 0.05 * v, 1300 * r, 240); return; }
+  tone(c, 92 * r, 0, 0.055, 'sine', 0.085 * v, 58);
+  noise(c, 0, 0.035, (on === 'floor' ? 0.035 : 0.055) * v, 2700 * r, on === 'floor' ? 500 : 900);
+  noise(c, 0.045, 0.05, 0.026 * v, 3600 * r, 1300); // the ball of the foot, after the heel
+  if (on === 'wet') noise(c, 0.02, 0.13, 0.05 * v, 5200 * r, 1900);
 }

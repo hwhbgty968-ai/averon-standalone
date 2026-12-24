@@ -191,7 +191,16 @@ export function landed(h: Human): { x: number; z: number } {
  * k 0 to 1. `moved` is set once whoever owns the figure has moved it to where the hips are.
  */
 export function getUp(h: Human, k: number): void {
-  const q = h.group.userData.fell as { kind: Fall; flip: boolean } | undefined, rest = q ? landed(h) : { x: 0, z: 0 };
+  const q = h.group.userData.fell as { kind: Fall; flip: boolean } | undefined;
+  if (!q) { upFrom(h, k, null); return; }
+  if (k < 0.5) { const at = landed(h); lay(h, q.kind, q.flip, 99, 1); const r = restPose(h); r.p.x -= at.x; r.p.z -= at.z; upFrom(h, k, r); } else upFrom(h, k, null);
+  if (k >= 1) delete h.group.userData.fell;
+}
+/** The shape somebody is lying in, to get up from. */
+export interface Lying { p: THREE.Vector3; q: THREE.Quaternion[] }
+export function restPose(h: Human): Lying { return { p: h.body?.position.clone() ?? new THREE.Vector3(), q: bones(h).map((b) => b?.quaternion.clone() ?? new THREE.Quaternion()) }; }
+/** Up off the ground from whatever shape they are in, with the figure standing where their hips are. */
+export function upFrom(h: Human, k: number, from: Lying | null): void {
   unwind(h);
   const kneel = ease(k / 0.5), stand = ease((k - 0.42) / 0.58), a = 1 - stand;
   // One knee down, one foot flat, a hand pushing on it
@@ -199,15 +208,20 @@ export function getUp(h: Human, k: number): void {
   arm(h.leftArm, -0.95 * a, 0.1 * a, -0.65 * a, 0); arm(h.rightArm, -0.35 * a, 0, -0.35 * a, 0.25 * a);
   if (h.head) h.head.rotation.x = 0.35 * a - 0.2 * Math.sin(clamp(k) * Math.PI);
   if (h.body) { h.body.rotation.x = 0.5 * a; h.body.position.set(0, -0.44 * a, -0.4 * a); }
-  if (q && kneel < 1) {
-    const held = bones(h).map((b) => b?.quaternion.clone()), at = h.body?.position.clone();
-    lay(h, q.kind, q.flip, 99, 1);
-    if (h.body) { h.body.position.x -= rest.x; h.body.position.z -= rest.z; h.body.position.lerp(at!, kneel); }
-    bones(h).forEach((b, i) => { if (b && held[i]) b.quaternion.slerp(held[i]!, i ? ease(k / 0.38) : kneel); });
+  if (from && kneel < 1) {
+    bones(h).forEach((b, i) => { if (b) { QC.copy(b.quaternion); b.quaternion.copy(from.q[i]).slerp(QC, i ? ease(k / 0.38) : kneel); } });
+    if (h.body) { PV.copy(h.body.position); h.body.position.copy(from.p).lerp(PV, kneel); }
   }
-  if (k >= 1) { delete h.group.userData.fell; unwind(h); }
+  if (k >= 1) unwind(h);
 }
 
+/** One good leg: a short step on the bad one, a dip, and a hand on it. `bad` is 1 for the left. */
+export function limp(h: Human, phase: number, bad: number, k = 1): void {
+  const l = bad > 0 ? h.leftLeg : h.rightLeg, a = bad > 0 ? h.leftArm : h.rightArm, on = Math.max(0, Math.sin(phase) * bad);
+  l.rotation.x *= 1 - 0.55 * k; bend(l, (lowOf(l)?.rotation.x ?? 0) * (1 - 0.6 * k) + 0.12 * k);
+  if (h.body) { h.body.position.y -= (0.02 + 0.07 * on) * k; h.body.rotation.z += (0.05 + 0.1 * on) * bad * k; h.body.rotation.x += 0.12 * k; }
+  arm(a, mix(a.rotation.x, -0.42, k), a.rotation.y, mix(lowOf(a)?.rotation.x ?? 0, -0.35, k), 0);
+}
 /** Getting up again: k 0 to 1. Returns the tilt. */
 export function rise(h: Human, k: number): number {
   unwind(h);
@@ -232,7 +246,7 @@ const splat = (seed: number): THREE.CanvasTexture => {
 };
 
 interface Drop { x: number; y: number; z: number; vx: number; vy: number; vz: number; t: number; floor: number }
-interface Mark { m: THREE.Mesh; t: number }
+interface Mark { m: THREE.Mesh; t: number; grow: number }
 /** Drops in the air, spots on the ground and marks on faces. All of it dries, and all of it can be turned off. */
 export class Blood {
   static on = true;
@@ -254,7 +268,7 @@ export class Blood {
     for (let i = 0; i < 46; i++) {
       const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#350303', alphaMap: tex[i % 4], transparent: true, roughness: 0.22, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }));
       m.visible = false; m.receiveShadow = true; m.renderOrder = 2;
-      this.root.add(m); this.marks.push({ m, t: 0 });
+      this.root.add(m); this.marks.push({ m, t: 0, grow: 0 });
     }
   }
   /** Everything that must stay out of depth-only passes. */
@@ -269,10 +283,17 @@ export class Blood {
       this.drops.push({ x, y: y + (Math.random() - 0.5) * 0.08, z, vx: Math.sin(a) * v, vy: 0.4 + Math.random() * 1.7, vz: Math.cos(a) * v, t: 0, floor });
     }
   }
+  /** A pool that takes its time: it is still spreading when you have stopped looking at it. */
+  pool(x: number, z: number, y: number, size: number): void {
+    if (!Blood.on) return;
+    this.spot(x, z, y, 0.12);
+    const q = this.marks[(this.at - 1) % this.marks.length];
+    q.t = 240; q.grow = 0.5 + size * 0.75; q.m.scale.set(0.12, 1, 0.12 * (0.8 + Math.random() * 0.4));
+  }
   spot(x: number, z: number, y: number, size: number): void {
     if (!Blood.on) return;
     const q = this.marks[this.at++ % this.marks.length];
-    q.t = 90; q.m.visible = true;
+    q.t = 90; q.grow = 0; q.m.visible = true;
     q.m.position.set(x, y + 0.012 + (this.at % 7) * 0.0012, z);
     q.m.rotation.y = Math.random() * 6.283;
     q.m.scale.set(size, 1, size * (0.7 + Math.random() * 0.5));
@@ -348,7 +369,7 @@ export class Blood {
       this.inst.setMatrixAt(n++, this.o.matrix);
     }
     this.inst.count = n; this.inst.instanceMatrix.needsUpdate = true;
-    for (const q of this.marks) if (q.t > 0) { q.t -= dt; const m = q.m.material as THREE.MeshStandardMaterial; m.opacity = Math.min(1, q.t / 12); m.roughness = 0.22 + Math.min(0.6, (90 - q.t) * 0.02); if (q.t <= 0) q.m.visible = false; }
+    for (const q of this.marks) if (q.t > 0) { q.t -= dt; if (q.grow) { const s = q.m.scale, k = 1 + Math.max(0, q.grow - s.x) * dt * 0.16 / Math.max(0.05, s.x); s.x *= k; s.z *= k; } const m = q.m.material as THREE.MeshStandardMaterial; m.opacity = Math.min(1, q.t / 12); m.roughness = 0.22 + Math.max(0, Math.min(0.6, (90 - q.t) * 0.02)); if (q.t <= 0) q.m.visible = false; }
     for (let i = this.faces.length - 1; i >= 0; i--) if ((this.faces[i].t -= dt) <= 0) { this.faces[i].m.children.forEach((c) => { c.visible = false; }); this.faces[i].m.userData.n = 0; this.faces.splice(i, 1); }
   }
 }

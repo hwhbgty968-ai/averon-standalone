@@ -735,6 +735,8 @@ export interface Traffic {
   /** Moving car close to a point, if any. */
   near: (x: number, z: number, r: number, carsOnly?: boolean) => { x: number; z: number; ry: number; color: string; kind: RideKind } | null;
   take: (x: number, z: number, r: number) => { x: number; z: number; ry: number; color: string; kind: RideKind; plate?: string } | null;
+  /** Every moving car close to a point: where it is, how fast it is going the way it faces, and how to make it stop dead. */
+  around: (x: number, z: number, r: number, f: (c: { x: number; z: number; ry: number; v: number; len: number; kind: 0 | 1 | 2; tall: boolean; stop: () => void }) => void) => void;
   /** Something to brake for (the player, or the car they are in). */
   obstacle: { x: number; z: number };
   /** Cars standing in the road, for drivers to go round. */
@@ -910,7 +912,7 @@ export function buildMegaCity(
   const palette = ['#8f1d1a', '#1d2b3a', '#eceff1', '#8d9196', '#123f63', '#33373d', '#0f1114', '#c9b28a', '#17483a'];
   const paints = palette.map((h) => new THREE.Color(h));
   const suv = (i: number): boolean => i % 5 === 1 || i % 5 === 3;
-  type Lane = { vertical: boolean; fixed: number; t: number; speed: number; len0: number; len1: number; v: number; x: number; z: number; ry: number; kind: 0 | 1 | 2; g: number; dir: number; line: number; /** How far it has moved over for road works, in metres. */ over: number; slow: boolean; ix: number; iz: number };
+  type Lane = { held?: number; vertical: boolean; fixed: number; t: number; speed: number; len0: number; len1: number; v: number; x: number; z: number; ry: number; kind: 0 | 1 | 2; g: number; dir: number; line: number; /** How far it has moved over for road works, in metres. */ over: number; slow: boolean; ix: number; iz: number };
   const lanes: Lane[] = [];
   let seed = 77;
   const rr = () => {
@@ -963,6 +965,7 @@ export function buildMegaCity(
       lanes[i].x = lanes[i].z = 1e6;
       return d;
     },
+    around: (x, z, r, f) => { for (let i = 0; i < COUNT; i++) { const l = lanes[i]; if (Math.abs(l.x - x) < r && Math.abs(l.z - z) < r) f({ x: l.x, z: l.z, ry: l.ry, v: Math.abs(l.speed) * l.v, len: LEN[l.kind], kind: l.kind, tall: suv(i), stop: () => { l.v = 0; l.held = 7; } }); } },
     obstacle: { x: 1e6, z: 1e6 },
     blocks: () => [],
     sites: () => [],
@@ -1024,6 +1027,7 @@ export function buildMegaCity(
           const c = l.vertical ? signal(mine, q, true, time) : signal(q, mine, false, time);
           if (c === 'red' || (c === 'amber' && stop > 8)) gap = Math.min(gap, stop);
         }
+        if (l.held) { l.held = Math.max(0, l.held - dt); gap = 0; } // they have just hit somebody
         const want = (gap > 20 ? 1 : Math.max(0, gap / 20)) * (l.slow ? 0.62 : 1);
         l.v += Math.max(-2.4 * dt, Math.min(0.42 * dt, want - l.v));
         if (gap < 0.4) l.v = 0;

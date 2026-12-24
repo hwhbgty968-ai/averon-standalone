@@ -371,6 +371,13 @@ export class Streetscape {
     }
   }
 
+  /** Parked cars and upright things near a point, for anybody about to be thrown into them. */
+  public eachSolid(x: number, z: number, r: number, car: (x: number, z: number, ry: number, suv: boolean) => void, post: (x: number, z: number, r: number, h: number) => void, bench: (x: number, z: number, ry: number) => void): void {
+    this.spotsNear(x, z, ['sedan', 'suv'], r + 3, (k, s) => car(s.x, s.z, s.ry, k === 'suv'));
+    this.spotsNear(x, z, ['palm', 'lamp'], r + 1, (k, s) => post(s.x, s.z, k === 'palm' ? 0.24 : 0.11, 5));
+    this.spotsNear(x, z, ['furn'], r + 2, (_k, s) => bench(s.x, s.z, s.ry));
+  }
+
   public parkedNear(x: number, z: number, r: number): Spot | null {
     let best: Spot | null = null;
     let bd = r;

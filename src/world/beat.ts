@@ -171,6 +171,12 @@ export class Beat {
     if (u.other) { u.other.removeFromParent(); u.other = null; }
   }
 
+  /** Every car of theirs that is out: where it is and which way round. */
+  bodywork(): { x: number; z: number; yaw: number }[] {
+    const l: { x: number; z: number; yaw: number }[] = [];
+    for (const u of this.units) { if (!u.car) continue; l.push({ x: u.x, z: u.z, yaw: u.yaw }); if (u.other) l.push({ x: u.other.position.x, z: u.other.position.z, yaw: u.other.rotation.y }); }
+    return l;
+  }
   /** Bodywork, for driving into. */
   contact(x: number, z: number): Pt | null {
     for (const u of this.units) {

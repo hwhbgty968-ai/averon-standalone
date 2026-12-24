@@ -158,6 +158,10 @@ export class Outlands {
     return { x: c.x, z: c.z, ry: c.ry, color: c.color, kind: this.kind(best) };
   }
   /** Somebody else's car, and they are not getting it back. */
+  /** Every car close to a point, for anything that might hit one. */
+  around(x: number, z: number, r: number, f: (c: { x: number; z: number; ry: number; v: number; stop: () => void }) => void): void {
+    for (const c of this.cars) if (Math.abs(c.x - x) < r && Math.abs(c.z - z) < r) f({ x: c.x, z: c.z, ry: c.ry, v: c.v, stop: () => { c.v = 0; } });
+  }
   take(x: number, z: number, r: number): { x: number; z: number; ry: number; color: string; kind: RideKind } | null {
     const out = this.near(x, z, r);
     if (!out) return null;
