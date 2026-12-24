@@ -1292,7 +1292,8 @@ export class GameStore {
     if (police) { l.health = 35; return true; }
     const bill = this.chargeUpTo(Math.round(350 * this.hospitalFactor()));
     l.health = 45;
-    this.toast('Knocked out', `You woke up at the clinic. Bill: -$${bill.toFixed(0)}.`, 'error');
+const tell = (): void => { this.toast('Knocked out', `You woke up at the clinic. Bill: -$${bill.toFixed(0)}.`, 'error'); };
+    if (typeof window === 'undefined') tell(); else window.setTimeout(tell, 5200); // when you have woken up
     this.save();
     return true;
   }

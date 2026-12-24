@@ -147,10 +147,10 @@ const RAYS = `
 
 const FINAL = `
   uniform sampler2D tScene, tDepth, tZ, tAo, tMirror, tGlow, tRays;
-  uniform vec2 uNearFar, uScenePx; uniform vec3 uRayCol; uniform float uRays, uGlow, uAoK, uMirrorK, uSharp, uTime, uNight; varying vec2 vUv;
+  uniform vec2 uNearFar, uScenePx; uniform vec3 uRayCol; uniform float uRays, uGlow, uAoK, uMirrorK, uSharp, uTime, uNight, uFaint, uThrob; varying vec2 vUv;
   float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
   void main(){
-    vec2 c = vUv - .5; float r2 = dot(c, c); vec2 off = c * r2 * .0043;
+    vec2 c = vUv - .5; float r2 = dot(c, c); vec2 off = c * r2 * (.0043 + uFaint * (.022 + .03 * uThrob));
     vec3 mid = texture2D(tScene, vUv).rgb, col = vec3(texture2D(tScene, vUv + off).r, mid.g, texture2D(tScene, vUv - off).b);
     if (uSharp > .01) {
       // Drawn smaller than the screen: bring edges back without ringing
@@ -177,6 +177,11 @@ const FINAL = `
     col *= mix(mix(vec3(.93, 1.01, 1.07), vec3(.94, .95, 1.1), uNight), mix(vec3(1.07, 1., .93), vec3(1.06, .98, 1.04), uNight), smoothstep(.02, .58, l));
     col = max(mix(vec3(dot(col, vec3(.2126, .7152, .0722))), col, 1.2), 0.); col = pow(col / .18, vec3(1.05)) * .18;
     col *= 1. - .28 * smoothstep(.22, .88, r2 * 2.1);
+    if (uFaint > .003) {
+      float g = dot(col, vec3(.2126, .7152, .0722)), k = uFaint * uFaint * (3. - 2. * uFaint);
+      col = mix(col, vec3(g) * vec3(1.03, .97, .95), k * .85);
+      col *= mix(1., 1. - smoothstep(.5 - .42 * k - .06 * uThrob, 1.35 - .5 * k, sqrt(r2) * 1.42), min(1., uFaint * 1.25)) * (1. - .4 * k);
+    }
     col += (hash(vUv * 1700. + fract(uTime)) - .5) * .011 * (.22 + sqrt(max(l, 0.)));
     gl_FragColor = vec4(max(col, 0.), 1.);
     #include <tonemapping_fragment>
@@ -199,6 +204,9 @@ export class Picture {
   mirror = true;
   glow = 0.36;
   rays = 0;
+  /** Badly hurt: colour goes first, then the edges. And the beat of a heart in it. */
+  faint = 0;
+  throb = 0;
   readonly sun = new THREE.Vector2(0.5, 0.5);
   readonly rayColor = new THREE.Color('#ffc890');
 
@@ -236,6 +244,7 @@ export class Picture {
     this.mBright = mat(BRIGHT, { tScene: s, tMirror: { value: this.none }, uPx: { value: new THREE.Vector2() } });
     this.mRays = mat(RAYS, { tScene: s, uSun: { value: this.sun }, uAspect: { value: 1.7 } });
     this.mFinal = mat(FINAL, {
+      uFaint: { value: 0 }, uThrob: { value: 0 },
       tScene: s, tDepth: d, tZ: z, tAo: { value: this.ao.texture }, tMirror: { value: this.refl.texture }, tGlow: { value: this.mips[0].texture }, tRays: { value: this.ray.texture },
       uNearFar: nf, uScenePx: { value: new THREE.Vector2() }, uRayCol: { value: this.rayColor }, uRays: { value: 0 }, uGlow: { value: 0 }, uAoK: { value: 0 }, uMirrorK: { value: 0 }, uSharp: { value: 0 }, uTime: WORLD_FX.uTime, uNight: WORLD_FX.uNight,
     }, { toneMapped: true });
@@ -290,6 +299,7 @@ export class Picture {
     }
     f.uAoK.value = this.contact ? (this.room ? 0.5 : 0.92) : 0;
     f.uMirrorK.value = this.mirror ? 1 : 0;
+    f.uFaint.value = this.faint; f.uThrob.value = this.throb;
     f.uRays.value = this.rays;
     f.uGlow.value = this.glow * 0.6;
     f.uScenePx.value.set(1 / this.w, 1 / this.h);

@@ -745,6 +745,8 @@ export interface Traffic {
   sites: () => (Site | null)[];
   /** The clock the signals run on. */
   clock: () => number;
+  /** Somebody leaning on theirs. */
+  horn: (x: number, z: number) => void;
 }
 
 /** Builds the whole outer city and returns the colliders and block rects for it. */
@@ -912,7 +914,7 @@ export function buildMegaCity(
   const palette = ['#8f1d1a', '#1d2b3a', '#eceff1', '#8d9196', '#123f63', '#33373d', '#0f1114', '#c9b28a', '#17483a'];
   const paints = palette.map((h) => new THREE.Color(h));
   const suv = (i: number): boolean => i % 5 === 1 || i % 5 === 3;
-  type Lane = { held?: number; vertical: boolean; fixed: number; t: number; speed: number; len0: number; len1: number; v: number; x: number; z: number; ry: number; kind: 0 | 1 | 2; g: number; dir: number; line: number; /** How far it has moved over for road works, in metres. */ over: number; slow: boolean; ix: number; iz: number };
+  type Lane = { held?: number; beep?: number; vertical: boolean; fixed: number; t: number; speed: number; len0: number; len1: number; v: number; x: number; z: number; ry: number; kind: 0 | 1 | 2; g: number; dir: number; line: number; /** How far it has moved over for road works, in metres. */ over: number; slow: boolean; ix: number; iz: number };
   const lanes: Lane[] = [];
   let seed = 77;
   const rr = () => {
@@ -965,11 +967,12 @@ export function buildMegaCity(
       lanes[i].x = lanes[i].z = 1e6;
       return d;
     },
-    around: (x, z, r, f) => { for (let i = 0; i < COUNT; i++) { const l = lanes[i]; if (Math.abs(l.x - x) < r && Math.abs(l.z - z) < r) f({ x: l.x, z: l.z, ry: l.ry, v: Math.abs(l.speed) * l.v, len: LEN[l.kind], kind: l.kind, tall: suv(i), stop: () => { l.v = 0; l.held = 7; } }); } },
+    around: (x, z, r, f) => { for (let i = 0; i < COUNT; i++) { const l = lanes[i]; if (Math.abs(l.x - x) < r && Math.abs(l.z - z) < r) f({ x: l.x, z: l.z, ry: l.ry, v: Math.abs(l.speed) * l.v, len: LEN[l.kind], kind: l.kind, tall: suv(i), stop: () => { l.held = 7; } }); } },
     obstacle: { x: 1e6, z: 1e6 },
     blocks: () => [],
     sites: () => [],
     clock: () => time,
+    horn: () => {},
   };
   const update = (dt: number, px: number, pz: number): void => {
     for (const v of veg) v.m.visible = Math.hypot(v.x - px, v.z - pz) < 850;
@@ -1014,10 +1017,9 @@ export function buildMegaCity(
         // Drivers brake for the car in front, for a red light, and for whatever is in their lane
         const s = l.dir;
         const o = traffic.obstacle;
-        let gap = 99;
+        let gap = l.g, you = 99;
         const ahead = ((l.vertical ? o.z : o.x) - l.t) * s;
-        if (Math.abs((l.vertical ? o.x : o.z) - l.fixed - l.over) < 2.3 && ahead > -1 && ahead < 26) gap = ahead - LEN[l.kind] / 2 - 4;
-        gap = Math.min(gap, l.g);
+        if (Math.abs((l.vertical ? o.x : o.z) - l.fixed - l.over) < 2.3 && ahead > LEN[l.kind] / 2 - 0.5 && ahead < 36) you = ahead - LEN[l.kind] / 2 - 3.4;
         const cross = l.vertical ? ZS : XS;
         const mine = l.vertical ? l.ix : l.iz;
         for (let q = 0; q < cross.length; q++) {
@@ -1027,9 +1029,12 @@ export function buildMegaCity(
           const c = l.vertical ? signal(mine, q, true, time) : signal(q, mine, false, time);
           if (c === 'red' || (c === 'amber' && stop > 8)) gap = Math.min(gap, stop);
         }
-        if (l.held) { l.held = Math.max(0, l.held - dt); gap = 0; } // they have just hit somebody
-        const want = (gap > 20 ? 1 : Math.max(0, gap / 20)) * (l.slow ? 0.62 : 1);
-        l.v += Math.max(-2.4 * dt, Math.min(0.42 * dt, want - l.v));
+        if (l.held) { l.held = Math.max(0, l.held - dt); you = 0; } // they have just hit somebody: both feet on the brake
+        const brakes = 12 / Math.abs(l.speed), stop = you < 30 ? Math.sqrt(Math.max(0, 2 * 7 * you)) / Math.abs(l.speed) : 1; // step out in front of a car and it needs room to stop, like any other
+        const want = Math.min((gap > 20 ? 1 : Math.max(0, gap / 20)) * (l.slow ? 0.62 : 1), stop);
+        l.v += Math.max((stop < gap / 20 ? -brakes : -2.4) * dt, Math.min(0.42 * dt, want - l.v));
+        l.beep = Math.max(0, (l.beep ?? 0) - dt);
+        if (stop < 0.7 && stop < l.v - 0.25 && !l.beep) { l.beep = 5; traffic.horn(l.x, l.z); }
         if (gap < 0.4) l.v = 0;
       }
       l.t += l.speed * l.v * dt;

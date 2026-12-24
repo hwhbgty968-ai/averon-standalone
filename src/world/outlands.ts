@@ -99,7 +99,7 @@ export class Outlands {
   private far: { o: THREE.Object3D; x: number; z: number; r: number; see: number }[] = [];
   private lit: THREE.BufferGeometry[] = [];
   private glow = new THREE.MeshStandardMaterial({ color: '#1a2128', roughness: 0.12, metalness: 0.4, emissive: '#ffc27a', emissiveIntensity: 0 });
-  private cars: { path: RoadPt[]; len: number; s: number; dir: 1 | -1; v: number; top: number; x: number; z: number; ry: number; color: string }[] = [];
+  private cars: { path: RoadPt[]; len: number; s: number; dir: 1 | -1; v: number; top: number; x: number; z: number; ry: number; color: string; held?: number }[] = [];
   private fleet!: CarFleet;
   private paints: THREE.Color[] = [];
   private dish!: THREE.Object3D;
@@ -160,7 +160,7 @@ export class Outlands {
   /** Somebody else's car, and they are not getting it back. */
   /** Every car close to a point, for anything that might hit one. */
   around(x: number, z: number, r: number, f: (c: { x: number; z: number; ry: number; v: number; stop: () => void }) => void): void {
-    for (const c of this.cars) if (Math.abs(c.x - x) < r && Math.abs(c.z - z) < r) f({ x: c.x, z: c.z, ry: c.ry, v: c.v, stop: () => { c.v = 0; } });
+    for (const c of this.cars) if (Math.abs(c.x - x) < r && Math.abs(c.z - z) < r) f({ x: c.x, z: c.z, ry: c.ry, v: c.v * c.top, stop: () => { c.held = 7; } });
   }
   take(x: number, z: number, r: number): { x: number; z: number; ry: number; color: string; kind: RideKind } | null {
     const out = this.near(x, z, r);
@@ -720,8 +720,9 @@ export class Outlands {
       const look = (ox: number, oz: number): void => { const ex = ox - x, ez = oz - z, f = (ex * ux + ez * uz) * c.dir, s = Math.abs(ex * uz - ez * ux); if (f > 0 && f < gap && s < 2.4) gap = f; };
       look(px, pz);
       for (const o of this.cars) if (o !== c && o.x < 1e5) look(o.x, o.z);
-      const want = gap > 30 ? 1 : Math.max(0, (gap - 7) / 23);
-      c.v += Math.max(-1.6 * dt, Math.min(0.4 * dt, want - c.v));
+      if (c.held) c.held = Math.max(0, c.held - dt);
+      const want = c.held ? 0 : gap > 30 ? 1 : Math.max(0, (gap - 7) / 23);
+      c.v += Math.max((-13 / c.top) * dt,  Math.min(0.4 * dt, want - c.v));
       c.s += (c.dir * c.top * c.v * dt) / L;
       if (c.s > c.len) c.s = 0;
       if (c.s < 0) c.s = c.len - 1e-3;

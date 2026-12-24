@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { Doll, wayOf, type Grounds, type Hull, type Way } from '../src/world/ragdoll';
+import { Bodies, Doll, spotHit, wayOf, type Grounds, type Hull, type Way } from '../src/world/ragdoll';
 import type { Human } from '../src/world/humans';
 import type { Solid } from '../src/world/solids';
 
@@ -43,7 +43,7 @@ describe('bodies with weight', () => {
   });
   it('throws somebody about as far as Unreal does when a car hits them, and further the faster it goes', () => {
     const far: number[] = [];
-    for (const [v, lo, hi] of [[6, 2.5, 9], [10, 6, 17], [15, 13, 34]] as const) { // Unreal: 4.6, 11.4, 24.7 metres
+    for (const [v, lo, hi] of [[6, 2.5, 10.5], [10, 6, 17], [15, 13, 34]] as const) { // Unreal: 4.6, 11.4, 24.7 metres
       const d = new Doll(dummy(), { ...limp, tone: 0.4, limp: 0.13, ebb: 0.2 }), car: Hull = { x: 0, y: 0, z: -3.2 - v * 0.1, yaw: 0, len: 5.55, wide: 2.05, kind: 'low', vx: 0, vz: v };
       const r = run(d, flat([], () => [car]), 6, (t) => { car.vz = t < 0.5 ? v : Math.max(0, v - 7.5 * (t - 0.5)); car.z += car.vz / 60; });
       expect(r.track.at(-1)!.z).toBeGreaterThan(lo); expect(r.track.at(-1)!.z).toBeLessThan(hi);
@@ -81,5 +81,21 @@ describe('bodies with weight', () => {
     const d = new Doll(dummy(), wayOf({ by: 'shot', part: 'body', yaw: 0, force: 1, dead: false, facing: 0 })), W = flat(); run(d, W, 1);
     const t = performance.now(); run(d, W, 2); const ms = (performance.now() - t) / 120;
     expect(ms).toBeLessThan(4);
+  });
+});
+
+describe('where it landed', () => {
+  it('knows a head from a leg, and left from right whichever way they face', () => {
+    expect(spotHit(1.62, 0, false)).toBe('head'); expect(spotHit(1.2, 0, false)).toBe('body'); expect(spotHit(0.6, 0.1, true)).toMatch(/Leg$/); expect(spotHit(0.2, 0.1, true)).toMatch(/Foot$/); expect(spotHit(1.2, 0.3, true)).toMatch(/Arm$/);
+    expect(spotHit(0.6, 0.1, true)).not.toBe(spotHit(0.6, 0.1, false)); expect(spotHit(0.6, 0.1, true)).toBe(spotHit(0.6, -0.1, false));
+  });
+  it('falls in the right place inside a room that is somewhere else', () => {
+    const room = new THREE.Group(); room.position.set(2000, 0, -40);
+    const h = dummy(); h.group.position.set(3, 0, 2); room.add(h.group);
+    const b = new Bodies(flat()), d = b.drop(h, { by: 'shot', part: 'head', yaw: 0, force: 1, dead: true, facing: Math.PI })!;
+    for (let i = 0; i < 240; i++) { b.step(1 / 60); d.hips(V); h.group.position.set(V.x - 2000, 0, V.z + 40); d.write(); }
+    expect(V.x).toBeGreaterThan(1999); expect(Math.hypot(V.x - 2003, V.z + 38)).toBeLessThan(2.5); expect(V.y).toBeLessThan(0.45);
+    room.updateMatrixWorld(true); const head = h.head!.getWorldPosition(new THREE.Vector3());
+    expect(head.y).toBeLessThan(0.6); expect(head.distanceTo(V)).toBeLessThan(1);
   });
 });

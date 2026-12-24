@@ -105,12 +105,13 @@ export function drive(c: CarSpec, s: CarState, i: CarInput, dt: number, gear = 1
     else if (i.gas) { const top = i.gas < 0 ? 13.5 : i.top, f = Math.min(1, sp / Math.max(1, top)); push = sp >= top ? 0 : i.gas * c.pull * i.power * torque(revsAt(u, top, i.gas < 0 ? 1 : gear)) * (1 - 0.5 * f * f) * (i.gas < 0 ? 0.62 : 1); }
     // Drive and brakes use up grip that the corners then cannot have
     const Rmax = mu * Wr, Fmax = mu * Wf;
-    let Xr = push * c.mass * c.tail, Xf = push * c.mass * (1 - c.tail);
+    const loose = i.hand || sp < 5 ? 0 : clamp((Math.abs(Math.atan2(s.side - c.rear * s.spin, Math.max(sp, 2.2))) / BEST - 0.8) * 1.6, 0, 0.8); // traction control eases off for you
+    let Xr = push * c.mass * c.tail * (1 - loose), Xf = push * c.mass * (1 - c.tail);
     if (Math.abs(Xr) > Rmax) { feel.wheelspin = Math.max(feel.wheelspin, Math.min(1, Math.abs(Xr) / Rmax - 1)); Xr = Math.sign(Xr) * Rmax * 0.94; }
     if (Math.abs(Xf) > Fmax) { feel.wheelspin = Math.max(feel.wheelspin, Math.min(1, Math.abs(Xf) / Fmax - 1)); Xf = Math.sign(Xf) * Fmax * 0.94; }
     if (brake) { const B = Math.min(brake * c.mass, 0.96 * (Fmax + Rmax)); Xf -= dir * B * 0.64; Xr -= dir * B * 0.36; }
-    if (i.hand && sp > 0.3) Xr = -dir * Rmax * 0.62; // locked: sliding rubber
-    const Yf = Fmax * Math.sqrt(Math.max(0.08, 1 - (Xf / Fmax) ** 2)), Yr = Rmax * (i.hand ? 0.42 : Math.sqrt(Math.max(0.08, 1 - (Xr / Rmax) ** 2)));
+    if (i.hand && sp > 0.3) Xr = -dir * Rmax * 0.4; // locked: sliding rubber
+    const Yf = (i.hand ? 0.74 : 1) * Fmax * Math.sqrt(Math.max(0.08, 1 - (Xf / Fmax) ** 2)), Yr = Rmax * (i.hand ? 0.42 : Math.sqrt(Math.max(0.08, 1 - (Xr / Rmax) ** 2)));
     // Which way each end is going, against which way its wheels point
     const roll = Math.max(sp, 2.2), af = Math.atan2(s.side + c.front * s.spin, roll) - delta * dir, ar = Math.atan2(s.side - c.rear * s.spin, roll), xf = af / BEST, xr = ar / BEST;
     feel.front = Math.max(feel.front, Math.abs(xf)); feel.rear = Math.max(feel.rear, i.hand && sp > 3 ? 1.6 : Math.abs(xr));
@@ -125,7 +126,7 @@ export function drive(c: CarSpec, s: CarState, i: CarInput, dt: number, gear = 1
     const easy = (u * Math.tan(delta) * dir * dir) / L; // the way it would turn on rails
     s.spin += (easy - s.spin) * (1 - slow) * Math.min(1, h * 30); s.side *= 1 - (1 - slow) * Math.min(1, h * 24);
     // Electronics: a little help straightening up, unless you have asked for the back to go
-    if (!i.hand) { const over = Math.abs(ar) > BEST * 1.5 ? 2.1 : 0.9; s.spin -= (s.spin - clamp(easy, -mu * G / roll, mu * G / roll)) * Math.min(1, h * over); }
+    if (!i.hand) { const over = Math.abs(ar) > BEST ? 3.4 : 1.1; s.spin -= (s.spin - clamp(easy, -mu * G / roll, mu * G / roll)) * Math.min(1, h * over); }
     s.spin = clamp(s.spin, -3.4, 3.4);
     feel.ahead += ax / G / n; feel.across += ay / G / n;
   }

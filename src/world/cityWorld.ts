@@ -6,7 +6,7 @@ import type { QualityPreset } from '../systems/types';
 import { VENUES } from '../systems/catalogs';
 import { CARS, drive, gearAt, knockOn, type CarState } from '../systems/carPhysics';
 import { carHurt, carryOn, landing, scale, stridePace, strideSwing } from '../systems/moves';
-import { playAt, playSfx, stepOn, thump, setRainSound, setIndoors, startMusic, stopMusic, startSiren, stopSiren, playMurmur, crank, crankSecs, engineOff } from '../systems/audio';
+import { breathe, heartbeat, playAt, playSfx, ringOut, rumble, setEars, stepOn, thump, setRainSound, setIndoors, startMusic, stopMusic, startSiren, stopSiren, playMurmur, crank, crankSecs, engineOff } from '../systems/audio';
 import { buildHuman, personReady, fist, redress, type Human } from './humans';
 import { HomesDistrict } from './homes';
 import { Beacon } from './beacon';
@@ -85,6 +85,8 @@ interface CarAgent {
   maxX: number;
   dir: number;
   posX: number;
+  /** Seconds left standing on the brake, after hitting somebody. */
+  held?: number;
   speed: number;
   v?: number;
 }
@@ -453,6 +455,7 @@ export class CityWorld {
       floor: (x, z, y) => this.solids.floorAt(x, z, y),
       solid: (x, y, z, rad) => this.collidesAt(x, y, z, rad),
     });
+    this.traffic.horn = (x, z) => { const far = Math.hypot(x - this.focusX, z - this.focusZ); if (far < 60) playAt('horn', far, this.panOf(x, z)); };
     const { near, take } = this.traffic;
     this.traffic.near = (x, z, rad, only) => near(x, z, rad, only) ?? this.out.near(x, z, rad);
     this.traffic.take = (x, z, rad) => take(x, z, rad) ?? this.out.take(x, z, rad);
@@ -2124,7 +2127,7 @@ export class CityWorld {
       this.carFx.burst(new THREE.Vector3(p.x + hx * L[1] * 0.5 + S * front, p.y + 0.6, p.z + hz * L[1] * 0.5 + C * front), Math.min(1, blow / 22));
       this.addShake(Math.min(0.62, blow * 0.03)); this.springs.bump(-Math.min(0.9, blow * 0.045));
       thump(Math.min(1, blow / 13), 'metal', 1, side * 0.4); if (blow > 9) playSfx('glass');
-      this.fright = Math.min(1, this.fright + blow * 0.04);
+      this.fright = Math.min(1, this.fright + blow * 0.04); if (blow > 12) this.deafen(Math.min(0.9, blow / 26));
       this.knockCar(hx, hz, blow * 3.8);
     }
     if (blow * 3.8 >= 30 && this.impactCooldown <= 0) { this.pendingImpactKmh = Math.max(this.pendingImpactKmh, blow * 3.8); this.impactCooldown = 1.5; }
@@ -2160,8 +2163,8 @@ export class CityWorld {
     const S = Math.sin(this.heroCarYaw), C = Math.cos(this.heroCarYaw), p = this.heroCarPos.clone(), yaw = this.heroCarYaw;
     if (!this.toggleDriveCar() && this.isDriving) return;
     this.isDriving = false; this.heroCarSpeed = this.carSlip = this.heroSpin = 0; this.playerGroup.visible = true;
-    this.playerPos.set(p.x + S * 0.75, p.y + 1.05, p.z + C * 0.75); this.playerYaw = yaw; this.camYaw = yaw + Math.PI; this.snapCam = false;
-    playSfx('glass');
+    this.playerPos.set(p.x + S * 0.75, p.y + 1.05, p.z + C * 0.75); this.playerYaw = yaw; this.camYaw = yaw + Math.PI - 1.15; this.camPitch = 0.5; this.snapCam = true;
+    playSfx('glass'); this.deafen(0.9);
     this.flop({ by: 'thrown', yaw, force: 1.2, dead: false, facing: yaw }, S * v * 0.72, 2.4, C * v * 0.72, 1.4, 'front', 1.15);
     this.crime.onHurt(Math.min(70, 14 + (v - 13) * 4.5), 'the windscreen');
   }
@@ -2496,7 +2499,7 @@ export class CityWorld {
     }
     this.traffic.around(x, z, r + 6, (c) => add(c.x, c.z, c.ry, c.v, c.kind === 1 ? 'bus' : c.kind === 2 ? 'van' : c.tall ? 'suv' : 'sedan', c.stop));
     if (z < LAND_Z + 40) this.out.around(x, z, r + 6, (c) => add(c.x, c.z, c.ry, c.v, 'sedan', c.stop, this.solids.floorAt(c.x, c.z, this.isDriving ? this.heroCarPos.y : this.playerPos.y, 2) ?? 0));
-    for (const k of this.cars) if (k.y < 1) add(k.posX, k.z ?? k.fixedZ, k.group.rotation.y, k.speed * (k.v ?? 1), ((k.group.userData.look as CarLook | undefined)?.kind) ?? (k.half && k.half > 3 ? 'bus' : 'sedan'), () => { k.v = -3; }, 0, k.half && k.half > 3 ? k.half * 2 + 2.5 : 0);
+    for (const k of this.cars) if (k.y < 1) add(k.posX, k.z ?? k.fixedZ, k.group.rotation.y, k.speed * (k.v ?? 1), ((k.group.userData.look as CarLook | undefined)?.kind) ?? (k.half && k.half > 3 ? 'bus' : 'sedan'), () => { k.held = 7; }, 0, k.half && k.half > 3 ? k.half * 2 + 2.5 : 0);
     for (const c of this.crime.cars) add(c.x, c.z, c.yaw, c.speed, 'sedan', c);
     for (const c of this.beat?.bodywork() ?? []) add(c.x, c.z, c.yaw, 0, 'sedan', c);
     this.street.eachSolid(x, z, r, (cx, cz, ry, suv) => add(cx, cz, ry, 0, suv ? 'suv' : 'sedan', null), () => {}, () => {});
@@ -2513,6 +2516,30 @@ export class CityWorld {
   }
   /** One that was meant for you. */
   private whizz(x: number, z: number): void { playAt('whiz', 1, -this.panOf(x, z)); this.fright = Math.min(1, this.fright + 0.3); this.addShake(0.02); }
+  /** Everything you feel rather than see: pulse, breath, ears and eyes. */
+  private senses(dt: number): void {
+    const hp = this.myHealth, d = this.dying, out = !this.stage && !this.intro;
+    this.fright = Math.max(0, this.fright - dt * 0.11);
+    this.ringing = Math.max(0, this.ringing - dt * 0.28);
+    const low = Math.max(0, (34 - hp) / 34), tired = 1 - this.stamina, rate = d ? Math.max(26, 128 - d.t * 34) : 64 + this.fright * 62 + tired * 58 + low * 46;
+    const loud = !out ? 0 : d ? 1 : Math.min(1, Math.max(low * 1.15, (this.fright - 0.3) * 1.1, (tired - 0.55) * 0.9));
+    if ((this.pulse += (dt * rate) / 60) >= 1) { this.pulse %= 1; if (loud > 0.06) { heartbeat(loud, rate); this.throb = loud; if (loud > 0.55) rumble(loud * 0.3, 70); } }
+    this.throb = Math.max(0, this.throb - dt * 2.6);
+    // Out of breath, and in the cold you can see it
+    const work = this.isDriving || this.swimming || d ? 0 : Math.max(0, tired - 0.42) * 1.5 + (low > 0.4 ? 0.3 : 0);
+    if ((this.lungs += dt * (0.27 + tired * 0.5)) >= 1) {
+      this.lungs %= 1;
+      if (work > 0.05 && out && !this.interiorId) breathe(Math.min(1, work));
+      if (this.year.look.cold > 0.3 && !this.isDriving && !this.interiorId && !this.swimming && out && this.playerHead) this.carFx.mist(this.playerHead.getWorldPosition(this.skidAt), this.playerYaw, 0.5 + tired);
+    }
+    this.sigh = Math.sin(this.lungs * Math.PI * 2) * (0.006 + tired * 0.022) * (this.isDriving ? 0 : 1);
+    const dull = d ? Math.min(0.96, 0.35 + d.t * 0.35) : Math.max(this.ringing * 0.9, low > 0.45 ? (low - 0.45) * 0.8 : 0);
+    setEars(dull);
+    if (this.picture) { const k = d ? Math.min(1, 0.2 + d.t * 0.22) : out ? low * 0.8 : 0; this.picture.faint += (k - this.picture.faint) * Math.min(1, dt * 4); this.picture.throb = this.throb; }
+  }
+  private pulse = 0; private throb = 0; private lungs = 0; private ringing = 0; private sigh = 0;
+  /** Something very loud, very close. */
+  private deafen(k: number): void { if (k > 0.35 && this.ringing < 0.25) ringOut(k); this.ringing = Math.min(1, Math.max(this.ringing, k)); }
   /** How shaken up you are, 0 to 1: near misses, crashes, people pointing things at you. */
   fright = 0;
   /** Left or right of where you are looking, -1 to 1. */
@@ -2671,6 +2698,7 @@ export class CityWorld {
       free: () => !this.frozen && !this.cine && !this.intro,
       wallAt: (o, d, max) => this.clearView(o, o.x + d.x * max, o.y + d.y * max, o.z + d.z * max, 0, 0.05) * max,
       shake: (v) => this.addShake(v),
+      bodies: this.bodies,
     });
   }
 
@@ -3026,7 +3054,7 @@ export class CityWorld {
     a.rotateX(-this.guns.recoil * 0.12);
   }
   private shake = 0;
-  public addShake(v: number): void { this.shake = Math.min(0.5, this.shake + v); }
+  public addShake(v: number): void { this.shake = Math.min(0.5, this.shake + v); if (v > 0.045) rumble(Math.min(1, v * 2.4), 60 + v * 420); }
 
   // ---------- Metro, fuel, City Hall, traffic law ----------
   public services!: CityServices;
@@ -3393,9 +3421,15 @@ export class CityWorld {
   /** Taken to the clinic after being beaten down. */
   public sendToClinic(why: Hurt = 'fight'): void {
     if (this.stage || this.scenes.lying || this.dying) return;
-    const live = !this.isDriving && !this.cine && !this.intro && !this.swimming && !this.scenes.busy && !this.inJail && this.port.mode === 'ashore' && !this.air.flying && this.playerGroup.visible;
-    if (live) return this.collapse(why, () => this.toClinic(why));
+    if (this.canFall) return this.collapse(why, () => this.toClinic(why));
     this.toClinic(why);
+  }
+  private get canFall(): boolean { return !this.isDriving && !this.cine && !this.intro && !this.stage && !this.swimming && !this.scenes.busy && !this.inJail && !this.boarding.on && this.port.mode === 'ashore' && !this.air.flying && this.playerGroup.visible; }
+  /** Beaten to the ground: you go down properly, and then whatever happens next. */
+  public goDown(then: () => void): void {
+    if (this.dying) return;
+    if (!this.canFall) return then();
+    this.collapse('fight', () => { this.upright(); then(); }, 2.9);
   }
   private toClinic(why: Hurt): void {
     this.crime.truce = false;
@@ -4076,12 +4110,13 @@ export class CityWorld {
   private thirdPersonCam(lerpF: number): void {
     const inD = this.interiorId ? this.interiors.get(this.interiorId) : null;
     let dist = inD ? Math.min(this.camDist, inD.hard && !this.jailed ? 7 : 5.2) : this.camDist;
+    if (!this.sprawl) this.sunk *= 1 - this.ease(0.1);
     if (this.stage) return this.stageCam();
     if (this.jailCam) { this.camera.position.lerp(this.jailCam.at, this.snapCam ? 1 : this.ease(0.02)); this.camera.lookAt(this.jailCam.look); this.snapCam = false; return; }
     const job = inD?.kind === 'heist', gun = (!inD || job) && !!this.guns.gun;
     if (gun) dist = this.guns.aiming ? 1.9 : Math.min(this.camDist, 3.5);
     const side = gun ? (this.guns.aiming ? 0.55 : 0.62) : 0;
-    const target = new THREE.Vector3(this.playerPos.x + Math.cos(this.camYaw) * side, this.playerPos.y + (gun ? 1.58 : 1.5) - this.sink, this.playerPos.z - Math.sin(this.camYaw) * side);
+    const target = new THREE.Vector3(this.playerPos.x + Math.cos(this.camYaw) * side, this.playerPos.y + (gun ? 1.58 : 1.5) - this.sunk - this.dip * 0.1 + this.sigh, this.playerPos.z - Math.sin(this.camYaw) * side);
     if (gun) lerpF = 0.55;
     let cx = target.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * dist;
     let cy = target.y + Math.sin(this.camPitch) * dist;
@@ -5678,7 +5713,7 @@ export class CityWorld {
       this.settle(dt, false);
     }
     this.playerGroup.position.copy(p); this.playerGroup.rotation.set(0, this.playerYaw, 0, 'YXZ');
-    this.sink += ((this.sprawl?.doll ? THREE.MathUtils.clamp(1.15 - (this.hipAt.y - p.y), 0, 0.95) : 0) - this.sink) * this.ease(0.08);
+    this.sunk += ((this.sprawl?.doll ? THREE.MathUtils.clamp(1.15 - (this.hipAt.y - p.y), 0, 0.95) : 0) - this.sunk) * this.ease(0.08);
     if (cam) { this.playerGroup.visible = !this.hideMe || !!this.sprawl; this.thirdPersonCam(0.12); }
   }
   private hipAt = new THREE.Vector3();
@@ -5689,12 +5724,12 @@ export class CityWorld {
 
   // ---------- The end of it ----------
   /** Going, going: how long so far, and what did it. */
-  private dying: { t: number; why: Hurt; then: () => void; spin: number } | null = null;
-  public get fading(): number { return this.dying ? Math.min(1, this.dying.t / 2.6) : 0; }
+  private dying: { t: number; why: Hurt; then: () => void; spin: number; len: number } | null = null;
+  public get fading(): number { return this.dying ? Math.min(1, this.dying.t / 3) : 0; }
   /** How fast time is running for everybody. */
   private tempo = 1;
   /** Your legs go. The street carries on without you for a few seconds before anything else happens. */
-  private collapse(why: Hurt, then: () => void): void {
+  private collapse(why: Hurt, then: () => void, len = 4): void {
     const recent = this.felt && this.simTime - this.felt.at < 0.7 ? this.felt.blow : null, yaw = this.playerYaw;
     this.crime.truce = true;
     if (this.sprawl) { this.sprawl.doll?.die(); if (this.sprawl.lying) { this.upright(); this.flop({ by: 'fall', yaw, force: 1, dead: true, facing: yaw }, 0, 0, 0, 99, 'knees'); } }
@@ -5702,16 +5737,16 @@ export class CityWorld {
       const b: Blow = recent ? { ...recent, dead: true } : { by: 'shot', part: 'body', yaw, force: 0.2, dead: true, facing: yaw };
       this.flop(b, this.pace.x, 0, this.pace.z, 99, 'knees');
     }
-    this.dying = { t: 0, why, then, spin: Math.random() < 0.5 ? 1 : -1 };
+    this.dying = { t: 0, why, then, len, spin: Math.random() < 0.5 ? 1 : -1 };
   }
   private stepDying(dt: number): void {
     const d = this.dying;
-    const slow = d ? (d.t < 0.12 ? 1 : d.t < 1.9 ? 0.34 : 0.55) : 1;
+    const slow = d ? (d.t < 0.12 ? 1 : d.t < 0.95 ? 0.36 : 0.82) : 1;
     this.tempo += (slow - this.tempo) * Math.min(1, dt * (d ? 9 : 3));
     if (!d) { if (this.tempo > 0.995) this.tempo = 1; return; }
     d.t += dt;
     if (d.t > 0.3) this.camYaw += d.spin * dt * 0.11; // the view drifts, as if nobody were holding it
-    if (d.t > 3.1) { this.dying = null; this.tempo = 1; d.then(); }
+    if (d.t > d.len) { this.dying = null; this.tempo = 1; this.crime.truce = false; d.then(); }
   }
 
   public toggleDriveCar(): boolean {
@@ -6115,7 +6150,7 @@ export class CityWorld {
       const into = c.vx * t.x + c.vz * t.z - Math.min(0, this.pace.x * t.x + this.pace.z * t.z) * 0.4;
       if (v < 1.2 || into < 2.4) continue;
       const cop = this.crime.cars.find((q) => q === c.id);
-      if (cop) cop.speed *= 0.4; else if (typeof c.id === 'function') (c.id as () => void)();
+      if (cop) cop.speed *= 0.8; else if (typeof c.id === 'function') (c.id as () => void)();
       if (into < 4.2) { this.reelT = 0.5; this.pace.x += t.x * into * 0.7; this.pace.z += t.z * into * 0.7; this.dip = Math.max(this.dip, 0.5); thump(0.4, 'metal', 1, 0); this.crime.onHurt(carHurt(into), 'a car'); continue; }
       const yaw = Math.atan2(c.vx, c.vz), blow: Blow = { by: 'car', yaw, force: 1, dead: false, facing: this.playerYaw };
       this.felt = { blow, at: this.simTime };
@@ -6186,6 +6221,7 @@ export class CityWorld {
     this.year.update(clampedDt, this.simTime, this.day, clockTime, this.weatherLevel, this.camera.position, !this.interiorId);
     this.stepLeft(clampedDt);
     this.bodies.step(clampedDt);
+    this.senses(Math.min(0.05, dt));
     this.boarding.swing(clampedDt); this.leaf.step(clampedDt);
     this.talkCam(clampedDt);
     this.loose.step(clampedDt, 0.35 - this.camPitch, !this.isDriving && !this.cine && !this.guns.gun && !this.boarding.on);
@@ -6544,10 +6580,16 @@ export class CityWorld {
         for (const o of this.cars) { if (o === car || o.y >= 1 || o.dir !== car.dir) continue; const d = (o.posX - car.posX) * car.dir; if (d <= 0 || d > 40 || (Math.abs((o.z ?? o.fixedZ) - at) > 2 && !(tight && Math.abs(o.fixedZ - car.fixedZ) < 4))) continue; gap = Math.min(gap, d - (o.half ?? 0) - (car.half ?? 0) - 7.6); }
         pace = THREE.MathUtils.clamp(gap / 9, 0, 1) * (tight ? 0.62 : 1);
       }
-      if (car.y < 1 && Math.abs(at - this.focusZ) < 2.3 && (this.focusX - car.posX) * car.dir > 0 && (this.focusX - car.posX) * car.dir < 8 + (car.half ?? 0)) stop = true;
+      let brake = 2.4;
+      const you = (this.focusX - car.posX) * car.dir - (car.half ? car.half + 1.4 : 2.7); // it needs room to stop for you, like any other car
+      if (car.y < 1 && Math.abs(at - this.focusZ) < 2.3 && you > -0.5 && you < 30) {
+        const can = Math.sqrt(Math.max(0, 14 * (you - 3))) / car.speed;
+        if (can < pace) { pace = can < 0.06 ? 0.02 : can; brake = 12 / car.speed; if (can < 0.7 && can < (car.v ?? 1) - 0.25 && this.honkT <= 0) { this.honkT = 4; this.traffic.horn(car.posX, at); } }
+      }
+      if (car.held) { car.held = Math.max(0, car.held - clampedDt); pace = 0; brake = 12 / car.speed; }
       if (!stop) {
-        car.v = (car.v ?? 1) + THREE.MathUtils.clamp(pace - (car.v ?? 1), -2.4 * clampedDt, 0.5 * clampedDt);
-        if (pace <= 0) car.v = 0;
+        car.v = (car.v ?? 1) + THREE.MathUtils.clamp(pace - (car.v ?? 1), -brake * clampedDt, 0.5 * clampedDt);
+        if (pace <= 0 && !car.held) car.v = 0;
         car.posX += car.dir * car.speed * car.v * clampedDt;
         if (car.dir > 0 && car.posX > car.maxX) car.posX = car.minX;
         else if (car.dir < 0 && car.posX < car.minX) car.posX = car.maxX;

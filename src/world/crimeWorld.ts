@@ -860,7 +860,7 @@ export class CrimeWorld {
     if (f.mood === 'down') {
       if (f.doll) f.doll.hips(HIP);
       if (f.bleed && f.t > 0.9 && (!f.doll || f.doll.down > 0.3)) { const size = f.bleed; f.bleed = 0; const at = f.doll ? f.doll.spot(f.doll.way.wound === undefined ? 1 : 0, HIP) : HIP.set(f.x, 0, f.z); this.blood.pool(at.x, at.z, this.host.ground(at.x, at.z), size); }
-      if (f.dead) { if (f.t > 90 && d > 22 || f.t > 240) return this.drop(f); }
+      if (f.dead) { const old = this.fighters.length > 16 && f === this.fighters.find((q) => q.dead && q.t > 12); if (f.t > 90 && d > 22 || f.t > 240 || old) return this.drop(f); } // the street does not fill up
       else if (f.t > (f.soon ? 2.1 : f.role === 'cop' ? 11 : 16) && (!f.doll || f.doll.settled || f.doll.t > 24)) {
         if (f.soon || f.role === 'civ' || f.role === 'cop') {
           if (f.doll) { // from wherever they have ended up, and whichever way round

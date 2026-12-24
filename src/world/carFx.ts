@@ -86,6 +86,15 @@ export class CarFx {
     }
   }
 
+  /** Breath on a cold day. */
+  mist(p: THREE.Vector3, yaw: number, k: number): void {
+    for (let i = 0; i < 2; i++) {
+      const q = this.puff[(this.np = (this.np + 1) % PUFFS)], v = 0.35 + i * 0.15;
+      q.p.set(p.x + Math.sin(yaw) * 0.16, p.y - 0.02, p.z + Math.cos(yaw) * 0.16); q.v.set(Math.sin(yaw) * v, 0.12, Math.cos(yaw) * v);
+      q.age = 0; q.life = 0.8 + i * 0.25; q.size = 0.1 * k + i * 0.03;
+    }
+  }
+
   burst(p: THREE.Vector3, power: number): void {
     for (let i = 0; i < Math.min(34, 8 + power * 26); i++) {
       const s = this.spark[(this.ns = (this.ns + 1) % SPARKS)], a = Math.random() * 6.28, v = 2 + Math.random() * 7 * power;

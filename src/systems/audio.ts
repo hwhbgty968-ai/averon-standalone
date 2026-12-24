@@ -18,6 +18,9 @@ export type Sfx =
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 let to: AudioNode | null = null;
+/** Everything goes through your ears on the way out. */
+let ears: BiquadFilterNode | null = null;
+let dullness = 0;
 let volume = 0.8;
 
 export function setVolume(v: number): void {
@@ -45,7 +48,9 @@ function getCtx(): AudioContext | null {
       ctx = new AC();
       master = ctx.createGain();
       master.gain.value = volume;
-      master.connect(ctx.destination);
+      ears = ctx.createBiquadFilter();
+      ears.type = 'lowpass'; ears.frequency.value = 20000; ears.Q.value = 0.4;
+      master.connect(ears).connect(ctx.destination);
     }
     if (ctx.state === 'suspended') void ctx.resume();
     return ctx;
@@ -606,4 +611,43 @@ export function stepOn(on: 'stone' | 'wet' | 'grass' | 'wood' | 'floor', k: numb
   noise(c, 0, 0.035, (on === 'floor' ? 0.035 : 0.055) * v, 2700 * r, on === 'floor' ? 500 : 900);
   noise(c, 0.045, 0.05, 0.026 * v, 3600 * r, 1300); // the ball of the foot, after the heel
   if (on === 'wet') noise(c, 0.02, 0.13, 0.05 * v, 5200 * r, 1900);
+}
+
+/** 0 hears everything; 1 is under water. */
+export function setEars(k: number): void {
+  if (!ctx || !ears || Math.abs(k - dullness) < 0.004) return;
+  dullness = k;
+  ears.frequency.setTargetAtTime(k < 0.01 ? 20000 : 9000 * Math.pow(0.035, k), ctx.currentTime, 0.09);
+}
+/** Your own heart. Goes straight out: nothing muffles it. */
+export function heartbeat(k: number, rate: number): void {
+  const c = getCtx();
+  if (!c || !master) return;
+  const g = c.createGain();
+  g.gain.value = volume * Math.min(1, k) * 0.85; g.connect(c.destination);
+  const was = to; to = g;
+  try { const gap = Math.min(0.3, 17 / rate); tone(c, 62, 0, 0.13, 'sine', 0.5, 38); tone(c, 52, gap, 0.16, 'sine', 0.34, 32); } finally { to = was; }
+}
+/** In through the nose and out through the mouth, or neither if you have been running. */
+export function breathe(k: number): void {
+  const c = getCtx();
+  if (!c) return;
+  noise(c, 0, 0.34 - k * 0.12, 0.018 + k * 0.03, 2600, 900);
+  noise(c, 0.46 - k * 0.16, 0.42 - k * 0.12, 0.022 + k * 0.045, 1500, 350);
+}
+/** The whine that is left when something has been much too loud. */
+export function ringOut(k: number): void {
+  const c = getCtx();
+  if (!c || !master) return;
+  const o = c.createOscillator(), g = c.createGain(), t = c.currentTime, len = 1.6 + k * 2.2;
+  o.type = 'sine'; o.frequency.value = 4350; g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.03 * k * volume, t + 0.12); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  o.connect(g).connect(c.destination); o.start(t); o.stop(t + len + 0.05);
+}
+/** Through your hands, if you are holding something that can. */
+export function rumble(k: number, ms: number): void {
+  if (muted || typeof navigator === 'undefined' || !navigator.getGamepads) return;
+  for (const p of navigator.getGamepads()) {
+    const m = (p as unknown as { vibrationActuator?: { playEffect?: (t: string, o: object) => Promise<unknown> } } | null)?.vibrationActuator;
+    void m?.playEffect?.('dual-rumble', { duration: Math.min(400, ms), strongMagnitude: Math.min(1, k), weakMagnitude: Math.min(1, k * 0.7) }).catch(() => {});
+  }
 }

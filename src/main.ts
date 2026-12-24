@@ -143,7 +143,7 @@ crime.onHurt = (dmg) => {
   const inside = world.isJailed();
   if (store.takeHit(dmg, police || inside)) {
     if (inside) return world.jailKnock();
-    if (police) return crime.bust(); // officers get to you first
+    if (police) return world.goDown(() => crime.bust()); // officers get to you first
     topStars = 0;
     world.sendToClinic();
   }
@@ -306,6 +306,7 @@ const WELCOME: Record<string, string> = {
 };
 let lastBlockAt = 0;
 let jobLegKey = '';
+let gone = false;
 
 function animate(now: number): void {
   requestAnimationFrame(animate);
@@ -469,6 +470,7 @@ function animate(now: number): void {
   touchPad.tick();
   world.myHealth = store.life.health;
   world.update(smoothDt, store.clockTime);
+  if (world.fading > 0 !== gone) { gone = !gone; ui.hud.style.transition = 'opacity .6s'; ui.hud.style.opacity = gone ? '0' : ''; } // nothing to read when you are going
   ui.updateGpsHud();
   ui.updateCrimeHud();
   under.meetGuards();

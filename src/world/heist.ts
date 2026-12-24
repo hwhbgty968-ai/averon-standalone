@@ -8,6 +8,8 @@ import {
 import { ShotFx, aimPose, buildGun, gunArm, letGo } from './gunplay';
 import { falloff } from '../systems/inventory';
 import { buildHuman, fist, type Human, type Uniform } from './humans';
+import { unwind } from './fight';
+import { spotHit, type Blow, type Bodies, type Doll } from './ragdoll';
 import type { InteriorDef } from './interiors';
 import type { LightSource } from './lightPool';
 import { Solids } from './solids';
@@ -81,7 +83,8 @@ function painting(seed: number): THREE.CanvasTexture {
   });
 }
 
-interface Actor { h: Human; gun: THREE.Object3D; phase: number }
+const HIPS = new THREE.Vector3();
+interface Actor { h: Human; gun: THREE.Object3D; phase: number; doll?: Doll | null; flat?: boolean }
 interface Cone { mesh: THREE.Mesh; pos: Float32Array }
 interface Set3D {
   def: InteriorDef; level: Level; lights: LightSource[]; base: number[];
@@ -106,6 +109,8 @@ export interface HeistHost {
   free: () => boolean;
   wallAt: (o: THREE.Vector3, d: THREE.Vector3, max: number) => number;
   shake: (v: number) => void;
+  /** Falling, properly. */
+  bodies?: Bodies;
 }
 
 export class HeistWorld {
@@ -593,7 +598,9 @@ export class HeistWorld {
     playSfx(a ? 'punch' : 'whoosh');
     if (!a) return yaw;
     this.host.shake(0.05);
-    return Math.atan2(a.x - this.me.x, a.z - this.me.z);
+    const to = Math.atan2(a.x - this.me.x, a.z - this.me.z);
+    this.blows.set(a, { by: 'blow', part: 'head', yaw: to, force: 1.4, dead: false, facing: a.yaw });
+    return to;
   }
 
   shoot(o: THREE.Vector3, d: THREE.Vector3, minT: number, range: number, dmg: number, muzzle: THREE.Vector3, tip?: THREE.Object3D, quiet = false): void {
@@ -610,8 +617,15 @@ export class HeistWorld {
       best = a; bt = t; by = y;
     }
     this.fx.shot(muzzle, o.clone().addScaledVector(d, bt), !best && bt < range + minT - 0.5, quiet, tip);
-    if (best) s.hurt(best, dmg * falloff(bt - minT, range) * (by > 1.5 ? 1.8 : 1));
+    if (best) {
+      const yaw = Math.atan2(d.x, d.z), off = (o.x + d.x * bt - at.x - best.x) * Math.cos(yaw) - (o.z + d.z * bt - at.z - best.z) * Math.sin(yaw);
+      const part = spotHit(by, -off, Math.cos(best.yaw - yaw) > 0);
+      this.blows.set(best, { by: 'shot', part, yaw, force: Math.min(2, dmg / 26), dead: true, facing: best.yaw });
+      s.hurt(best, dmg * falloff(bt - minT, range) * (part === 'head' ? 1.8 : 1));
+    }
   }
+  /** What last landed on each of them. */
+  private blows = new WeakMap<Agent, Blow>();
   gunfire(quiet: boolean): void { this.sim?.gunshot(this.me, quiet); }
 
   /** Keeps you from walking through people. */
@@ -782,6 +796,17 @@ export class HeistWorld {
   private pose(q: Actor, a: Agent, dt: number): void {
     const { h, gun } = q, t = this.time + q.phase;
     h.group.visible = true;
+    if (a.state === 'down' && this.host.bodies) {
+      if (!q.flat) {
+        q.flat = true; h.group.position.set(a.x, 0.02, a.z); h.group.rotation.set(0, a.yaw, 0);
+        q.doll = this.host.bodies.drop(h, this.blows.get(a) ?? { by: 'blow', part: 'head', yaw: a.yaw + Math.PI, force: 1.4, dead: false, facing: a.yaw });
+      }
+      if (q.doll) {
+        const o = this.cur!.def.origin; q.doll.hips(HIPS); a.x = HIPS.x - o.x; a.z = HIPS.z - o.z;
+        h.group.position.set(a.x, 0.02, a.z); h.group.rotation.set(0, a.yaw, 0); q.doll.write(); gun.visible = a.role !== 'guard';
+        return;
+      }
+    } else if (q.flat) { q.flat = false; q.doll = null; this.host.bodies?.release(h); unwind(h); h.group.rotation.set(0, a.yaw, 0); }
     h.group.position.set(a.x, a.state === 'down' ? 0.17 : 0.02, a.z);
     h.group.rotation.y = a.yaw;
     h.group.rotation.x += ((a.state === 'down' ? -Math.PI / 2 : a.stagger > 0 ? -0.14 : 0) - h.group.rotation.x) * Math.min(1, dt * 8);
