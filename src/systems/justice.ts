@@ -1,6 +1,6 @@
 // Evidence, questioning and jury trials. Pure rules: the same inputs always give the same odds.
 
-export type Charge = 'murder' | 'gang_kill' | 'conspiracy' | 'shot_officer' | 'robbery' | 'carjack' | 'assault' | 'theft' | 'evading' | 'escape';
+export type Charge = 'murder' | 'gang_kill' | 'conspiracy' | 'shot_officer' | 'robbery' | 'carjack' | 'assault' | 'theft' | 'evading' | 'escape' | 'drink';
 export const CHARGES: Record<Charge, { label: string; weight: number; sec: number; fine: number }> = {
   murder: { label: 'Murder', weight: 10, sec: 110, fine: 5000 },
   gang_kill: { label: 'Manslaughter', weight: 6, sec: 55, fine: 2000 },
@@ -12,45 +12,25 @@ export const CHARGES: Record<Charge, { label: string; weight: number; sec: numbe
   theft: { label: 'Vehicle theft', weight: 1, sec: 9, fine: 250 },
   evading: { label: 'Evading arrest', weight: 1, sec: 12, fine: 300 },
   escape: { label: 'Escaping custody', weight: 5, sec: 45, fine: 1000 },
+  drink: { label: 'Drink driving', weight: 1, sec: 9, fine: 300 },
 };
 CHARGES.robbery.label = 'Robbery';
 export const MAX_SENTENCE = 260;
 
 export type Proof = 'witness' | 'ballistics' | 'cctv' | 'officer' | 'phone' | 'prints';
-/** Each kind of proof has one weak point. Spotting it from the description is how you win at trial. */
-export const PROOFS: Record<Proof, { label: string; power: number; weak: Reply; exhibit: string[]; question: string }> = {
-  witness: { label: 'Eyewitness', power: 20, weak: 'challenge', question: 'We have someone who watched you do it. Were you there?', exhibit: [
-    'A bystander says it was the defendant. They were across the street, and it all took "maybe two seconds".',
-    'A shopkeeper picked the defendant out of a line-up. On the night, he admits, he had left his glasses at home.',
-  ] },
-  ballistics: { label: 'Ballistics', power: 24, weak: 'explain', question: 'Casings from the scene match a gun linked to you. Care to tell me how?', exhibit: [
-    'The casings match a gun tied to the defendant. The lab cannot say who was holding it that day.',
-  ] },
-  cctv: { label: 'CCTV footage', power: 18, weak: 'object', question: 'Camera on the corner shows someone your height, your jacket. That you?', exhibit: [
-    'A street camera shows a figure at the scene. The clock on the recording is wrong and nobody logged who handled the tape.',
-  ] },
-  officer: { label: 'Officer testimony', power: 26, weak: 'concede', question: 'My own officers chased you from the scene. Want to call them liars?', exhibit: [
-    'Two officers in uniform saw the defendant run. Their reports agree on every detail, and the jury plainly likes them.',
-  ] },
-  phone: { label: 'Phone records', power: 16, weak: 'explain', question: 'You called a very interesting number an hour before. What did you talk about?', exhibit: [
-    'Records show a call from the defendant to a known criminal. There is no recording of what was said.',
-  ] },
-  prints: { label: 'Fingerprints', power: 14, weak: 'object', question: 'Your prints were all over that car. Explain that.', exhibit: [
-    'Fingerprints lifted from the vehicle. The technician forgot to seal the evidence bag before it reached the lab.',
-  ] },
-};
-export type Reply = 'challenge' | 'object' | 'explain' | 'concede';
-export const REPLIES: Record<Reply, string> = {
-  challenge: 'Question what the witness could really see',
-  object: 'Object: the evidence was mishandled',
-  explain: 'Offer another explanation for it',
-  concede: 'Do not fight it. Stay respectful',
+/** How much each kind of proof is worth. Who brings it to court, and what is wrong with it, is in trial.ts. */
+export const PROOFS: Record<Proof, { label: string; power: number }> = {
+  witness: { label: 'Eyewitness', power: 20 }, ballistics: { label: 'Ballistics', power: 24 }, cctv: { label: 'CCTV footage', power: 18 },
+  officer: { label: 'Officer testimony', power: 26 }, phone: { label: 'Phone records', power: 16 }, prints: { label: 'Fingerprints', power: 14 },
 };
 
 export interface CaseFile {
   charges: Partial<Record<Charge, number>>;
   proof: Partial<Record<Proof, number>>; // strength of each item, 0..1.6
   probe: number; // seconds until detectives come knocking (0 = not running)
+  /** Where and when the worst of it happened, and which of the people standing there will say so in court. */
+  at?: { place: string; hour: number; wet: boolean; w: number };
+  seen?: number[];
 }
 export const newCase = (): CaseFile => ({ charges: {}, proof: {}, probe: 0 });
 
@@ -74,6 +54,13 @@ export function recordCrime(c: CaseFile, charge: Charge, s: Scene, rnd: () => nu
   if ((charge === 'murder' || charge === 'gang_kill' || charge === 'conspiracy') && c.probe <= 0) c.probe = 70 + rnd() * 50;
 }
 
+/** The worst thing you did is the one they will all be asked about. */
+export function placeCrime(c: CaseFile, charge: Charge, at: { place: string; hour: number; wet: boolean }, people: number[]): void {
+  const w = CHARGES[charge].weight;
+  if (!c.at || w >= c.at.w) { c.at = { ...at, w }; c.seen = [...people, ...(c.seen ?? [])]; } else c.seen = [...(c.seen ?? []), ...people];
+  c.seen = [...new Set(c.seen)].slice(0, 4);
+}
+
 /** Trails go cold while you stay free: a little every second. */
 export function coolCase(c: CaseFile, dt: number): 'none' | 'summons' {
   for (const k of Object.keys(c.proof) as Proof[]) {
@@ -87,7 +74,7 @@ export function coolCase(c: CaseFile, dt: number): 'none' | 'summons' {
       if (evidence(c) >= 18) return 'summons';
     }
   }
-  if (evidence(c) < 4 && c.probe <= 0) { c.charges = {}; c.proof = {}; } // cold case
+  if (evidence(c) < 4 && c.probe <= 0) { c.charges = {}; c.proof = {}; delete c.at; delete c.seen; } // cold case
   return 'none';
 }
 
@@ -96,62 +83,26 @@ export type Answer = 'truth' | 'lie' | 'silent';
 export interface Interview { evidence: number; trust: number; confessed: boolean; caught: number; lawyer: boolean }
 export const newInterview = (c: CaseFile): Interview => ({ evidence: evidence(c), trust: 50, confessed: false, caught: 0, lawyer: false });
 
-/** Up to four questions, strongest proof first. */
-export const interviewTopics = (c: CaseFile): Proof[] => (Object.keys(c.proof) as Proof[]).sort((a, b) => PROOFS[b].power * c.proof[b]! - PROOFS[a].power * c.proof[a]!).slice(0, 4);
-
-export function answer(iv: Interview, c: CaseFile, topic: Proof, a: Answer, rnd: () => number = Math.random): 'admitted' | 'believed' | 'caught' | 'silent' {
+export function answer(iv: Interview, c: CaseFile, topic: Proof | 'any', a: Answer, rnd: () => number = Math.random): 'admitted' | 'believed' | 'caught' | 'silent' {
   if (a === 'silent') return 'silent';
   if (a === 'truth') {
-    iv.evidence = Math.min(100, iv.evidence + 9);
-    iv.trust = Math.min(100, iv.trust + 14);
+    iv.evidence = Math.min(100, iv.evidence + (topic === 'any' ? 5 : 8));
+    iv.trust = Math.min(100, iv.trust + 12);
     iv.confessed = true;
     return 'admitted';
   }
   // The better the proof, the harder it is to lie about
-  if (rnd() < 0.25 + (c.proof[topic] ?? 0) * 0.42) {
-    iv.evidence = Math.min(100, iv.evidence + 6);
-    iv.trust = Math.max(0, iv.trust - 18);
+  if (rnd() < (topic === 'any' ? 0.38 : 0.25 + (c.proof[topic] ?? 0) * 0.42)) {
+    iv.evidence = Math.min(100, iv.evidence + 5);
+    iv.trust = Math.max(0, iv.trust - 14);
     iv.caught++;
     return 'caught';
   }
-  iv.evidence = Math.max(0, iv.evidence - 8);
+  iv.evidence = Math.max(0, iv.evidence - (topic === 'any' ? 3 : 7));
   return 'believed';
 }
 
-// ---------- Trial ----------
-export interface Trial { guilt: number; trust: number; exhibits: Proof[]; lawyer: boolean; jurors: number[] }
-
-/** Twelve jurors, each with their own bar for "beyond reasonable doubt". */
-export function openTrial(iv: Interview, c: CaseFile, lawyer: boolean, rnd: () => number = Math.random): Trial {
-  const jurors = Array.from({ length: 12 }, () => 34 + (rnd() + rnd() + rnd()) * 14);
-  return { guilt: iv.evidence + (iv.confessed ? 12 : 0) + iv.caught * 3 - (lawyer ? 7 : 0), trust: iv.trust, exhibits: interviewTopics(c).slice(0, 3), lawyer, jurors };
-}
-
-export function defend(t: Trial, p: Proof, r: Reply): 'strong' | 'weak' | 'backfire' {
-  if (PROOFS[p].weak === r) {
-    t.guilt -= t.lawyer ? 9 : 7;
-    t.trust = Math.min(100, t.trust + 5);
-    return 'strong';
-  }
-  if (r === 'concede') return 'weak';
-  if (p === 'officer') {
-    t.guilt += 7;
-    t.trust -= 8;
-    return 'backfire';
-  }
-  t.guilt += t.lawyer ? 1 : 3;
-  return 'weak';
-}
-
-export type Closing = 'remorse' | 'innocent' | 'doubt';
-export function close(t: Trial, k: Closing): void {
-  if (k === 'remorse') t.trust = Math.min(100, t.trust + 25);
-  else if (k === 'innocent') t.guilt += t.trust >= 50 ? -7 : 5;
-  else t.guilt -= t.guilt < 55 ? 8 : 1;
-}
-
-/** true = that juror votes guilty. */
-export const vote = (t: Trial): boolean[] => t.jurors.map((bar) => t.guilt > bar);
+// ---------- Verdict and sentence ----------
 export type Verdict = 'guilty' | 'acquitted' | 'hung';
 export const verdictOf = (v: boolean[]): Verdict => {
   const g = v.filter(Boolean).length;

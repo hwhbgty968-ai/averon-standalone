@@ -2756,6 +2756,10 @@ export class CityWorld {
   public stationDoor(): { x: number; z: number } { return { x: this.venueInfo.get('police_station')?.cx ?? 35, z: 27.4 }; }
   /** Set while it is your day in court. */
   public courtSits: () => boolean = () => false;
+  /** Arrested for something small: a judge sees you before anybody locks a door. */
+  public onCharged: (reason: string, stars: number) => void = () => {};
+  /** Who was standing near enough to say so in court. */
+  public bystanders(r: number): number[] { return this.street.whoAll(this.playerPos.x, this.playerPos.z, r); }
 
   /** From your cell into the block, with the door about to open. */
   public enterBreak(plan: Plan, inside: () => void): void {
@@ -3274,7 +3278,7 @@ export class CityWorld {
     for (const n of ['day', 'night']) { const v = d?.group.getObjectByName(`view:${n}`); if (v) v.visible = (n === 'night') === night; }
   }
 
-  public stageShot(name: 'wide' | 'judge' | 'jury' | 'prosecutor' | 'you' | 'witness' | 'detective' | 'rivals' | 'audience' | 'guest' | 'table', cut = false): void {
+  public stageShot(name: 'wide' | 'judge' | 'jury' | 'prosecutor' | 'you' | 'witness' | 'detective' | 'rivals' | 'audience' | 'guest' | 'table' | 'close' | 'cross' | 'gallery', cut = false): void {
     const s = this.stage;
     if (!s) return;
     const court = s.kind === 'court';
@@ -3283,7 +3287,7 @@ export class CityWorld {
       : s.kind === 'debate'
       ? { wide: [-6.5, 3.4, -6.2, 0.6, 1.5, 4], you: [0.9, 1.75, 1.2, 0, 1.28, 4.15], rivals: [6.4, 2.1, 0.2, -1.4, 1.45, 4.1], audience: [2.6, 2.6, 3, -1.4, 0.7, -3] }
       : court
-      ? { wide: [-7.6, 4.0, -6.2, 1.6, 1.3, 3.2], judge: [0.6, 2.6, 3.1, 0, 2.0, 6.5], jury: [2.2, 2.4, 0.4, 8.6, 0.95, 1.4], prosecutor: [1.4, 1.75, 2.6, 2.55, 0.95, -0.1], you: [-1.6, 1.7, 2.7, -3.4, 0.9, -0.2], witness: [-3.6, 1.95, 2.3, -5.6, 1.5, 5.1] }
+      ? { wide: [-7.6, 4.0, -6.2, 1.6, 0.9, 3.2], judge: [0.6, 2.6, 3.1, 0, 1.68, 6.5], jury: [2.2, 2.4, 0.4, 8.6, 0.3, 1.4], prosecutor: [1.5, 1.8, 2.3, 2.5, 0.85, -0.1], you: [-1.7, 1.75, 2.5, -3.4, 0.7, -0.2], witness: [-4.45, 1.86, 2.35, -5.55, 1.14, 4.75], close: [-4.85, 1.82, 3.2, -5.58, 1.38, 4.75], cross: [-0.8, 2.1, -2.3, -5.0, 0.1, 4.75], gallery: [-3.3, 2.0, -0.9, -6.3, 0.2, -4.9] }
       : { wide: [-2.7, 2.6, -2.5, 0.35, 0.9, 1.0], detective: [-0.95, 1.4, -0.75, 0.02, 0.62, 1.95], you: [1.05, 1.4, 2.4, -0.02, 0.6, -0.6] };
     const v = set[name] ?? set.wide;
     s.pos.set(s.o.x + v[0], v[1], s.o.z + v[2]);
@@ -3295,6 +3299,37 @@ export class CityWorld {
   private stageCut = false;
   private stageBack: THREE.Vector3 | null = null;
 
+  /** Whoever is giving evidence. Nobody is in the box until they are called. */
+  private boxed: { h: Human; pose: 'calm' | 'point' | 'upset' | 'swear'; t: number } | null = null;
+  public callWitness(who: { seed: number; kind: string } | null): void {
+    const d = this.stageDef;
+    if (this.boxed) { letGo(this.boxed.h); this.boxed.h.group.removeFromParent(); this.boxed = null; }
+    if (!who || !d) return;
+    const suit = who.kind === 'officer' ? { jacket: '#1b2a4a', pants: '#151c2c', stripe: '#c8d2e0' } : who.kind === 'detective' ? { jacket: '#3a3f4a', pants: '#23262d' } : { jacket: ['#2b3140', '#3d2f2a', '#26352f', '#40404a'][who.seed % 4], pants: '#22242b', suit: true };
+    const h = who.kind === 'eye' ? this.createPedestrian(who.seed % 60) : buildHuman(who.seed % 60, false, suit);
+    h.group.position.set(-5.6, 0.2, 4.75);
+    h.group.rotation.y = Math.PI - 0.5;
+    d.group.add(h.group);
+    this.boxed = { h, pose: 'calm', t: 0 };
+  }
+  public witnessPose(p: 'calm' | 'point' | 'upset' | 'swear'): void { if (this.boxed) { this.boxed.pose = p; this.boxed.t = 0; } }
+  private boxCam(): void {
+    const b = this.boxed;
+    if (!b) return;
+    b.t += this.frameDt;
+    const k = this.ease(0.12), arm = (a: THREE.Object3D, x: number, z: number, low: number): void => { const e = a.userData.lower as THREE.Object3D | undefined; a.rotation.x += (x - a.rotation.x) * k; a.rotation.z += (z - a.rotation.z) * k; if (e) e.rotation.x += (low - e.rotation.x) * k; };
+    const breath = Math.sin(this.simTime * 1.5) * 0.02, shake = b.pose === 'upset' ? Math.sin(this.simTime * 23) * 0.012 : 0;
+    if (b.pose === 'point') arm(b.h.rightArm, -1.5, 0, -0.05); else if (b.pose === 'swear') arm(b.h.rightArm, -0.6, 0, -2.1); else arm(b.h.rightArm, -0.62 + breath + shake, 0, b.pose === 'upset' ? -1.5 : -0.75);
+    arm(b.h.leftArm, -0.62 + breath - shake, 0, b.pose === 'upset' ? -1.5 : -0.75);
+  }
+
+  /** Months go by, and it is the same room. */
+  public stagePass(title: string, then: () => void): void {
+    if (!this.stage) return then();
+    this.cine = null;
+    this.startCine({ title, dur0: 1.3, dur1: 0.7, mid: () => { this.callWitness(null); this.stageShot('wide', true); then(); } });
+  }
+
   /** Juror n stands for guilty, stays seated for not guilty. */
   public jurorVote(n: number, guilty: boolean): void {
     const q = this.stageDef?.cast[n];
@@ -3304,6 +3339,7 @@ export class CityWorld {
   private stageCam(): void {
     const s = this.stage!;
     s.t += this.frameDt;
+    this.boxCam();
     if (this.stageCut) { this.camera.position.copy(s.pos); this.stageCut = false; }
     // Slow push-in, like a film camera on a dolly
     const p = s.pos.clone().lerp(s.look, Math.min(0.09, s.t * 0.011));
@@ -3320,14 +3356,15 @@ export class CityWorld {
   }
 
   /** Leave the set: walk free outside the police station. */
-  public endStage(free: boolean, then?: () => void): void {
+  public endStage(free: boolean, then?: () => void, title = 'FREE TO GO'): void {
+    this.callWitness(null);
     const back = this.stage?.kind === 'debate' || this.stage?.kind === 'boardroom' ? this.stageBack : null;
     this.stage = null;
     if (!free) return;
     this.cine = null;
     const info = this.venueInfo.get('police_station');
     this.startCine({
-      title: back ? '' : 'FREE TO GO', dur0: 1.2, dur1: 1.0,
+      title: back ? '' : title, dur0: 1.2, dur1: 1.0,
       mid: () => {
         this.leaveInterior(back ?? new THREE.Vector3(info?.cx ?? 35, 0.32, 27.0), Math.PI);
         this.placeCameraBehind();

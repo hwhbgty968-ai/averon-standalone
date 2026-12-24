@@ -1191,8 +1191,13 @@ export function buildInterior(
     cyl(0.7, 0.7, 0.12, std('#1f3352', 0.5), 0, 3.95, D / 2 - 0.27, 28).rotation.x = Math.PI / 2;
     for (const sx of [-4.4, 4.4]) { cyl(0.04, 0.04, 3.4, brass, sx, 1.7, 6.9, 8); box(0.9, 1.5, 0.05, std(sx < 0 ? '#1f3352' : '#7a2430', 0.8), sx + 0.45, 2.6, 6.9); }
     box(0.4, 0.05, 0.12, oakD, 0.9, 2.05, 5.3);
-    box(1.8, 1.0, 1.5, oakD, -5.6, 0.5, 4.8, true);
-    box(2.0, 0.1, 0.3, oak, -5.6, 1.04, 4.1);
+    // The witness box: a step up, three sides to hold on to, and nowhere to look but at everybody
+    box(1.9, 0.2, 1.7, oakD, -5.6, 0.1, 4.9, true);
+    box(1.9, 0.95, 0.1, oak, -5.6, 0.6, 4.07, true);
+    for (const sx of [-0.9, 0.9]) box(0.1, 0.95, 1.6, oakD, -5.6 + sx, 0.6, 4.9, true);
+    box(2.0, 0.07, 0.24, oakD, -5.6, 1.1, 4.1);
+    for (const sx of [-0.9, 0.9]) box(0.2, 0.07, 1.6, oakD, -5.6 + sx, 1.1, 4.9);
+    cyl(0.012, 0.012, 0.3, brass, -4.98, 1.27, 4.1, 6); cyl(0.03, 0.03, 0.07, std('#15161a', 0.5), -4.98, 1.44, 4.1, 8);
     for (const [x, y] of [[7.6, 0.35], [9.1, 0.8]]) box(1.5, y, 8, oakD, x, y / 2, 1.2, true);
     box(0.14, 1.0, 8.2, oak, 6.7, 0.5, 1.2, true);
     for (const x of [-3, 2.6]) {
@@ -1222,10 +1227,9 @@ export function buildInterior(
       return q;
     };
     put(33, 0, 1.36, 6.6, Math.PI, true, { jacket: '#101014', pants: '#101014' });
-    put(50, 2.6, 0.02, -0.1, 0.1, false, { jacket: '#1d2a45', pants: '#1a2338' });
-    put(31, -4.1, 0.02, -0.1, 0, false, { jacket: '#4a2230', pants: '#1d1b22' });
+    put(51, 2.6, 0.02, -0.1, 0.1, false, { jacket: '#1d2a45', pants: '#1a2338', suit: true });
+    put(41, -4.1, 0.02, -0.1, 0, false, { jacket: '#4a2230', pants: '#1d1b22', suit: true });
     put(72, -10.0, 0.02, 1.5, Math.PI / 2, false, { jacket: '#1b2a4a', pants: '#151c2c', hat: '#111827', stripe: '#c8d2e0' });
-    put(20, -5.6, 0.55, 5.1, Math.PI - 0.5, true);
     for (let i = 0; i < 12; i++) cast.push(put(61 + i * 5, i < 6 ? 7.5 : 9.0, i < 6 ? 0.36 : 0.81, -2.1 + (i % 6) * 1.32, -Math.PI / 2, true));
     for (let i = 0; i < 9; i++) put(15 + i * 7, -8.4 + (i % 5) * 1.5 + (i > 4 ? 11.6 : 0), 0.04, i % 2 ? -3.7 : -5.2, 0, true);
   } else {

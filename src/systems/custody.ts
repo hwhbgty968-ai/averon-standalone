@@ -4,6 +4,7 @@ import type { GunCare, ItemId } from './inventory';
 import { DAY } from './prison';
 import type { Row } from './inside';
 import { isKilling, weightOf, type CaseFile, type Interview } from './justice';
+import type { Docket } from './trial';
 
 export interface Seized { guns: Partial<Record<GunId, number>>; care: Partial<Record<GunId, GunCare>>; items: Partial<Record<ItemId, number>>; dirty: number }
 export interface BailSave {
@@ -41,50 +42,48 @@ export interface LawSave {
   seized: Seized | null;
   /** You left before they could. It is still waiting. */
   row?: Row;
+  /** The case you are in the middle of. It can last for years. */
+  docket?: Docket;
+  /** What has been said in court lately, so that nobody says it again. */
+  said?: string[];
 }
 export const newLaw = (): LawSave => ({ bail: null, missed: 0, escapes: 0, fugitive: false, parole: 0, owed: 0, breaking: false, count: 0, full: 0, heard: false, worked: false, seized: null });
 
 // ---------- The bail hearing ----------
-export type Worry = 'run' | 'danger' | 'record';
-export type Promise_ = 'ties' | 'curfew' | 'unarmed' | 'honest' | 'insist';
-export const WORRIES: Record<Worry, { says: string; best: Promise_ }> = {
-  run: { says: 'The defendant has money and a fast car, your honour. What is stopping them being on a plane by tonight?', best: 'ties' },
-  danger: { says: 'Look at what is on this charge sheet. The public should not have to share a street with the defendant.', best: 'unarmed' },
-  record: { says: 'This is not the first time the defendant has sat in that chair. Why would this time be any different?', best: 'honest' },
-};
-export const PROMISES: Record<Promise_, string> = {
-  ties: 'Everything I own is in this city. I am not going anywhere',
-  curfew: 'I will be indoors from eleven until five, every night',
-  unarmed: 'I will not carry a weapon while I wait',
-  honest: 'I have let this court down before. I know what it costs',
-  insist: 'I have done nothing wrong, and this is a waste of my time',
-};
+export type Worry = 'run' | 'danger' | 'record' | 'meddle';
+export type Promise_ = 'ties' | 'curfew' | 'unarmed' | 'honest' | 'away' | 'insist';
+/** What the prosecutor is afraid of, and the promise that answers it. The words are in trialLines.ts. */
+export const ANSWERS: Record<Worry, Promise_> = { run: 'ties', danger: 'unarmed', record: 'honest', meddle: 'away' };
 
-export interface Standing { arrests: number; missed: number; escapes: number; home: boolean; firms: number; trust: number; lawyer: boolean }
+export interface Standing { arrests: number; missed: number; escapes: number; home: boolean; firms: number; trust: number; lawyer: boolean; /** Times you have asked before. */ asked?: number }
 export interface Hearing { risk: number; worries: Worry[]; curfew: boolean; unarmed: boolean }
-/** How much of a gamble you are. Under 16 you walk, 78 and over you stay in. */
+/** How much of a gamble you are. Under 16 you walk, 78 and over you stay in. Most people get bail: it is the price that hurts. */
 export function openHearing(c: CaseFile, s: Standing): Hearing {
-  const w = weightOf(c), risk = 14 + w * 4 + (isKilling(c) ? 16 : 0) + Math.min(18, s.arrests * 3) + s.missed * 26 + s.escapes * 40 - (s.home ? 10 : 0) - Math.min(12, s.firms * 3) - (s.trust - 50) * 0.2 - (s.lawyer ? 8 : 0);
-  const rank: [Worry, number][] = [['run', 10 + s.missed * 26 + s.escapes * 40 - (s.home ? 6 : 0)], ['danger', w * 3], ['record', s.arrests * 5 + s.missed * 10]];
-  return { risk, worries: rank.sort((a, b) => b[1] - a[1]).slice(0, 2).map((r) => r[0]), curfew: false, unarmed: false };
+  const w = weightOf(c), risk = 10 + Math.min(40, w * 2.4) + (isKilling(c) ? 10 : 0) + Math.min(14, s.arrests * 2) + s.missed * 14 + s.escapes * 45 - (s.home ? 10 : 0) - Math.min(12, s.firms * 3) - (s.trust - 50) * 0.2 - (s.lawyer ? 8 : 0) - (s.asked ?? 0) * 14;
+  const rank: [Worry, number][] = [['run', 10 + s.missed * 26 + s.escapes * 40 - (s.home ? 6 : 0)], ['danger', w * 3], ['record', s.arrests * 5 + s.missed * 10], ['meddle', c.proof.witness ? 9 + c.proof.witness * 12 : 0]];
+  return { risk, worries: rank.filter((r) => r[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, w < 5 ? 1 : 3).map((r) => r[0]), curfew: false, unarmed: false };
 }
 export function promise(h: Hearing, worry: Worry, p: Promise_): 'good' | 'fine' | 'bad' {
   if (p === 'curfew') h.curfew = true;
   if (p === 'unarmed') h.unarmed = true;
   if (p === 'insist') { h.risk += 8; return 'bad'; }
-  if (WORRIES[worry].best === p) { h.risk -= 15; return 'good'; }
+  if (ANSWERS[worry] === p) { h.risk -= 13; return 'good'; }
   h.risk -= p === 'curfew' || p === 'unarmed' ? 9 : 3; // a condition is always worth something
   return 'fine';
 }
 export type Ruling = { kind: 'free' } | { kind: 'bail'; amount: number } | { kind: 'refused' };
-export function rule(h: Hearing, c: CaseFile): Ruling {
+/** `means` is what you have in the world. A price that does not hurt would not bring anybody back. */
+export function rule(h: Hearing, c: CaseFile, means = 0): Ruling {
   if (h.risk >= 78) return { kind: 'refused' };
   if (h.risk < 16) return { kind: 'free' };
-  return { kind: 'bail', amount: Math.round((500 + weightOf(c) * 420 + h.risk * 22) / 100) * 100 };
+  const w = Math.min(20, weightOf(c));
+  return { kind: 'bail', amount: Math.round((500 + w * 420 + h.risk * 26 + Math.min(400000, Math.max(0, means) * (0.015 + w * 0.006))) / 100) * 100 };
 }
 /** The bondsman keeps this whatever happens. */
 export const bondFee = (amount: number): number => Math.round(amount * 0.12);
 export const COURT_IN = 420;
+/** Between one day in court and the next. */
+export const NEXT_IN = 300;
 /** The doors open this long before you are due. */
 export const DOORS = 180;
 export const BREACH_MAX = 40;
@@ -107,7 +106,7 @@ export function tickLaw(l: LawSave, now: { inside: boolean; armed: boolean; mask
   }
   if (l.parole > 0 && --l.parole <= 0) out.push('licence');
   if (l.count > 0 && --l.count <= 0) out.push('count');
-  if (l.fugitive && l.count <= 0 && !now.inside && !now.wanted && rnd() < (now.masked ? 0.0012 : 0.006)) out.push('spotted');
+  if ((l.fugitive || (l.docket && !b)) && l.count <= 0 && !now.inside && !now.wanted && rnd() < (now.masked ? 0.0012 : 0.006)) out.push('spotted');
   return out;
 }
 

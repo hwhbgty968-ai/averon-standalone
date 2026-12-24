@@ -10,7 +10,7 @@ import { settleSave } from './systems/cloudSave';
 import { CityWorld } from './world/cityWorld';
 import { AppUI } from './ui/appUI';
 import { type CrimeKind } from './systems/crime';
-import { isSerious, recordCrime, type Charge } from './systems/justice';
+import { isSerious, placeCrime, recordCrime, type Charge } from './systems/justice';
 import { JusticeFlow } from './ui/justiceFlow';
 import { Shell } from './ui/shell';
 import { CivicUI } from './ui/civicUI';
@@ -81,6 +81,7 @@ ui.heist = heist;
 const custody = new CustodyUI(ui, store, world, court);
 ui.custody = custody;
 heist.cells = custody;
+world.onCharged = (reason, stars) => court.appearance(reason, stars);
 world.courtSits = () => custody.doors && !court.active;
 ui.bag = new BagUI(store, world, { redraw: () => ui.redraw() });
 world.setOwnFuel(store.life.tank ? store.life.fuel ?? 100 : 100); // tanks used to run dry in minutes: everybody starts again with a full one
@@ -119,6 +120,8 @@ crime.onCrime = (r) => {
   if (!c || (!r.cop && !r.witnesses && !r.gun)) return; // nobody knows it was you
   // A mask hides who it was, though not from an officer who catches you. Gloves leave nothing on the door handle
   recordCrime(store.crime.case, c, { witnesses: store.wearing('mask') ? Math.floor(r.witnesses * 0.3) : r.witnesses, cop: r.cop, gun: r.gun, quiet: store.hushed(world.guns.gun?.id), car: r.car && !store.wearing('gloves'), phone: false });
+  const at = world.playerAt(), cell = world.getBlockAt(at.x, at.z);
+  placeCrime(store.crime.case, c, { place: cell ? DISTRICT_NAME[cell.district] : at.z < LAND_Z ? 'the county road' : 'the seafront', hour: store.clockTime, wet: world.rain > 0.3 }, r.witnesses ? world.bystanders(32).slice(0, 3) : []);
 };
 let topStars = 0;
 crime.onToast = (t, m, k) => store.toast(t, m, k);
@@ -129,9 +132,8 @@ crime.onBusted = (stars) => {
   // What you are arrested for is settled now, not when you reach the car
   const file = structuredClone(store.crime.case), grave = isSerious(file) || !!store.law.bail || store.law.fugitive;
   world.cuff(() => {
-    if (grave) { store.crime.case = file; return court.arrest(); }
-    store.arrest('chase', stars);
-    world.sendToJail();
+    store.crime.case = file;
+    if (grave) court.arrest(); else court.appearance('chase', stars);
   });
 };
 crime.onEscaped = () => {
@@ -551,7 +553,7 @@ function animate(now: number): void {
   ui.updateWorldHud();
 }
 
-if (store.crime.custody && (store.life.jailSec ?? 0) <= 0) court.arrest(); // closed the game mid-trial: the court waits
+if (store.crime.custody && (store.life.jailSec ?? 0) <= 0) court.resume(); // closed the game mid-trial: the court waits
 
 // For testing while developing. Left out of the real build.
 if ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV) Object.assign(window, { averon: { store, world, ui, heist } });

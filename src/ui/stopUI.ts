@@ -26,7 +26,7 @@ export class StopUI {
     const run = { label: 'Drive off.', danger: true, pick: () => end('fled') };
     if (drunk) {
       this.show({ speaker: who, text: '"Before anything else." They lean in, and lean out again. "How many have you had? Do not say two. Everybody says two."', choices: [
-        { label: 'More than two.', pick: () => { const r = st.policeComply(); this.show(null); this.world.beat!.settle(r.arrested ? 'arrest' : 'done'); if (r.arrested) this.world.cuff(() => { st.arrest('drink driving'); this.world.sendToJail(); }); } }, run] });
+        { label: 'More than two.', pick: () => { const r = st.policeComply(); this.show(null); this.world.beat!.settle(r.arrested ? 'arrest' : 'done'); if (r.arrested) this.world.cuff(() => this.world.onCharged('drink driving', 0)); } }, run] });
       return;
     }
     const plead = (p: Plea): void => {

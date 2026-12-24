@@ -7,6 +7,8 @@ import type { GameStore } from '../systems/gameStore';
 import { newPlan, type HeistSim, type Plan } from '../systems/heist';
 import { PROOFS, chargeList, evidence, type Proof } from '../systems/justice';
 import { GREYWATER } from '../systems/outlands';
+import { angleOf, fill, monthsWord, nameOf } from '../systems/trial';
+import { KIND_WORD } from '../systems/trialLines';
 import { inDays } from '../systems/prison';
 import type { CityWorld } from '../world/cityWorld';
 import type { MissionHud } from '../world/crimeWorld';
@@ -58,12 +60,27 @@ export class CustodyUI {
       make('law-top', `<b>${clock(b.due)}</b><span>${this.doors ? 'Court is sitting. Go to the police station' : `until court. Doors open at ${clock(DOORS)}`}</span>`);
       strength();
       make('law-note', [`${b.amount ? `${money(b.amount)} bail${b.bond ? ', put up by Dusty Bonds' : ', yours again once you turn up'}` : 'Released on your word'}.`, b.curfew ? 'Indoors 23:00 to 05:00.' : '', b.unarmed ? 'No weapon in your hands outdoors.' : ''].filter(Boolean).join(' '));
+      const d = l.docket;
+      if (d) {
+        make('law-head', `<h4>The case so far</h4><p>${d.months ? `${monthsWord(d.months).replace(/^a/, 'A')} since you were arrested` : 'You were arrested yesterday'}.${d.saga ? ' It is turning into one of the long ones.' : ''}</p>`);
+        make('law-trail', d.trail.slice(-5).map((t) => `<li><b>${t.m ? monthsWord(t.m).replace(/^a/, 'A') : 'Day one'}</b>${t.text}</li>`).join(''));
+        const todo = d.list.filter((w) => !w.done);
+        make('law-head', `<h4>${todo.length} witness${todo.length === 1 ? '' : 'es'} still to come</h4>`);
+        make('law-who', todo.map((w) => `<li><b>${nameOf(w)}</b> <em>${KIND_WORD[w.kind]}</em>${b.investigator ? w.pts.filter((q) => q.weak).map((q) => `<p>${fill(angleOf(w, q).weak[q.i][3], c, d.months)}</p>`).join('') : ''}</li>`).join(''));
+      }
+      row('Go straight to court', 'Skip the wait. The day in court starts now.', 'Skip', this.world.isBusy() || this.world.crime.wanted.stars > 0 ? null : () => { this.ui.closePanels(); this.court.trialDay(); });
       make('law-head', '<h4>Get ready</h4>');
-      row('Hire an investigator', 'Finds the hole in every piece of evidence, so you know what to say in court.', b.investigator ? 'Working on it' : money(1200), b.investigator ? null : () => st.prepareCase('investigator'), true);
+      row('Hire an investigator', 'Finds out what is wrong with every witness, so you know what to ask them.', b.investigator ? 'Working on it' : money(1200), b.investigator ? null : () => st.prepareCase('investigator'), true);
       row('Ask for evidence to be thrown out', 'Ms. Reyes goes after whatever was badly handled. It works a little more often than not.', b.motion ? 'Heard' : money(800), b.motion ? null : () => st.prepareCase('motion'));
       row('Have a word with the witness', 'Vesper knows somebody. If it gets out, your bail is gone and the case gets worse.', !c.proof.witness ? 'No witness' : b.leaned ? 'Done' : money(1500), b.leaned || !c.proof.witness ? null : () => {
         if (st.prepareCase('witness') === 'caught') { this.ui.closePanels(); this.world.crime.commit('warrant', true); }
       });
+      return;
+    }
+    if (l.docket) {
+      make('law-top', '<b>Wanted</b><span>You did not turn up to court, and they have not forgotten</span>');
+      strength();
+      make('law-note', 'The case carries on as soon as they find you. The jury will be told that you ran.');
       return;
     }
     if (l.fugitive) {

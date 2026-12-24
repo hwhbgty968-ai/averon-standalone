@@ -1793,7 +1793,7 @@ export class AppUI {
         const res = this.store.policeComply();
         this.closeDialogue();
         if (res.arrested) {
-          this.world.cuff(() => { this.store.arrest('drink driving'); this.world.sendToJail(); });
+          this.world.cuff(() => this.world.onCharged('drink driving', 0));
         }
         return;
       }

@@ -351,6 +351,12 @@ export class Streetscape {
     return who < 0 ? null : { who, d: Math.sqrt(bd) };
   }
 
+  /** Everybody within reach, nearest first. */
+  public whoAll(x: number, z: number, r: number): number[] {
+    if (!this.walking) return [];
+    return this.pState.map((p, i) => ({ i, d: (p.x - x) ** 2 + (p.z - z) ** 2, out: p.gone > 0 })).filter((q) => !q.out && q.d < r * r).sort((a, b) => a.d - b.d).map((q) => q.i);
+  }
+
   public panic(x: number, z: number, r: number): void {
     for (const p of this.pState) {
       if ((p.x - x) ** 2 + (p.z - z) ** 2 > r * r) continue;

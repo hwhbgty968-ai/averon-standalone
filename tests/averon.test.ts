@@ -6,7 +6,7 @@ import { installLightSkip, installNearShadow, timeOfDay } from '../src/world/cin
 import { buildCar, buildTruck } from '../src/world/cars';
 import { CONTRACTS, WantedLevel, fenceCut, kerb, payFor, pickCell, roadRoute } from '../src/systems/crime';
 import { RIVALS, undercroftDoor } from '../src/systems/crime';
-import { PROOFS, answer, coolCase, defend, evidence, isSerious, newCase, newInterview, openTrial, recordCrime, sentence, verdictOf, vote } from '../src/systems/justice';
+import { answer, coolCase, evidence, isSerious, newCase, newInterview, recordCrime, sentence } from '../src/systems/justice';
 import { CANDIDATES, DISTRICTS, budget, countVotes, districtShare, giveMomentum, judgeAnswer, newCivics, poll, tickCivics, QUESTIONS } from '../src/systems/civics';
 import { FUEL, METRO, signal } from '../src/systems/services';
 import { GameStore } from '../src/systems/gameStore';
@@ -549,18 +549,7 @@ describe('AVERON city life: venues & consequences', () => {
     expect(isSerious(c)).toBe(false); // gone cold
   });
 
-  it('trials reward spotting weak evidence and punish a strong case', () => {
-    const run = (strength: number, good: boolean): string => {
-      const c = newCase();
-      c.charges.murder = 1;
-      c.proof = { witness: strength, ballistics: strength, cctv: strength };
-      const iv = newInterview(c);
-      const t = openTrial(iv, c, good, () => 0.5);
-      for (const p of t.exhibits) defend(t, p, good ? PROOFS[p].weak : 'concede');
-      return verdictOf(vote(t));
-    };
-    expect(run(0.7, true)).toBe('acquitted');
-    expect(run(1.5, false)).toBe('guilty');
+  it('a plea is lighter than a verdict, and the truth counts', () => {
     const c = newCase();
     c.charges.murder = 1;
     expect(sentence(c, 50, true).sec).toBeLessThan(sentence(c, 50, false).sec);
