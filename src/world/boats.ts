@@ -355,15 +355,15 @@ const MAKE: Record<BoatKind, (k: Kit, tint: string) => void> = {
     for (const s of [1, -1]) k.box(0.06, 0.85, 3.2, s * 2.51, 5.6, 4.7, '#0c1820', { part: 'glass' });
     k.box(5.5, 0.16, 4.7, 0, 6.32, 4.6, tint);
     k.profile([[-6.6, 4.2], [-7.0, 7.0], [-5.0, 7.0], [-4.4, 4.2]], 1.9, tint, undefined, 0.15); k.box(1.7, 0.4, 2.0, 0, 7.1, -6.0, '#1d2228');
-    k.cyl(0.07, 0.1, 3.4, 0, 8.0, 3.6, '#e6ebf0'); k.box(1.4, 0.12, 0.2, 0, 7.2, 4.0, '#e6ebf0');
+    k.cyl(0.07, 0.1, 3.4, 0, 8.0, 3.6, '#e6ebf0'); k.box(1.4, 0.12, 0.2, 0, 7.2, 3.7, '#e6ebf0');
     k.finish = 'dull';
-    for (let i = 0; i < 4; i++) for (const s of [1, -1]) { k.box(2.0, 0.1, 0.5, s * 1.7, 4.62, 0.8 - i * 1.3, '#b98f5c'); k.box(2.0, 0.42, 0.08, s * 1.7, 4.86, 0.56 - i * 1.3, '#b98f5c'); }
+    for (let i = 0; i < 4; i++) for (const s of [1, -1]) { k.box(2.0, 0.1, 0.5, s * 1.7, 4.62, 0.8 - i * 1.3, '#b98f5c'); k.box(2.0, 0.42, 0.08, s * 1.7, 4.86, 0.56 - i * 1.3, '#b98f5c'); for (const e of [-0.8, 0.8]) k.box(0.07, 0.42, 0.46, s * 1.7 + e, 4.38, 0.78 - i * 1.3, '#4a4f55', { air: true }); }
     k.finish = 'paint';
     for (const s of [1, -1]) {
       k.rail(Array.from({ length: 9 }, (_, i) => [s * 3.4, 4.2, -10.2 + i * 1.5] as [number, number, number]), 0.95, '#e6ebf0', 3);
       k.rail([0.78, 0.87, 0.95].map((t) => [s * (h.side(t) - 0.2), h.top(t), h.z(t)] as [number, number, number]), 0.8, '#e6ebf0', 2);
       lifeRing(k, s * 3.36, 2.2, 5.2, Math.PI / 2);
-      k.box(0.9, 0.7, 3.0, s * 2.9, 5.0, -8.2, '#e8702a');
+      k.box(0.9, 0.7, 3.0, s * 2.9, 4.54, -8.2, '#e8702a');
     }
     nav(k, 2.6, 6.0, 6.4, [0, 9.8, 3.6]);
     for (const s of [1, -1]) for (let i = 0; i < 6; i++) k.ball(0.09, s * 3.2, 3.95, -8.5 + i * 3, '#ffe3a8', 'lamp');

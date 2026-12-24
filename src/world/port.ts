@@ -175,6 +175,7 @@ export class Port {
     }
     for (const [x, z, h] of [[-9, -4.6, 3], [-8, -4.7, 2], [9.2, -4.5, 3], [8, -4.6, 1], [3, -5, 2]]) for (let i = 0; i < h; i++) k.box(0.86, 0.34, 0.6, mx + x, 0.67 + i * 0.35, mz + z, i % 2 ? '#2f6f8f' : '#e07a2c');
     k.box(3.2, 2.3, 0.08, mx, 3.2, mz - 6.4, '#24476e', { air: true });
+    for (const y of [2.3, 4.1]) k.box(7, 0.09, 0.09, mx, y, mz - 6.48, '#2f6f63', { air: true }); // rails between the posts carry the board
     this.sign("ROSA'S FISH MARKET", 'LANDED THIS MORNING', '#7a2a1c', '#fff4e0', '#ffd9a0', 7.4, mx, 5.55, mz + 7.9);
     this.sign('WE BUY YOUR CATCH', 'RODS · BAIT · ICE', '#17324f', '#ffffff', '#f2c430', 3.1, mx, 3.2, mz - 6.33);
     for (const x of [-6, 0, 6]) k.cyl(0.32, 0.1, 0.22, mx + x, 4.7, mz, '#ffe2ad', { part: 'lamp', air: true });
@@ -273,7 +274,7 @@ export class Port {
     for (let i = 0; i < 9; i++) k.box(0.56, 0.06, 1.6, 77.36 + i * 0.56, 3.0, 169.1, i % 2 ? '#ffffff' : '#2f6f8f', { rx: 0.35, air: true });
     k.box(5, 0.2, 3.2, 79.6, 3.2, 167.1, '#24476e', { air: true }); k.box(2.8, 1.0, 0.08, 79.6, 2.1, 168.52, '#0c1820', { part: 'glass', air: true }); k.box(3.2, 0.1, 0.5, 79.6, 1.5, 168.7, '#b98f5c', { air: true });
     this.sign('BOAT HIRE', 'SKIFFS · SPEEDBOATS · YACHTS', '#17324f', '#ffffff', '#f2c430', 3.6, 79.6, 4.05, 168.4);
-    for (const [x, c] of [[76.7, '#e8702a'], [76.9, '#f2c430']] as const) k.ring(0.32, 0.08, x, 1.6, 168.6, c);
+    for (const [x, c] of [[77.8, '#e8702a'], [81.4, '#f2c430']] as const) k.ring(0.28, 0.07, x, 1.75, 168.55, c);
     this.place(k.build(), 70, 205, 45);
     // Boats asleep in their slips
     const slips: [BoatKind, number, number, string][] = [['skiff', 1, 183.8, '#a3402c'], ['sail', 1, 197, '#274e74'], ['runabout', 1, 211, '#1f6f8f'], ['sail', 1, 225.4, '#4d7a4c'], ['runabout', -1, 183.8, '#e0a020'], ['skiff', -1, 197, '#3f7a56'], ['sail', -1, 211, '#8a3a4c'], ['runabout', -1, 225.4, '#20262e']];
@@ -462,7 +463,7 @@ export class Port {
   private staff(): void {
     for (const spec of PORT_PEOPLE) {
       const h = buildHuman(spec.idx, false, { jacket: spec.jacket, pants: spec.pants, hat: spec.hat });
-      const y = spec.pose === 'sit' ? gullHeight(spec.x, spec.z) : this.host.solids.floorAt(spec.x, spec.z, 30, 0) ?? 0.5;
+      const y = spec.pose === 'sit' ? gullHeight(spec.x, spec.z) : Math.max(0.5, this.host.solids.floorAt(spec.x, spec.z, 30, 0) ?? 0.5); // the boardwalk is not in there yet when they arrive, so never lower than its planks
       h.group.position.set(spec.x, y, spec.z);
       h.group.rotation.y = spec.yaw;
       this.root.add(h.group);

@@ -1460,6 +1460,15 @@ export class CityWorld {
     );
     sSign.position.set(sx, 24, sz + 32);
     this.scene.add(sSign);
+    // A case behind it, on two legs that stand against the outside wall
+    const sBox = new THREE.Mesh(new THREE.BoxGeometry(36.4, 8.4, 0.7), new THREE.MeshStandardMaterial({ color: '#141c2c', roughness: 0.5, metalness: 0.4 }));
+    sBox.position.set(sx, 24, sz + 31.6); sBox.castShadow = true;
+    this.scene.add(sBox);
+    for (const x of [-13, 13]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.55, 20.4, 8), steel);
+      leg.position.set(sx + x, 10.2, sz + 31.6); leg.castShadow = true;
+      this.scene.add(leg);
+    }
 
     // ================= INDUSTRIAL YARD (center -323, -218) =================
     const ix = -323, iz = -218;
@@ -1635,7 +1644,9 @@ export class CityWorld {
       part(2.8, 0.2, 3, 0, 4.72, -0.1, white);
       part(0.18, 1.7, 1.5, 0, 5.5, -0.1, trimM);
       for (const y of [2.55, 2.95]) { part(4.8, 0.07, 0.07, 0, y, 2.75, trimM); for (const x of [-2.36, 2.36]) part(0.07, 0.07, 1.9, x, y, 1.8, trimM); }
-      for (let k = 0; k < 7; k++) part(1.1, 0.08, 0.3, 3, 0.25 + k * 0.28, 2.4 - k * 0.42, white);
+      for (const [x, z] of [[-2.36, 2.75], [0, 2.75], [2.36, 2.75], [-2.36, 0.88], [2.36, 0.88]]) part(0.08, 0.92, 0.08, x, 2.55, z, trimM);
+      for (let k = 0; k < 7; k++) part(1.1, 0.08, 0.3, 2.94, 0.25 + k * 0.28, 2.4 - k * 0.42, white);
+      for (const x of [2.44, 3.44]) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.16, 3.25), white); b.position.set(x, 1.04, 1.19); b.rotation.x = Math.atan2(0.28, 0.42); b.castShadow = true; lg.add(b); } // the two sides of the steps
       lg.position.set(bx + ox, 0.05, bz + oz);
       this.scene.add(lg);
     });
@@ -4920,7 +4931,7 @@ export class CityWorld {
             new THREE.PlaneGeometry(24, 9),
             new THREE.MeshBasicMaterial({ map: this.tickerTex, toneMapped: false })
           );
-          screen.position.set(cx + w / 2 + 0.12, Math.min(hh * 0.6, 34), cz);
+          screen.position.set(cx + w / 2 + 0.12, Math.max(Math.min(hh * 0.6, 34), hh - 9), cz); // high enough to clear the roofs next door
           screen.rotation.y = Math.PI / 2;
           this.scene.add(screen);
         }

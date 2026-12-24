@@ -178,7 +178,7 @@ export class HomesDistrict {
       this.scene.add(dash);
     }
     const nameN = this.streetSign('WILLOW HEIGHTS DRIVE');
-    nameN.position.set(-90, 2.4, -257.5);
+    nameN.position.set(-127, 2.4, -264.5);
     this.scene.add(nameN);
     const nameS = this.streetSign('CORAL BAY PROMENADE');
     nameS.position.set(-30, 2.4, 165.5);
@@ -187,7 +187,8 @@ export class HomesDistrict {
     for (const site of HOME_SITES) this.buildOne(site);
   }
 
-  private streetSign(text: string): THREE.Mesh {
+  /** A road name on a board, readable from both sides, on two posts. */
+  private streetSign(text: string): THREE.Group {
     const c = document.createElement('canvas');
     c.width = 512;
     c.height = 64;
@@ -200,7 +201,17 @@ export class HomesDistrict {
     ctx.fillText(text, 256, 44);
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    return new THREE.Mesh(new THREE.PlaneGeometry(6, 0.75), new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide }));
+    const out = new THREE.Group(), steel = M('#5b6470', 0.5, 0.5), face = new THREE.MeshBasicMaterial({ map: tex });
+    const board = new THREE.Mesh(new THREE.BoxGeometry(6.06, 0.81, 0.06), steel);
+    out.add(board);
+    for (const s of [1, -1]) {
+      const f = new THREE.Mesh(new THREE.PlaneGeometry(6, 0.75), face);
+      f.position.z = s * 0.035; f.rotation.y = s > 0 ? 0 : Math.PI;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 2.9, 8), steel);
+      post.position.set(s * 2.6, -0.98, -0.0); post.castShadow = true;
+      out.add(f, post);
+    }
+    return out;
   }
 
   private buildOne(site: HomeSite): void {

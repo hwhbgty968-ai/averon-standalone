@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { gripAt, lookAt, type Look } from '../systems/seasons';
+import { climate } from '../systems/outlands';
 
 /** Shared by every lit surface in the city: turned leaves, lying snow, yellow grass, blossom. */
 const U = { x: 0, y: 0, z: 0, w: 0 };
@@ -136,7 +137,8 @@ export class SeasonFx {
       a.needsUpdate = true;
       f.position.set(cam.x, Math.max(0, cam.y - 10), cam.z);
     }
-    const lots = Math.max(l.leaf, l.bloom * 0.7), b = this.bits, bm = b.material as THREE.PointsMaterial;
+    const land = climate(cam.x, cam.z), trees = cam.z > 215 ? 0 : Math.max(0, 1 - 2.5 * Math.max(land.desert, land.snow)); // nothing to shed any out at sea, in the desert or up in the snow
+    const lots = Math.max(l.leaf, l.bloom * 0.7) * trees, b = this.bits, bm = b.material as THREE.PointsMaterial;
     b.visible = outdoors && lots > 0.15 && cam.y < 40;
     if (b.visible) {
       const want = l.leaf > l.bloom ? '#c8641c' : '#f0b6c8';

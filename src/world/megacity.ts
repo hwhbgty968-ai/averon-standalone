@@ -130,6 +130,15 @@ class P {
     this.ch.solid.push(g);
   }
 
+  /** A straight bar between two points on the same upright plane: a spoke, or a leaning leg you can bump into. */
+  bar(x0: number, y0: number, x1: number, y1: number, z: number, t: number, col: string, firm = false): void {
+    const g = new THREE.BoxGeometry(Math.hypot(x1 - x0, y1 - y0), t, t).rotateZ(Math.atan2(y1 - y0, x1 - x0));
+    this.place(g, (x0 + x1) / 2, (y0 + y1) / 2, z);
+    paint(g, C(col));
+    this.ch.solid.push(g);
+    if (firm) for (let k = 0; k < 8; k++) this.solids.box(this.cx + x0 + ((x1 - x0) * (k + 0.5)) / 8, this.cz + z, t + Math.abs(x1 - x0) / 8, t, y0 + ((y1 - y0) * k) / 8, y0 + ((y1 - y0) * (k + 1)) / 8);
+  }
+
   /** Triangular roof prism with its ridge along x (or z). */
   prism(w: number, h: number, d: number, x: number, z: number, col: string, y0: number, alongX = true): void {
     const base = new THREE.CylinderGeometry(1, 1, 1, 3);
@@ -260,7 +269,7 @@ const B: Record<ArchId, Builder> = {
   },
   mall: (p, c, r) => {
     p.fac(3, 62, 14, 40, 0, -10);
-    p.glowBox(30, 3, 0.4, 0, 10.4, 9);
+    p.glowBox(30, 3, 0.4, 0, 10.15, 9);
     p.box(70, 0.15, 24, 0, 24, '#4a4f59', 0.3);
     for (let i = 0; i < 12; i++) p.box(2.2, 1.2, 4.2, -30 + i * 5.4, 24 + (i % 2 ? -5 : 5), pick(r, ['#c0392b', '#2c3e50', '#d4ac0d', '#7f8c8d', '#1e8449']), 0.45);
     p.solidRect(0, -10, 62, 40, 14);
@@ -271,7 +280,7 @@ const B: Record<ArchId, Builder> = {
     p.cyl(7, 7, 0.4, 0, 0, '#d1d5db', 22.6, 20);
     p.glowBox(1.6, 0.3, 7, 0, 0, 23, 0);
     p.glowBox(7, 0.3, 1.6, 0, 0, 23, 0);
-    p.glowBox(12, 1.2, 0.4, 0, 26, 14);
+    p.glowBox(12, 1.2, 0.4, 0, 25.15, 14);
     p.box(10, 1, 10, 22, 22, '#e5e7eb', 0.3);
     p.solidRect(0, 0, 50, 50, 22);
   },
@@ -291,8 +300,9 @@ const B: Record<ArchId, Builder> = {
     for (let i = 0; i < 8; i++) p.cyl(1, 1.1, 14, -26 + i * 7.4, 20, '#f1ece0', 0.3, 12);
     p.box(66, 0.8, 8, 0, 20, '#cfc8b4', 14.3);
     for (let s = 0; s < 4; s++) p.box(46 - s * 2, 0.4, 5 - s * 0.6, 0, 26 + s * 0.8, '#bdb7a5', 0.3 + s * 0.38);
+    p.cyl(9.8, 9.8, 8, 0, -8, '#ddd6c4', 14.5, 24);
     p.dome(10, 0, -8, '#7ea08f', 22.4);
-    p.glowBox(16, 3, 0.3, 0, 17.4, 9);
+    p.glowBox(16, 3, 0.3, 0, 17.12, 9);
     p.solidRect(0, 0, 60, 34, 16);
   },
   opera: (p, c, r) => {
@@ -321,8 +331,8 @@ const B: Record<ArchId, Builder> = {
     for (let s = 0; s < 5; s++) p.box(24 - s * 3, 0.5, 24 - s * 3, 0, 0, '#d6d1c2', 0.5 + s * 0.5);
     p.cone(3.4, 52, 0, 0, '#e8e4d6', 3, 4, Math.PI / 4);
     p.cyl(3, 3, 6, 0, 0, '#e8e4d6', 3, 4);
-    p.waterBox(8, 46, 0, 0, 0.35);
-    p.glowSph(0.8, 0, 56, 0);
+    p.waterBox(8, 46, 0, 0, 0.68);
+    p.glowSph(0.8, 0, 55.6, 0);
     p.solidRect(0, 0, 10, 10, 20);
   },
   pyramid: (p, c, r) => {
@@ -363,12 +373,13 @@ const B: Record<ArchId, Builder> = {
     p.box(34, 14, 14, 0, -8, '#cfc8b4');
     p.prism(34, 7, 14, 0, -8, '#5b6a78', 14.3, true);
     for (const x of [-9, 9]) {
-      p.box(8, 34, 8, x, 28, '#d6cfbb');
-      p.cone(6, 18, x, 28, '#4d6a6a', 34.3, 4, Math.PI / 4);
-      p.glowBox(2, 5, 0.3, x, 32.1, 24);
+      p.box(8, 34, 8, x, 28.3, '#d6cfbb');
+      p.cone(6, 18, x, 28.3, '#4d6a6a', 34.3, 4, Math.PI / 4);
+      p.glowBox(2, 5, 0.3, x, 32.4, 24);
     }
+    p.cyl(7.8, 7.8, 12, 0, -8, '#cfc8b4', 16.3, 24);
     p.dome(8, 0, -8, '#6a8a8a', 28.3);
-    p.glowBox(3, 8, 0.4, 0, 33, 6);
+    p.glowBox(3, 8, 0.4, 0, 32.1, 6);
     p.solidRect(0, 4, 24, 58, 20);
   },
   station: (p, c, r) => {
@@ -387,6 +398,7 @@ const B: Record<ArchId, Builder> = {
     const h = 150 + r() * 80;
     for (const [x, z] of [[-3, -3], [3, -3], [-3, 3], [3, 3]]) p.cyl(0.35, 0.55, h * 0.55, x, z, '#d94a3a', 0.3, 5);
     for (const [x, z] of [[-1.6, -1.6], [1.6, -1.6], [-1.6, 1.6], [1.6, 1.6]]) p.cyl(0.2, 0.35, h * 0.45, x, z, '#e8e8e8', 0.3 + h * 0.55, 5);
+    for (const [t, w] of [[0.18, 6.9], [0.36, 6.9], [0.55, 7.2], [0.7, 3.9], [0.85, 3.9], [1, 3.9]]) p.box(w, 0.5, w, 0, 0, t < 0.6 ? '#d94a3a' : '#e8e8e8', 0.05 + h * t); // decks that tie the legs together
     p.cyl(0.2, 0.3, 30, 0, 0, '#e8e8e8', 0.3 + h, 5);
     p.glowSph(1, 0, h + 31, 0);
     p.box(14, 5, 10, 18, 14, '#8a9099');
@@ -415,7 +427,7 @@ const B: Record<ArchId, Builder> = {
       p.box(18, 8, 28, x, z, cols[(i + j * 2) % 5]);
       p.prism(18, 3, 28, x, z, '#5f6670', 8.3, false);
       for (let d = 0; d < 3; d++) p.glowBox(3, 3.4, 0.2, x - 5 + d * 5, z + (j ? -14.1 : 14.1), 0.5);
-      p.box(3, 2.6, 8, x + 2, z + (j ? -20 : 20), pick(r, ['#e0e0e0', '#c0392b', '#2471a3']), 0.6);
+      p.box(8, 2.6, 2.6, x + 2, z + (j ? -16 : 16), pick(r, ['#e0e0e0', '#c0392b', '#2471a3']), 0.3); // parked along the alley: it is only 8 m wide
     }
     p.solidRect(0, 0, 62, 70, 10);
   },
@@ -423,7 +435,7 @@ const B: Record<ArchId, Builder> = {
     const cols = ['#c0392b', '#1f618d', '#d4ac0d', '#1e8449', '#7d3c98', '#e67e22', '#566573'];
     for (let i = 0; i < 6; i++) for (let j = 0; j < 5; j++) {
       const hgt = 1 + Math.floor(r() * 3);
-      for (let s = 0; s < hgt; s++) p.box(5.6, 2.6, 12, -28 + i * 11, -26 + j * 9.5, cols[Math.floor(r() * cols.length)], 0.3 + s * 2.6);
+      for (let s = 0; s < hgt; s++) p.box(5.6, 2.6, 12, -28 + i * 11, -25.2 + j * 12.6, cols[Math.floor(r() * cols.length)], 0.3 + s * 2.6);
     }
     for (const x of [-34, 34]) {
       p.box(1.2, 28, 1.2, x, -34, '#e8a317', 0.3);
@@ -450,18 +462,18 @@ const B: Record<ArchId, Builder> = {
     p.solidRect(0, 18, 40, 20, 14);
   },
   harbor: (p, c, r) => {
-    p.waterBox(c.w, 30, 0, -c.d / 2 + 15, 0.1);
+    p.waterBox(c.w - 0.1, 30, 0, -c.d / 2 + 15.05, 0.16);
     p.box(c.w, 0.5, c.d - 30, 0, 15, '#8a8f94', 0.3);
     p.box(56, 9, 14, 0, -26, '#2e3a46', 0.3);
     p.box(14, 12, 10, 20, -26, '#e8e4d6', 9.3);
     p.cyl(1.5, 1.5, 8, 24, -26, '#c0392b', 21.3, 8);
-    for (let i = 0; i < 8; i++) p.box(5.6, 2.6, 12, -26 + i * 6.2, -26, pick(r, ['#c0392b', '#1f618d', '#d4ac0d', '#1e8449']), 9.3);
+    for (let i = 0; i < 7; i++) p.box(5.6, 2.6, 12, -26 + i * 6.2, -26, pick(r, ['#c0392b', '#1f618d', '#d4ac0d', '#1e8449']), 9.3);
     for (const x of [-20, 6]) {
       p.box(1, 26, 1, x, 4, '#e8a317', 0.3);
       p.box(1, 26, 1, x, 14, '#e8a317', 0.3);
       p.box(1.2, 1.4, 44, x, -6, '#e8a317', 26);
     }
-    for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) p.box(5.6, 2.6, 12, -26 + i * 8, 24 + j * 4.2 - 4, pick(r, ['#c0392b', '#1f618d', '#d4ac0d']), 0.3);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) p.box(5.6, 2.6, 12, -26 + i * 8, 24, pick(r, ['#c0392b', '#1f618d', '#d4ac0d']), 0.8 + j * 2.6);
     p.solidRect(0, 20, 70, 36, 8);
   },
   skatepark: (p, c, r) => {
@@ -473,7 +485,7 @@ const B: Record<ArchId, Builder> = {
     }
     p.cyl(10, 10, 2.4, 0, 0, '#8a8f8e', 0.3, 24);
     p.cyl(8, 8, 2.5, 0, 0, '#6f7473', 0.35, 24);
-    for (let i = 0; i < 6; i++) p.box(8, 0.5, 0.5, -26 + i * 10, 30, '#d5d8d6', 0.9);
+    for (let i = 0; i < 6; i++) p.box(8, 0.8, 0.5, -26 + i * 10, 30, '#d5d8d6', 0.6);
     for (let i = 0; i < 6; i++) p.tree(-32 + i * 13, -34, 0.8);
   },
   campus: (p, c, r) => {
@@ -518,7 +530,7 @@ const B: Record<ArchId, Builder> = {
       p.cyl(0.5, 0.7, 30, Math.cos(a) * 36, Math.sin(a) * 36, '#9aa0a8', 0.3, 6);
       p.glowBox(4, 2, 0.6, Math.cos(a) * 36, Math.sin(a) * 36, 30.3);
     }
-    p.box(c.w - 6, 0.2, c.d - 6, 0, 0, '#808890', 0.1);
+    p.box(c.w - 6, 0.2, c.d - 6, 0, 0, '#808890', 0.16);
     p.solidRect(0, 0, 66, 66, 17);
   },
   observatory: (p, c, r) => {
@@ -638,8 +650,10 @@ const B: Record<ArchId, Builder> = {
   windmill: (p, c, r) => {
     const cols = ['#c9b25a', '#9ab85a', '#d8c47a', '#8aa84a'];
     for (let i = 0; i < 6; i++) p.box(c.w / 2 - 2, 0.2, c.d / 3 - 2, i % 2 ? c.w / 4 : -c.w / 4, -c.d / 3 + Math.floor(i / 2) * (c.d / 3), cols[(i + Math.floor(r() * 4)) % 4], 0.3);
-    p.cone(5, 22, -22, -4, '#e8e0d0', 0.3, 12);
-    p.box(1.4, 26, 0.5, -22, 3.4, '#6b4a3a', 11.5, 0);
+    p.cyl(2.1, 5, 21.2, -22, -4, '#e8e0d0', 0.3, 12);
+    p.sph(2.1, -22, 21.4, -4, '#6b4a3a');
+    p.box(0.9, 0.9, 7.6, -22, -0.2, '#4a3428', 22.25); // the axle the sails turn on
+    p.box(1.4, 26, 0.5, -22, 3.4, '#6b4a3a', 9.7, 0);
     p.box(26, 1.4, 0.5, -22, 3.4, '#6b4a3a', 22, 0);
     p.box(12, 8, 18, 18, 14, '#a64032');
     p.prism(12, 5, 19, 18, 14, '#5b3a2e', 8.3, false);
@@ -654,7 +668,7 @@ const B: Record<ArchId, Builder> = {
     for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) {
       const x = -26 + i * 17;
       const z = -22 + j * 22;
-      p.box(14, 0.15, 14, x, z, '#b8a06a', 0.35);
+      p.box(14, 0.15, 14, x, z, '#b8a06a', 0.39);
       for (const s of [-7, 7]) {
         p.box(14, 1.4, 0.2, x, z + s, '#6b4a3a', 0.4);
         p.box(0.2, 1.4, 14, x + s, z, '#6b4a3a', 0.4);
@@ -666,7 +680,7 @@ const B: Record<ArchId, Builder> = {
       } else if ((i + j) % 3 === 1) {
         p.box(3, 2.2, 1.6, x, z, '#8a8f98', 0.4);
         p.sph(0.9, x + 1.8, 1.8, z, '#8a8f98');
-      } else p.waterCyl(4.5, x, z, 0.35);
+      } else p.waterCyl(4.5, x, z, 0.4);
       p.tree(x + 4, z - 4, 0.7);
     }
     p.box(12, 3, 6, 0, 34, '#c9b48a');
@@ -677,15 +691,15 @@ const B: Record<ArchId, Builder> = {
     p.torus(12, 0.4, -8, 22.4, 0, '#f1c40f', 0);
     for (let i = 0; i < 12; i++) {
       const a = (i / 12) * Math.PI * 2;
-      p.box(0.25, 40, 0.25, -8, 0, '#cfd3d8', 2.4, 0);
-      p.box(1.6, 1.8, 1.6, -8 + Math.cos(a) * 20, 22.4 + Math.sin(a) * 20 - 1.4, pick(r, ['#e74c3c', '#3498db', '#f1c40f', '#2ecc71']), 0, 0);
+      p.bar(-8, 22.4, -8 + Math.cos(a) * 20, 22.4 + Math.sin(a) * 20, 0, 0.25, '#cfd3d8');
+      p.box(1.6, 1.8, 1.6, -8 + Math.cos(a) * 20, 0, pick(r, ['#e74c3c', '#3498db', '#f1c40f', '#2ecc71']), 22.4 + Math.sin(a) * 20 - 1.8);
     }
-    p.box(0.6, 24, 0.6, -14, -4, '#9aa0a8', 0.3, 0.3);
-    p.box(0.6, 24, 0.6, -2, -4, '#9aa0a8', 0.3, -0.3);
+    for (const z of [-2, 2]) { p.bar(-15, 0.4, -8, 22.4, z, 0.6, '#9aa0a8', true); p.bar(-1, 0.4, -8, 22.4, z, 0.6, '#9aa0a8', true); }
+    p.box(1, 1, 4.8, -8, 0, '#9aa0a8', 21.9);
     p.glowSph(1.4, -8, 22.4, 0);
     p.cyl(8, 8, 1, 24, 18, '#c0392b', 0.3, 16);
     p.cone(9, 6, 24, 18, '#f1c40f', 5.3, 16);
-    for (let i = 0; i < 4; i++) p.cyl(0.3, 0.3, 4, 24 + Math.cos(i * 1.57) * 5, 18 + Math.sin(i * 1.57) * 5, '#fff', 0.5, 6);
+    for (let i = 0; i < 4; i++) p.cyl(0.3, 0.3, 4.9, 24 + Math.cos(i * 1.57) * 5, 18 + Math.sin(i * 1.57) * 5, '#fff', 0.5, 6);
     for (let i = 0; i < 6; i++) {
       p.box(5, 3, 3.5, -30 + i * 10, -32, pick(r, ['#e91e63', '#00acc1', '#ff9800', '#8bc34a']), 0.3);
       p.prism(6, 1.6, 4, -30 + i * 10, -32, '#fff', 3.3, true);
@@ -694,7 +708,7 @@ const B: Record<ArchId, Builder> = {
   },
   castle: (p, c, r) => {
     p.box(c.w, 0.3, c.d, 0, 0, '#5f8a50', 0.3);
-    p.waterBox(c.w - 10, c.d - 10, 0, 0, 0.32);
+    p.waterBox(c.w - 10, c.d - 10, 0, 0, 0.46);
     p.box(c.w - 22, 1.2, c.d - 22, 0, 0, '#8f8a7e', 0.3);
     const st = '#a39d8e';
     p.box(46, 12, 3, 0, 22, st, 1.5);
@@ -708,16 +722,17 @@ const B: Record<ArchId, Builder> = {
     p.box(14, 24, 14, 0, -4, '#b4ae9f', 1.5);
     p.cone(9.5, 12, 0, -4, '#8a2f2f', 25.5, 4, Math.PI / 4);
     p.glowBox(3, 5, 0.2, 0, 3.1, 14);
-    p.box(7, 0.5, 20, 0, 31, '#8a6a4a', 1.0);
+    p.box(7, 0.5, 13, 0, 34.4, '#8a6a4a', 1.03);
+    p.box(6, 8, 0.3, 0, 23.6, '#3a2a1e', 1.5);
     p.solidRect(0, 0, 50, 50, 26);
   },
   resort: (p, c, r) => {
     p.box(c.w, 0.2, c.d, 0, 0, '#e8dcb0', 0.3);
     const k = Math.floor(r() * 4);
     p.fac(k, 56, 22, 14, 0, -28);
-    p.fac(k + 1, 14, 22, 36, -21, -8);
-    p.fac(k + 1, 14, 22, 36, 21, -8);
-    p.waterBox(30, 22, 0, 6, 0.32);
+    p.fac(k + 1, 14, 21.6, 28.6, -20.9, -6.8);
+    p.fac(k + 1, 14, 21.6, 28.6, 20.9, -6.8);
+    p.waterBox(30, 22, 0, 6, 0.36);
     p.waterBox(8, 8, 0, 6, 0.55);
     for (let i = 0; i < 8; i++) p.box(1.4, 0.5, 2.6, -13 + (i % 4) * 8.6, 21 + Math.floor(i / 4) * 0, '#f1f5f9', 0.35);
     for (let i = 0; i < 8; i++) {
@@ -730,6 +745,20 @@ const B: Record<ArchId, Builder> = {
     p.solidRect(21, -4, 14, 36, 22);
   },
 };
+
+/** One city block by itself, standing on its own patch of ground: lets the tests look for parts left hanging in the air. */
+export function buildBlock(cell: Cell): THREE.Group {
+  const ch = new Chunk(), out = new THREE.Group(), none = { box: () => {}, cyl: () => {} } as unknown as Solids;
+  const ground = new THREE.BoxGeometry(cell.w, 0.3, cell.d).translate(cell.cx, 0.15, cell.cz);
+  paint(ground, C('#808080'));
+  ch.solid.push(ground);
+  let s = cell.seed;
+  B[cell.arch](new P(ch, cell.cx, cell.cz, [], none), cell, () => (s = (s * 16807) % 2147483647) / 2147483647);
+  const add = (l: List, name: string, color: string): void => l.forEach((g) => { const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color })); m.name = name; out.add(m); });
+  add(ch.solid, 'solid', '#808080'); add(ch.veg, 'tree', '#3b7a4c'); add(ch.glow, 'light', '#ffd9a0'); add(ch.water, 'water', '#1a8fa6');
+  ch.fac.forEach((l, i) => add(l, 'windows', FAC_COLORS[i]));
+  return out;
+}
 
 export interface Traffic {
   /** Moving car close to a point, if any. */
