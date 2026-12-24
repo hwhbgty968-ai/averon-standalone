@@ -23,12 +23,25 @@ export interface CarSpec {
   tail: number;
 }
 export const CARS: Record<'sport' | 'sedan' | 'suv' | 'van' | 'bus', CarSpec> = {
-  sport: { mass: 1350, front: 1.5, rear: 1.4, high: 0.42, spread: 1, grip: 2.25, slide: 0.76, pull: 14.5, top: 35.2, stop: 21, lock: 0.6, tail: 1 },
-  sedan: { mass: 1500, front: 1.45, rear: 1.5, high: 0.52, spread: 1.05, grip: 1.95, slide: 0.78, pull: 12, top: 32, stop: 18.5, lock: 0.6, tail: 0.35 },
-  suv: { mass: 2100, front: 1.5, rear: 1.5, high: 0.72, spread: 1.1, grip: 1.75, slide: 0.8, pull: 10.6, top: 30, stop: 16.5, lock: 0.57, tail: 0.5 },
-  van: { mass: 2700, front: 1.9, rear: 1.9, high: 0.95, spread: 1.15, grip: 1.45, slide: 0.82, pull: 7.6, top: 25.6, stop: 14, lock: 0.6, tail: 1 },
-  bus: { mass: 11000, front: 3.1, rear: 2.7, high: 1.2, spread: 1.2, grip: 1.15, slide: 0.85, pull: 5, top: 20.5, stop: 11, lock: 0.66, tail: 1 },
+  sport: { mass: 1350, front: 1.5, rear: 1.4, high: 0.42, spread: 1, grip: 2.25, slide: 0.76, pull: 17, top: 38, stop: 21, lock: 0.6, tail: 1 },
+  sedan: { mass: 1500, front: 1.45, rear: 1.5, high: 0.52, spread: 1.05, grip: 1.95, slide: 0.78, pull: 14.5, top: 34.5, stop: 18.5, lock: 0.6, tail: 0.35 },
+  suv: { mass: 2100, front: 1.5, rear: 1.5, high: 0.72, spread: 1.1, grip: 1.75, slide: 0.8, pull: 13.2, top: 33, stop: 16.5, lock: 0.57, tail: 0.5 },
+  van: { mass: 2700, front: 1.9, rear: 1.9, high: 0.95, spread: 1.15, grip: 1.45, slide: 0.82, pull: 10, top: 28.5, stop: 14, lock: 0.6, tail: 1 },
+  bus: { mass: 11000, front: 3.1, rear: 2.7, high: 1.2, spread: 1.2, grip: 1.15, slide: 0.85, pull: 6.8, top: 23, stop: 11, lock: 0.66, tail: 1 },
 };
+/** Share of a tank used up by every metre: about half an hour of driving flat out. */
+export const THIRST = 0.0019;
+/** What state the car is in. `tune` is the garage's work, `boost` your foot right down. */
+export interface CarShape { fuel: number; hp: number; flat: boolean; wet: boolean; rough: boolean; tune: number; boost: number }
+/**
+ * What that leaves you with. Everything that can go wrong takes the edge off, but a car that still runs always keeps up
+ * with the traffic: nobody else on the road ever runs dry, so crawling along behind them only looks broken.
+ */
+export function fitness(c: CarSpec, q: CarShape): { top: number; power: number; drag: number } {
+  const dry = q.fuel <= 0, boost = dry ? 1 : q.boost, well = 0.84 + 0.16 * clamp(q.hp / 60, 0, 1);
+  const top = Math.max(c.top * 0.66, c.top * boost * q.tune * well * (dry ? 0.74 : 1) * (q.flat ? 0.7 : 1) * (q.wet ? 0.94 : 1)) * (q.rough ? 0.72 : 1);
+  return { top, power: (1 + (boost - 1) * 0.9) * q.tune * well * (dry ? 0.75 : 1), drag: (q.flat ? 0.5 : 0) };
+}
 const G = 9.81;
 const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
 

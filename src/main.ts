@@ -83,7 +83,8 @@ ui.custody = custody;
 heist.cells = custody;
 world.courtSits = () => custody.doors && !court.active;
 ui.bag = new BagUI(store, world, { redraw: () => ui.redraw() });
-world.setOwnFuel(store.life.fuel ?? 100);
+world.setOwnFuel(store.life.tank ? store.life.fuel ?? 100 : 100); // tanks used to run dry in minutes: everybody starts again with a full one
+store.life.tank = 1;
 let pendingCivic: 'debate' | 'result' | null = null;
 let seasonShown = '';
 let partied = -1;

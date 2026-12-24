@@ -4,7 +4,7 @@ import { Picture } from './picture';
 import { Smooth, rungsFor } from './smooth';
 import type { QualityPreset } from '../systems/types';
 import { VENUES } from '../systems/catalogs';
-import { CARS, drive, gearAt, knockOn, type CarState } from '../systems/carPhysics';
+import { CARS, drive, fitness, gearAt, knockOn, THIRST, type CarState } from '../systems/carPhysics';
 import { carHurt, carryOn, landing, scale, stridePace, strideSwing } from '../systems/moves';
 import { breathe, heartbeat, playAt, playSfx, ringOut, rumble, setEars, stepOn, thump, setRainSound, setIndoors, startMusic, stopMusic, startSiren, stopSiren, playMurmur, crank, crankSecs, engineOff } from '../systems/audio';
 import { buildHuman, personReady, fist, redress, type Human } from './humans';
@@ -2037,11 +2037,21 @@ export class CityWorld {
   /** Seconds in the seat: nobody drives off without the belt unless they have to. */
   private belted = 0;
   public get beltOn(): boolean { return this.isDriving && this.belted > 2.4; }
+  /** Uses up the tank, and says so before it matters. */
+  private burnFuel(metres: number): void {
+    const v = this.cur, was = v.fuel, now = (v.fuel = Math.max(0, was - metres * THIRST));
+    const where = 'Hold F at a petrol station to fill up, or pour in a jerry can.';
+    if (was > 0 && now <= 0) this.onTip('Out of fuel', `Running on fumes: slower, and no boost. ${where}`);
+    else if (was > 12 && now <= 12) this.onTip('Low on fuel', where);
+    else if (now <= 0 && !this.dryTold) this.onTip('Out of fuel', `Running on fumes: slower, and no boost. ${where}`); // got in like that
+    this.dryTold = now <= 0;
+  }
+  private dryTold = false;
   /** What you ask of the car, and what it does about it. */
   private steerCar(dt: number, gas: number, steer: number, hand: boolean, boost: number): void {
     const v = this.cur, own = v.own, spec = CARS[v.ride.kind], off = this.heroCarPos.z < LAND_Z && levelled(this.heroCarPos.x, this.heroCarPos.z).road > 8, big = v.ride.kind === 'suv';
     const tune = own ? this.carSpeedMult : 1, grip = this.getWeatherGrip() * (own ? 0.5 + this.carGripMult * 0.5 : 1) * (v.flat ? 0.72 : 1) * (off ? (big ? 0.84 : 0.66) : 1);
-    const well = 0.7 + 0.3 * Math.min(1, this.carHealthPct / 60), top = spec.top * boost * tune * (v.flat ? 0.42 : 1) * well * (this.weatherLevel > 0.5 ? 0.94 : 1) * (v.fuel <= 0 ? 0.2 : 1) * (off && !big ? 0.72 : 1);
+    const fit = fitness(spec, { fuel: v.fuel, hp: this.carHealthPct, flat: !!v.flat, wet: this.weatherLevel > 0.5, rough: off && !big, tune, boost }), top = fit.top;
     if (!this.belted && !this.rushing) playSfx('belt');
     this.belted += this.rushing && this.belted < 2.4 ? dt * 0.12 : dt;
     if (this.aloft) { this.heroSpin *= Math.exp(-0.5 * dt); this.tyres = this.spinning = 0; this.gAhead = this.gAcross = 0; return; }
@@ -2050,7 +2060,7 @@ export class CityWorld {
     this.shiftT = Math.max(0, this.shiftT - dt);
     const s: CarState = { along: this.heroCarSpeed, side: this.carSlip, spin: this.heroSpin };
     if (Math.abs(s.along) > 0.6 || gas) s.along += 9.81 * Math.sin(this.carPitch) * dt; // hills count
-    const f = drive(spec, s, { gas, steer, hand, grip, power: (1 + (boost - 1) * 0.9) * tune * well * (this.shiftT > 0 ? 0.25 : 1) * (v.fuel <= 0 ? 0.25 : 1), top, drag: (off ? (big ? 0.7 : 1.7) : 0) + (v.flat ? 1.4 : 0) }, dt, this.carGear);
+    const f = drive(spec, s, { gas, steer, hand, grip, power: fit.power * (this.shiftT > 0 ? 0.25 : 1), top, drag: (off ? (big ? 0.7 : 1.7) : 0) + fit.drag }, dt, this.carGear);
     this.heroCarSpeed = s.along; this.carSlip = s.side; this.heroSpin = s.spin;
     this.tyres = Math.max(f.rear, f.front * 0.92); this.spinning = f.wheelspin; this.gAhead = f.ahead; this.gAcross = f.across;
   }
@@ -6326,7 +6336,7 @@ export class CityWorld {
         const bent = Math.min(1, Math.abs(this.heroCarSpeed) / 9) * (this.cur.wear?.pull ?? 0); // knocked out of line, it wants to go its own way
         const boost = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 1.45 : 1.0;
         const H = HANDLING[this.cur.ride.kind];
-        this.cur.fuel = Math.max(0, this.cur.fuel - Math.abs(this.heroCarSpeed) * clampedDt * 0.0095 * boost);
+        this.burnFuel(Math.abs(this.heroCarSpeed) * clampedDt * boost);
         this.watchLights();
         const hand0 = this.keys.has('Space');
         this.steerCar(clampedDt, throttle, THREE.MathUtils.clamp(steer + bent * 0.3, -1, 1), hand0, boost);

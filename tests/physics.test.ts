@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CARS, drive, gearAt, knockOn, lockAt, tyre, type CarInput, type CarSpec, type CarState } from '../src/systems/carPhysics';
+import { CARS, drive, fitness, gearAt, knockOn, lockAt, THIRST, tyre, type CarInput, type CarSpec, type CarState } from '../src/systems/carPhysics';
 import { carHurt, carryOn, landing, scale } from '../src/systems/moves';
 
 const input = (o: Partial<CarInput> = {}, c: CarSpec = CARS.sedan): CarInput => ({ gas: 0, steer: 0, hand: false, grip: 1, power: 1, top: c.top, ...o });
@@ -25,6 +25,18 @@ describe('cars', () => {
       const v = s.along, b = run(c, s, 6, () => ({ gas: s.along > 0.2 ? -1 : 0 }));
       expect(Math.abs(s.along), name).toBeLessThan(0.5); expect(b.far, name).toBeGreaterThan((v * v) / (2 * 26)); expect(b.far, name).toBeLessThan((v * v) / (2 * 7.5));
     }
+  });
+  it('never leaves you crawling behind the traffic, whatever state the car is in', () => {
+    const fine = { fuel: 100, hp: 100, flat: false, wet: false, rough: false, tune: 1, boost: 1 };
+    const after = (c: CarSpec, q: Partial<typeof fine>, sec: number): number => { const f = fitness(c, { ...fine, ...q }), s = still(); run(c, s, sec, () => ({ gas: 1, top: f.top, power: f.power, drag: f.drag })); return s.along; };
+    for (const k of ['sport', 'sedan', 'suv'] as const) { // most traffic does 12 to 18
+      expect(after(CARS[k], {}, 4), k).toBeGreaterThan(25);
+      for (const q of [{ fuel: 0 }, { flat: true }, { hp: 0 }, { wet: true }, { fuel: 0, flat: true, hp: 0, wet: true }]) expect(after(CARS[k], q, 8), `${k} ${JSON.stringify(q)}`).toBeGreaterThan(17.5);
+      expect(after(CARS[k], { fuel: 0 }, 12), k).toBeLessThan(after(CARS[k], {}, 12) * 0.85); // still worth filling up
+      expect(fitness(CARS[k], { ...fine, fuel: 0, boost: 1.45 }).top).toBe(fitness(CARS[k], { ...fine, fuel: 0 }).top);
+      expect(fitness(CARS[k], { ...fine, boost: 1.45 }).top).toBeGreaterThan(CARS[k].top * 1.4);
+    }
+    expect(100 / THIRST / 30 / 60).toBeGreaterThan(25); // minutes on a tank at a good pace
   });
   it('goes the way the wheel is turned, wider the faster it goes, and does not spin by itself', () => {
     const wide = (v: number): number => { const s = still(v), r = run(CARS.sedan, s, 1.2, () => ({ gas: 0.35, steer: 1 })); expect(r.yaw).toBeGreaterThan(0); expect(r.x).toBeGreaterThan(0); return r.far / r.yaw; };

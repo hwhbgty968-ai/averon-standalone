@@ -243,7 +243,7 @@ export class Beat {
         else { const g = u.post; this.drive(u, dt, g, 13); if (Math.hypot(u.x - g.x, u.z - g.z) < 4) { u.speed = 0; u.doing = 'post'; u.x = g.x; u.z = g.z; u.yaw = g.yaw; const r = right(u.yaw, 1.5); u.mx = u.x + Math.sin(u.yaw) * 2.9 + r.x * 0.3; u.mz = u.z + Math.cos(u.yaw) * 2.9 + r.z * 0.3; } }
       }
     }
-    this.draw(u, dt, p, d, a);
+    if (u.car && u.man) this.draw(u, dt, p, d, a); // outrun, and they have already gone
   }
 
   private pursue(u: Unit, a: NonNullable<Beat['after']>, dt: number, p: ReturnType<BeatHost['player']>, d: number): void {

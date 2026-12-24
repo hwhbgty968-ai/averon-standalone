@@ -837,7 +837,8 @@ html, body { font-family: 'Avenir Next', 'Inter', 'Segoe UI', system-ui, -apple-
   letter-spacing: 0.02em;
   box-shadow: 0 8px 22px rgba(0,0,0,.38);
 }
-.crime-hud .fuel { right: 22px; bottom: 54px; width: 128px; }
+.crime-hud .fuel { right: 24px; bottom: 62px; width: 150px; height: 5px; } /* in the gap between the speed and the Menu button */
+.crime-hud .fuel.low { background: rgba(255,90,74,.5); }
 .ammo { right: 22px; bottom: 68px; } .ammo b { font-family: var(--disp); font-style: normal; }
 .interact-prompt { bottom: 38px; border: 1px solid rgba(54, 216, 207, 0.45); border-radius: 999px; padding: 8px 20px; background: rgba(var(--lagoon), .88); font: 700 16px var(--disp); color: var(--cream); box-shadow: 0 10px 28px rgba(0,0,0,.42); }
 .crime-hud .chint { bottom: 88px; background: rgba(var(--lagoon), .82); border-radius: 8px; font: 600 14px var(--disp); }
@@ -889,7 +890,7 @@ body.in-scene .menu-btn, body.in-scene .quick-menu, body:has(.panel-modal) .menu
   .quick-menu { right: 10px; width: min(268px, 82vw); } .goal-hud { max-width: 196px; font-size: 14px; }
   .crime-hud .stars { left: auto; right: 12px; top: 82px; text-align: right; font-size: 22px; } .crime-hud .dirty { right: 14px; top: 108px; }
   .interact-prompt { bottom: 72px; left: 50%; right: auto; transform: translateX(-50%); }
-  .speed-badge { left: auto; right: 14px; bottom: 72px; font-size: 22px; } .crime-hud .fuel { right: 14px; bottom: 56px; }
+  .speed-badge { left: auto; right: 14px; bottom: 72px; font-size: 22px; } .crime-hud .fuel { right: 16px; bottom: 63px; }
 }
 
 /* ---------- Heists: the planning board and what you see on the job ---------- */
