@@ -39,6 +39,8 @@ import { CarFx, Springs, type CarRig } from './carFx';
 import { Wear, type WearSave } from './wear';
 import { Beat } from './beat';
 import { Scenes } from './scenes';
+import type { Escape, Fight } from './arrest';
+import type { Takedown } from '../systems/arrest';
 import type { Hurt } from '../systems/found';
 import { SeasonFx, teachSeasons } from './season';
 import { seasonOf, sunTime } from '../systems/seasons';
@@ -628,7 +630,7 @@ export class CityWorld {
     this.scene.traverse((o) => { if (o instanceof THREE.InstancedMesh && o.userData.lift) copies.push(o); });
     this.loose = this.makeLoose(copies);
     this.lights = new LightPool(this.scene, 10);
-    this.lights.sources = this.nightLights.map((l) => toSource(l as THREE.PointLight, true));
+    this.lights.sources = [...this.nightLights.map((l) => toSource(l as THREE.PointLight, true)), this.torch];
     for (const l of this.nightLights) l.removeFromParent();
     this.nightLights = [];
   }
@@ -650,9 +652,11 @@ export class CityWorld {
   /** Kept up to date by the game, for what you can lift. */
   public myHealth = 100;
   /** The pick-up button. */
-  public handle(): void { if (this.frozen || this.cine || this.isDriving || this.sprawl || this.boarding.on || this.swimming || this.scenes.busy || this.impLocked || this.port.mode !== 'ashore' || this.air.flying || (this.heist.live && !this.loose.held)) return; if (this.guns.gun) this.selectWeapon(null); this.loose.press(this.me); }
+  public handle(): void { if (this.shackled || this.frozen || this.cine || this.isDriving || this.sprawl || this.boarding.on || this.swimming || this.scenes.busy || this.impLocked || this.port.mode !== 'ashore' || this.air.flying || (this.heist.live && !this.loose.held)) return; if (this.guns.gun) this.selectWeapon(null); this.loose.press(this.me); }
   public batchInfo = { before: 0, after: 0 };
   private lights!: LightPool;
+  /** One the police bring with them. */
+  private torch: LightSource = { pos: new THREE.Vector3(), color: new THREE.Color('#e8efff'), intensity: 0, distance: 9, decay: 1.4, night: false };
   private interiorLights = new Map<string, LightSource[]>();
   private fps = 60;
   private shadowTick = 0;
@@ -2864,7 +2868,7 @@ export class CityWorld {
       // Cars pack in close behind you in a chase: one with the camera inside it would fill the screen with its insides
       for (const o of this.scene.children) {
         const rig = o.userData.car as CarRig | undefined;
-        if (!rig || !o.visible || (this.isDriving && o === this.heroCarGroup) || Math.abs(o.position.x - eye.x) > 9 || Math.abs(o.position.z - eye.z) > 9) continue;
+        if (!rig || !o.visible || o === this.scenes.bust.carGroup || (this.isDriving && o === this.heroCarGroup) || Math.abs(o.position.x - eye.x) > 9 || Math.abs(o.position.z - eye.z) > 9) continue;
         const g = rig.body.geometry;
         if (!g.boundingBox) g.computeBoundingBox();
         o.updateMatrixWorld();
@@ -3010,6 +3014,7 @@ export class CityWorld {
   public byOwnCar(): boolean { return !this.interiorId && !this.impImpounded && Math.hypot(this.ownCar.pos.x - this.playerPos.x, this.ownCar.pos.z - this.playerPos.z) < 6.8; }
 
   public selectWeapon(id: GunId | null, told = false): void {
+    if (id && this.shackled) return;
     if (this.frozen || this.cine) return;
     if (told && !id) return;
     if (id && (this.polite || this.port.mode !== 'ashore' || this.air.flying)) return;
@@ -3481,6 +3486,7 @@ export class CityWorld {
   }
   public throwPunch(kick = false): void {
     if (this.isDriving || this.boarding.on || this.sprawl || this.scenes.busy) return;
+    if (this.shackled && !kick) { this.onTip('Your hands are cuffed', 'Your feet are not. Kick, or run.'); return; }
     if (this.frozen || this.cine || this.impLocked || this.activeShotIdx >= 0 || this.slowT > 0 || this.stamina < 0.06) return;
     if (this.loose.busy) return;
     if (!kick && this.loose.held) { this.playerYaw = this.camYaw + Math.PI; this.loose.hurl(); this.stamina = Math.max(0, this.stamina - 0.06); return; }
@@ -3564,13 +3570,42 @@ export class CityWorld {
     });
   }
   private outWith: (() => void) | null = null;
-  /** Officers do it properly: hands, rights, car. Then whatever was going to happen happens. */
-  public cuff(then: () => void): void {
-    if (this.interiorId || this.stage || this.cine || this.intro || this.scenes.busy || this.air.flying || this.port.mode !== 'ashore' || this.swimming) return then();
+  /** You got out from under them. Your hands may still be behind your back. */
+  public onLoose: (e: Escape, stars: number) => void = () => {};
+  private beaten = false;
+  /** Officers do it properly: down, cuffs, rights, car. Then whatever was going to happen happens, unless you have got away first. */
+  public cuff(then: (f: Fight) => void, stars = 1, loose?: (e: Escape) => void): void {
+    const got = this.crime.grabbed, down = this.beaten, at = this.isDriving ? this.heroCarPos : null;
+    const ride = at ? { x: at.x, z: at.z, yaw: this.heroCarYaw } : null;
+    this.crime.grabbed = null; this.beaten = false;
+    if (this.interiorId || this.stage || this.cine || this.intro || this.scenes.busy || this.air.flying || this.port.mode !== 'ashore' || this.swimming) return then({ fought: false, kicks: 0 });
     if (this.isDriving) this.haltCar(true);
+    this.boarding.drop();
+    this.guns.equip(null); this.loose.letFall(this.me);
+    this.street.panic(this.playerPos.x, this.playerPos.z, 9); // room to work, please
+    for (const w of this.walkers) if (Math.hypot(w.pos.x - this.playerPos.x, w.pos.z - this.playerPos.z) < 9) w.panic = 5;
     this.playerPos.y = this.standY(this.playerPos.x, this.playerPos.z);
-    this.scenes.arrest(() => { this.frozen = false; then(); });
+    this.scenes.arrest({ cops: got?.cops ?? [], car: got?.car ?? null, calm: got?.calm ?? false, slips: got?.slips ?? 0, down, stars, strength: this.crime.strength, ride }, (e) => {
+      this.frozen = false;
+      if (e.how === 'taken') return then(e);
+      this.playerPos.y = this.standY(this.playerPos.x, this.playerPos.z); this.pace.x = this.pace.z = 0; this.slowT = 0; this.stamina = Math.max(this.stamina, 0.7); this.camYaw = this.playerYaw + Math.PI;
+      loose?.(e);
+      this.crime.breakLoose(stars, e.cops, e.car);
+      this.onLoose(e, stars);
+    }, this.nextTakedown);
+    this.nextTakedown = undefined;
   }
+  /** For looking at one of them in particular. */
+  public nextTakedown: Takedown | undefined;
+  /** Both hands behind your back, and nobody holding them. */
+  public get shackled(): boolean { return this.scenes?.bust.worn === 2 && !this.scenes.bust.busy; }
+  private runCuffed(dt: number, moving: boolean): void {
+    const b = this.scenes.bust;
+    if (!b.worn || b.busy) return;
+    if (this.stage || this.jailed) { b.stop(); return; }
+    if (b.wriggle(dt, { shim: this.hasShim(), near: this.crime.officers(this.playerPos.x, this.playerPos.z, 16), moving })) this.onTip('Out of the cuffs', 'They are in the gutter now, and you have your hands back.');
+  }
+  public hasShim: () => boolean = () => false;
 
   /** Taken to the clinic after being beaten down. */
   public sendToClinic(why: Hurt = 'fight'): void {
@@ -3583,7 +3618,7 @@ export class CityWorld {
   public goDown(then: () => void): void {
     if (this.dying) return;
     if (!this.canFall) return then();
-    this.collapse('fight', () => { this.upright(); then(); }, 2.9);
+    this.collapse('fight', () => { this.upright(); this.beaten = true; then(); this.beaten = false; }, 2.9);
   }
   private toClinic(why: Hurt): void {
     this.crime.truce = false;
@@ -3810,6 +3845,11 @@ export class CityWorld {
       gait: (h, sw) => this.applyGait(h.leftArm, h.rightArm, h.leftLeg, h.rightLeg, sw),
       ground: (x, z) => this.standY(x, z),
       blocked: (x, z, r) => { const y = this.solids.floorAt(x, z, 0.6); return y === null || this.collidesAt(x, y + 0.05, z, r) || !!this.street.carContact(x, z, r) || Math.hypot(this.heroCarPos.x - x, this.heroCarPos.z - z) < 1.4 + r * 2; },
+      person: (x, z) => !!this.personContact(x, z),
+      solid: (x, z, r) => { const y = this.solids.floorAt(x, z, 0.6); return y === null || this.collidesAt(x, y + 0.05, z, r); },
+      sight: (a, b) => this.clearView(a, b.x, b.y, b.z, 0.12, 0),
+      shake: (k) => this.addShake(k),
+      hide: (on) => { this.hideMe = on; }, torch: this.torch, dusk: () => WORLD_FX.uNight.value,
       watch: (at, look) => { this.snapCam = true; this.jailCam = at && look ? { at, look } : null; },
       say: (who, text) => { this.chatterOut = { who, text }; },
       police: () => this.makePoliceModel(),
@@ -5678,7 +5718,7 @@ export class CityWorld {
   }
   public getNearestPrompt(): WorldPrompt | null {
     if (this.sprawl || (this.boarding.on && !this.boarding.early)) return null;
-    if (this.scenes?.busy) return this.scenes.lying ? null : { id: 'skip', label: 'Press E — Skip ahead' };
+    if (this.scenes?.busy) return this.scenes.lying ? null : { id: 'skip', label: this.scenes.bust.busy ? 'Press E — Go quietly' : 'Press E — Skip ahead' };
     if (this.cine || this.intro || this.stage) return null;
     if (this.interiorId) return this.interiorPrompt();
     const near = !this.isDriving || Math.abs(this.heroCarSpeed) < 1.5 ? this.crime.passer(this.isDriving ? 3.6 : 2.6) : null;
@@ -5775,6 +5815,7 @@ export class CityWorld {
     if (this.boarding.on) { if (this.boarding.early) this.boarding.drop(); return; }
     if (this.sprawl || this.port.mode !== 'ashore' || this.air.flying) return;
     if (this.isDriving) return this.climbOut();
+    if (this.shackled) { this.onTip('Your hands are cuffed', 'You cannot reach a door handle like this. Get out of sight and work them loose.'); return; }
     this.loose.letFall(this.me);
     const reach = this.carInReach();
     if (!reach) return;
@@ -5923,6 +5964,7 @@ export class CityWorld {
 
   public toggleDriveCar(): boolean {
     if (this.port.mode !== 'ashore' || this.air.flying) return false;
+    if (!this.isDriving && this.shackled) { this.onTip('Your hands are cuffed', 'Try a door handle with your teeth, or get out of sight and work them loose.'); return false; }
     if (this.isDriving) {
       this.isDriving = false;
       this.heroCarSpeed = 0;
@@ -6182,7 +6224,7 @@ export class CityWorld {
     }
     if (jump && this.grounded && !this.mantle && !(this.leapt && !this.interiorId)) {
       this.leapt = true;
-      if (!this.interiorId && !this.stage && !this.scenes.busy && this.tryClimb()) return;
+      if (!this.interiorId && !this.stage && !this.scenes.busy && !this.shackled && this.tryClimb()) return;
       this.playerVelY = 9.2; this.grounded = false; this.airborne = 0;
     }
     if (!jump) this.leapt = false;
@@ -6193,7 +6235,7 @@ export class CityWorld {
       return;
     }
     this.playerVelY -= 24 * dt; this.airborne += dt;
-    if (jump && !this.leapt && this.playerVelY < 5 && !this.interiorId && !this.stage) { this.leapt = true; if (this.tryClimb()) return; } // caught the edge on the way past
+    if (jump && !this.leapt && this.playerVelY < 5 && !this.interiorId && !this.stage) { this.leapt = true; if (!this.shackled && this.tryClimb()) return; } // caught the edge on the way past
     p.y += this.playerVelY * dt;
     this.grounded = p.y <= ground;
     if (this.grounded) {
@@ -6685,7 +6727,8 @@ export class CityWorld {
 
         if (this.loose.held && (this.guns.gun || this.swimming || this.scenes.busy)) this.loose.letFall(this.me);
         this.loose.pose(this.me, clampedDt);
-        this.handsUp(clampedDt, isMoving);
+        if (!this.shackled) this.handsUp(clampedDt, isMoving);
+        this.runCuffed(clampedDt, isMoving);
         if (!this.mantle) this.settle(clampedDt, isMoving);
         this.playerGroup.position.copy(this.playerPos);
         if (this.heist.crouch) this.playerGroup.position.y -= 0.3;
@@ -6694,7 +6737,7 @@ export class CityWorld {
         this.playerGroup.rotation.set(this.swimming ? this.swimTilt : this.heist.crouch ? 0.16 : free ? this.leanF + this.dip * 0.2 : 0, this.playerYaw - this.guns.twist, free ? this.leanS : 0, 'YXZ');
         if (this.tumble > 0) this.rolling(clampedDt);
         if (!this.interiorId && !this.swimming && !this.scenes.busy && this.port.mode === 'ashore') this.mindTheTraffic(clampedDt);
-        if (this.scenes.busy) this.scenes.pose(clampedDt);
+        if (this.scenes.busy) this.scenes.pose(clampedDt); else if (this.scenes.bust.worn) this.scenes.bust.drag(this.me);
         if (this.camMode === 'First-Person' && !this.guns.gun && !this.stage && !this.scenes.busy) {
           this.playerGroup.visible = false;
           const eyeY = this.playerPos.y + (this.heist.crouch ? 1.15 : 1.62);

@@ -2,7 +2,7 @@
 
 import type { Fight } from './defence';
 
-export type Charge = 'murder' | 'gang_kill' | 'conspiracy' | 'shot_officer' | 'robbery' | 'carjack' | 'assault' | 'theft' | 'evading' | 'escape' | 'drink';
+export type Charge = 'murder' | 'gang_kill' | 'conspiracy' | 'shot_officer' | 'robbery' | 'carjack' | 'assault' | 'theft' | 'evading' | 'escape' | 'drink' | 'resist';
 export const CHARGES: Record<Charge, { label: string; weight: number; sec: number; fine: number }> = {
   murder: { label: 'Murder', weight: 10, sec: 110, fine: 5000 },
   gang_kill: { label: 'Manslaughter', weight: 6, sec: 55, fine: 2000 },
@@ -15,6 +15,7 @@ export const CHARGES: Record<Charge, { label: string; weight: number; sec: numbe
   evading: { label: 'Evading arrest', weight: 1, sec: 12, fine: 300 },
   escape: { label: 'Escaping custody', weight: 5, sec: 45, fine: 1000 },
   drink: { label: 'Drink driving', weight: 1, sec: 9, fine: 300 },
+  resist: { label: 'Resisting arrest', weight: 1, sec: 8, fine: 250 },
 };
 CHARGES.robbery.label = 'Robbery';
 export const MAX_SENTENCE = 260;

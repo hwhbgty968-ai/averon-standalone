@@ -1,6 +1,7 @@
 // Synthesized sound (no audio files). Safe in non-browser environments (tests).
 export type Sfx =
   | 'ring'
+  | 'cuff' | 'zap' | 'radio'
   | 'alarm' | 'beep' | 'drill' | 'glass' | 'pin'
   | 'punch'
   | 'whoosh'
@@ -168,6 +169,18 @@ export function playSfx(name: Sfx): void {
   switch (name) {
     case 'whiz': // past your ear
       noise(c, 0, 0.09, 0.5, 9000, 3800); tone(c, 3100, 0, 0.16, 'sine', 0.05, 900);
+      break;
+    case 'cuff': // the ratchet, tooth by tooth, and then the lock
+      for (let i = 0; i < 6; i++) { noise(c, i * 0.032, 0.014, 0.3, 7400, 2600); tone(c, 2900 + i * 130, i * 0.032, 0.014, 'square', 0.045); }
+      noise(c, 0.23, 0.05, 0.42, 4200, 900); tone(c, 1500, 0.23, 0.07, 'triangle', 0.16, 900);
+      break;
+    case 'zap':
+      for (let i = 0; i < 15; i++) { noise(c, i * 0.055, 0.02, 0.34, 9000, 2200); tone(c, 120, i * 0.055, 0.028, 'sawtooth', 0.11, 70); }
+      break;
+    case 'radio': // somebody at the station, saying something nobody could ever make out
+      noise(c, 0, 0.05, 0.12, 3600, 1200);
+      for (let i = 0; i < 7; i++) tone(c, 520 + ((i * 197) % 340), 0.09 + i * 0.1, 0.07, 'square', 0.028, 420 + ((i * 113) % 260));
+      noise(c, 0.84, 0.09, 0.14, 3200, 900);
       break;
     case 'belt':
       noise(c, 0, 0.16, 0.05, 3000, 900); noise(c, 0.2, 0.03, 0.3, 6000, 1800); tone(c, 1900, 0.2, 0.03, 'square', 0.05);

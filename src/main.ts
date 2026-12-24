@@ -11,6 +11,7 @@ import { CityWorld } from './world/cityWorld';
 import { AppUI } from './ui/appUI';
 import { type ContractId, type CrimeKind } from './systems/crime';
 import { isSerious, placeCrime, placeFight, recordCrime, type Charge } from './systems/justice';
+import { chargeFight } from './systems/arrest';
 import { JusticeFlow } from './ui/justiceFlow';
 import { Shell } from './ui/shell';
 import { CivicUI } from './ui/civicUI';
@@ -148,14 +149,21 @@ crime.onBusted = (stars) => {
   if (store.life.jailSec && store.life.jailSec > 0) return;
   heist.caught();
   topStars = 0;
-  { const n = store.crime.deep ? cases(store.crime.deep) : 0; if (n) { seize(store.crime.deep!); deep.lost(n); } }
   if (store.crime.case.fight) store.crime.case.fight.left = crime.calm ? 'stayed' : stars >= 2 ? 'ran' : undefined; // asked about in court
   // What you are arrested for is settled now, not when you reach the car
   const file = structuredClone(store.crime.case), grave = isSerious(file) || !!store.law.bail || store.law.fugitive;
-  world.cuff(() => {
+  world.cuff((f) => {
+    // Whatever you are carrying is only theirs once they have really got you
+    const n = store.crime.deep ? cases(store.crime.deep) : 0; if (n) { seize(store.crime.deep!); deep.lost(n); }
+    chargeFight(file, f);
     store.crime.case = file;
-    if (grave) court.arrest(); else court.appearance('chase', stars);
-  });
+    if (grave || isSerious(file)) court.arrest(); else court.appearance('chase', stars);
+  }, stars, (e) => { chargeFight(file, e); if (file.fight) file.fight.left = 'ran'; store.crime.case = file; });
+};
+world.hasShim = () => !!store.bag.items.shim;
+world.onLoose = (e, stars) => {
+  topStars = Math.min(5, stars + 1);
+  store.toast('You broke free!', e.cuffs === 2 ? 'Your hands are still cuffed. Run, then stay out of sight and work them loose.' : 'RUN. They will be up again in a moment.', 'success');
 };
 crime.onEscaped = () => {
   store.crimeEscaped(topStars);
