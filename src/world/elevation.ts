@@ -16,7 +16,7 @@ export interface StuntJumpDef {
 export const STUNT_JUMPS: StuntJumpDef[] = [
   { id: 'skyway_west', name: 'West Harbour Launch', x: -215, z: 80, yaw: Math.PI / 2, length: 14, width: 6.5, height: 2.6 },
   { id: 'skyway_east', name: 'Eastside Pier Jump', x: 215, z: 80, yaw: -Math.PI / 2, length: 14, width: 6.5, height: 2.6 },
-  { id: 'avenue_leap', name: 'Midtown Avenue Ramp', x: 145.33, z: 36, yaw: Math.PI, length: 12, width: 6.0, height: 2.3 },
+  { id: 'avenue_leap', name: 'Midtown Avenue Ramp', x: 144, z: 132, yaw: Math.PI / 2, length: 12, width: 6.0, height: 2.3 },
 ];
 
 export const FLYOVER_Z = 80;

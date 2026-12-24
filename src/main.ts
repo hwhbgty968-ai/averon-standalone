@@ -106,6 +106,7 @@ world.slots = () => ({ side: store.bag.side, long: store.bag.long });
 world.load = () => pace(weight(store.bag, store.crime));
 world.onItem = (id) => store.useOnSelf(id);
 world.takeItem = (id) => store.takeItem(id);
+world.dressing = () => (store.bag.items.bandage ? 'bandage' : store.bag.items.medkit ? 'medkit' : null);
 world.onTip = (t, s) => store.toast(t, s, 'info');
 world.setRoads(() => store.roads);
 world.busyJob = () => !!store.job;
@@ -143,6 +144,7 @@ crime.onHurt = (dmg) => {
   const inside = world.isJailed();
   if (store.takeHit(dmg, police || inside)) {
     if (inside) return world.jailKnock();
+    ui.showScene(null);
     if (police) return world.goDown(() => crime.bust()); // officers get to you first
     topStars = 0;
     world.sendToClinic();

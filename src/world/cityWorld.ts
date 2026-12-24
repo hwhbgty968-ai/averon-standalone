@@ -2079,7 +2079,10 @@ export class CityWorld {
       if (lost || firm(p.x, nz)) p.z = nz; else felt(knockOn(s, this.heroCarYaw, mass, 0, -Math.sign(vz), 0, 0, Infinity, 0).into, 1, 0, -Math.sign(vz), 0);
       for (const o of rings) {
         const cx = p.x + Math.sin(this.heroCarYaw) * o, cz = p.z + Math.cos(this.heroCarYaw) * o;
-        const w = this.wallAt(cx, p.y, cz, r) ?? (p.y < 1.2 ? this.works?.contact(cx, cz, r) ?? null : null);
+        // A slope is a slope, not a wall: feel along it from the middle of the car to this end
+        let gy = Math.max(p.y, this.solids.floorAt(p.x, p.z, p.y + 0.2) ?? p.y);
+        if (o && !this.aloft) for (const f of [0.5, 1]) gy = Math.max(p.y, this.solids.floorAt(p.x + (cx - p.x) * f, p.z + (cz - p.z) * f, gy) ?? gy);
+        const w = this.wallAt(cx, gy, cz, r) ?? (p.y < 1.2 ? this.works?.contact(cx, cz, r) ?? null : null);
         if (w) {
           const out = Math.min(w.depth, 0.6); p.x += w.x * out; p.z += w.z * out;
           felt(knockOn(s, this.heroCarYaw, mass, w.x, w.z, 0, 0, Infinity, o).into, 1, w.x, w.z, o);
@@ -2151,7 +2154,7 @@ export class CityWorld {
         if (v > 11 && this.impactCooldown <= 0) { this.pendingImpactKmh = Math.max(this.pendingImpactKmh, (v - 11) * 6 + 32); this.impactCooldown = 1.5; }
       }
     } else {
-      p.y += (ground - p.y) * this.ease(0.28);
+      p.y += (ground - p.y) * this.ease(ground > p.y ? 0.55 : 0.28);
       this.climbV += ((p.y - was) / Math.max(dt, 0.004) - this.climbV) * this.ease(0.3);
       this.carPitch += (Math.atan2(yB - yF, 2.7) - this.carPitch) * this.ease(0.25);
       this.carTilt += (Math.atan2(at(0, 0.8) - at(0, -0.8), 1.6) - this.carTilt) * this.ease(0.2);
@@ -2677,7 +2680,7 @@ export class CityWorld {
       if (e.code === 'KeyR' && !this.polite && !this.frozen && !this.cine) { if (this.guns.gun || this.interiorId) this.guns.reload(); else this.crime.mug(); }
       const slot = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code);
       if (this.jailed) return; // they kept all of that at the gate
-      if (slot === 3) { if (!this.useItem('bandage')) this.useItem('medkit'); }
+      if (slot === 3) this.patchUp();
       else if (slot >= 0) this.selectWeapon([null, this.slots().side, this.slots().long][slot], slot > 0);
       if (e.code === 'Digit5') this.useItem('plate');
     });
@@ -2927,6 +2930,31 @@ export class CityWorld {
     if (this.breakT <= 0 && !this.interiorId && w.loud(this.isDriving ? this.heroCarPos : this.playerPos)) { this.breakT = 0.95; playSfx('breaker'); }
   }
 
+  /** What is in the bag for patching yourself up, best guess first. */
+  public dressing: () => ItemId | null = () => null;
+  private patching: { id: ItemId; t: number; len: number } | null = null;
+  /** Wrapping yourself up takes both hands and a moment. Being knocked down stops it, and nothing is used up. */
+  private patchUp(): void {
+    if (this.cine || this.jailed || this.frozen || this.patching || this.sprawl || this.dying || this.mantle || this.swimming) return;
+    const id = this.dressing();
+    if (!id || this.isDriving || this.myHealth >= 100) { if (!this.useItem('bandage')) this.useItem('medkit'); return; }
+    this.guns.release(); this.guns.aiming = false;
+    this.patching = { id, t: 0, len: id === 'medkit' ? 2.6 : 1.5 }; playSfx('cloth');
+  }
+  private patchFrame(dt: number, me: Human): void {
+    const p = this.patching;
+    if (!p) return;
+    if (this.sprawl || this.dying || this.isDriving || this.swimming || this.tumble > 0 || !this.grounded || this.cine) { this.patching = null; return; }
+    const was = p.t; p.t += dt;
+    if (Math.floor(was / 0.7) !== Math.floor(p.t / 0.7) && p.t < p.len) playSfx('cloth');
+    const f = Math.min(1, p.t * 6, Math.max(0, p.len - p.t) * 6), turn = p.t * 9, low = (m: THREE.Object3D, r: number): void => { const q = m.userData.lower as THREE.Object3D | undefined; if (q) q.rotation.x += (r - q.rotation.x) * f; };
+    me.leftArm.rotation.x += (-0.75 - me.leftArm.rotation.x) * f; low(me.leftArm, -1.25);
+    me.rightArm.rotation.x += (-0.85 + Math.sin(turn) * 0.16 - me.rightArm.rotation.x) * f; low(me.rightArm, -1.3 + Math.cos(turn) * 0.2);
+    if (me.head) me.head.rotation.x += 0.42 * f;
+    if (me.body) me.body.rotation.x += 0.12 * f;
+    if (p.t >= p.len) { this.patching = null; this.useItem(p.id); }
+  }
+
   /** Use something from the bag. Tyres and petrol need a car beside you. */
   public useItem(id: ItemId): boolean {
     if (this.cine || this.jailed) return false;
@@ -2993,7 +3021,7 @@ export class CityWorld {
     // The view drifts while you aim. Shift holds your breath, for as long as you have any
     const st = this.stance;
     if (this.guns.aiming && !this.isDriving) {
-      const k = (st.steady ? 0.12 : st.crouched ? 0.5 : 1) * (1.5 - this.stamina * 0.7) * dt;
+      const k = (st.steady ? 0.12 : st.crouched ? 0.5 : 1) * (1.5 - this.stamina * 0.7 + this.fright * 0.7 + Math.max(0, 50 - this.myHealth) * 0.018) * dt; // nerves and wounds show in the hands
       this.camYaw += Math.sin(this.simTime * 1.15) * 0.0062 * k; this.camPitch += Math.sin(this.simTime * 1.9 + 1) * 0.0048 * k;
       if (st.steady) this.stamina = Math.max(0, this.stamina - dt * 0.24);
     }
@@ -3019,6 +3047,7 @@ export class CityWorld {
     const right = new THREE.Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw));
     if (g.id !== 'longhorn') (this.heist.live ? this.heist : this.crime).fx.eject(muzzle.clone().addScaledVector(d, g.slot === 'long' ? -0.5 : -0.13), right, body.y);
     if (this.heist.live) this.heist.gunfire(hush); else this.crime.gunfire();
+    if (!hush) this.ringing = Math.max(this.ringing, Math.min(0.42, this.ringing + (this.interiorId ? 0.09 : 0.03) * (g.slot === 'long' ? 1.5 : 1))); // it dulls your ears, more so in a room
     // Up, and a little to whichever side this gun likes, more the longer you hold it
     const kick = g.kick * (1 + this.guns.heat * 0.5) * (this.guns.aiming ? 0.8 : 1) * (st.crouched ? 0.75 : 1);
     if (this.isDriving) this.drivePitch = Math.min(0.3, this.drivePitch + kick * 0.7);
@@ -6397,7 +6426,7 @@ export class CityWorld {
         const isMoving = moveF !== 0 || moveR !== 0, hurt = this.myHealth < 30 && !this.interiorId;
         const sprinting = isMoving && (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight')) && !this.winded && !this.heist.crouch;
         {
-          const len = Math.hypot(moveF, moveR) || 1, speed = !isMoving ? 0 : (this.heist.crouch ? 0.45 : 1) * (this.swimming ? (sprinting ? 3.6 : 2.5) : sprinting ? 9.6 : 5.8) * (this.slowT > 0 ? 0.22 : 1) * (this.crime.punchAnim > 0 || this.heist.punchT > 0 || this.crime.blocking ? 0.35 : 1) * (this.guns.aiming ? 0.5 : 1) * this.load() * this.loose.pace * (hurt ? 0.74 : 1) * (this.reelT > 0 ? 0.4 : 1);
+          const len = Math.hypot(moveF, moveR) || 1, speed = !isMoving ? 0 : (this.heist.crouch ? 0.45 : 1) * (this.swimming ? (sprinting ? 3.6 : 2.5) : sprinting ? 9.6 : 5.8) * (this.slowT > 0 ? 0.22 : 1) * (this.crime.punchAnim > 0 || this.heist.punchT > 0 || this.crime.blocking ? 0.35 : 1) * (this.guns.aiming ? 0.5 : 1) * this.load() * this.loose.pace * (hurt ? 0.74 : 1) * (this.reelT > 0 ? 0.4 : 1) * (this.patching ? 0.4 : 1);
           moveF *= speed / len; moveR *= speed / len;
           // Weight: a stride to get going, a stride to stop, and wet pavements are slippery
           const hold = this.interiorId ? 1.5 : this.swimming ? 0.25 : !this.grounded ? 0.14 : 1 - this.weatherLevel * 0.3, sinY = Math.sin(this.camYaw), cosY = Math.cos(this.camYaw);
@@ -6488,7 +6517,7 @@ export class CityWorld {
           const me = { group: this.playerGroup, leftArm: this.playerLA, rightArm: this.playerRA, leftLeg: this.playerLL, rightLeg: this.playerRL, body: this.playerBody, head: this.playerHead };
           unwind(me);
           this.shoulderT = Math.max(0, this.shoulderT - clampedDt);
-          this.carriage(me, going, hurt, clampedDt);
+          this.carriage(me, going, hurt, clampedDt); this.patchFrame(clampedDt, me);
           if (this.heist.crouch) { // down behind the counter
             for (const l of [this.playerLL, this.playerRL]) { l.rotation.x = l.rotation.x * 0.6 - 0.95; const k = l.userData.lower as THREE.Object3D | undefined; if (k) k.rotation.x = k.rotation.x * 0.4 + 1.55; }
             this.playerLA.rotation.x -= 0.5; this.playerRA.rotation.x -= 0.5;
