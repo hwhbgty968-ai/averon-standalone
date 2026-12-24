@@ -480,7 +480,7 @@ export function buildInterior(
     }
     inst.instanceColor!.needsUpdate = true;
     group.add(inst);
-    box(span + 0.6, 0.06, 0.4, std('#2a1a10'), x0 + span / 2, y, z);
+    box(span + 0.6, 0.06, 0.5, std('#2a1a10'), x0 + span / 2, y, z + 0.06);
   };
 
   const neon = (text: string, x: number, y: number, z: number, w = 5, rotY = Math.PI): void => {
@@ -489,6 +489,7 @@ export function buildInterior(
     m.position.set(x, y, z);
     m.rotation.y = rotY;
     group.add(m);
+    box(w + 0.14, w * 0.32 + 0.14, 0.19, std('#0b0f18', 0.5), x, y, z + (rotY ? 0.1 : -0.1)); // the case it is mounted in
     void text;
   };
 
@@ -512,6 +513,7 @@ export function buildInterior(
     counter(14.6, 0, 5.4, '#3a2214', '#9c7138', 1.1);
     const brass = std('#d4a84f', 0.22, 0.85);
     box(14.4, 0.06, 0.06, brass, 0, 0.22, 4.72);
+    for (let i = 0; i < 6; i++) box(0.05, 0.05, 0.16, brass, -7 + i * 2.8, 0.22, 4.79);
     // Bar stools — center gap at x = 0 stays open so players walk straight up to Marco!
     for (const sx of [-5.7, -3.8, -1.9, 1.9, 3.8, 5.7]) {
       cyl(0.28, 0.24, 0.09, std('#a02323', 0.45), sx, 0.78, 4.15, 12);
@@ -526,8 +528,8 @@ export function buildInterior(
     }
     // Warm mirror back-bar + lit liquor shelves
     box(14.6, 2.8, 0.15, std('#3b2a22', 0.25, 0.65), 0, 2.35, D / 2 - 0.1);
-    box(14.0, 0.06, 0.06, new THREE.MeshBasicMaterial({ color: '#ffcf86' }), 0, 1.54, D / 2 - 0.25);
-    box(14.0, 0.06, 0.06, new THREE.MeshBasicMaterial({ color: '#ffcf86' }), 0, 2.29, D / 2 - 0.25);
+    box(14.0, 0.06, 0.06, new THREE.MeshBasicMaterial({ color: '#ffcf86' }), 0, 1.54, D / 2 - 0.2);
+    box(14.0, 0.06, 0.06, new THREE.MeshBasicMaterial({ color: '#ffcf86' }), 0, 2.29, D / 2 - 0.2);
     shelfBottles(1.6, 18, D / 2 - 0.48, -6.2, 12.4);
     shelfBottles(2.35, 18, D / 2 - 0.48, -6.2, 12.4);
     shelfBottles(3.1, 18, D / 2 - 0.48, -6.2, 12.4);
@@ -545,7 +547,7 @@ export function buildInterior(
     // Tufted red leather booths
     for (const bz of [1.5, 4.6]) {
       box(1.1, 0.52, 2.4, std('#7a1f1f', 0.65), -W / 2 + 0.9, 0.26, bz, true);
-      box(0.28, 1.12, 2.4, std('#6a1919', 0.65), -W / 2 + 0.38, 0.6, bz, true);
+      box(0.28, 1.12, 2.36, std('#6a1919', 0.65), -W / 2 + 0.38, 0.6, bz, true);
     }
     // Pool table (full outer frame collider!)
     box(4.8, 0.22, 2.8, std('#3a2416', 0.4), 6.8, 0.88, 3.2, true);
@@ -560,18 +562,18 @@ export function buildInterior(
     });
     lamp(6.8, 3.2, '#9affb0');
     // Dartboard + wooden cabinet surround
-    box(0.12, 1.4, 1.4, std('#2a1a10', 0.5), W / 2 - 0.14, 2.0, -3);
-    const board = cyl(0.55, 0.55, 0.08, std('#111111'), W / 2 - 0.25, 2.0, -3, 20);
+    box(0.12, 1.4, 1.4, std('#2a1a10', 0.5), W / 2 - 0.06, 2.0, -3);
+    const board = cyl(0.55, 0.55, 0.08, std('#111111'), W / 2 - 0.16, 2.0, -3, 20);
     board.rotation.z = Math.PI / 2;
-    const bull = cyl(0.12, 0.12, 0.1, std('#e11d48', 0.4, 0, '#e11d48', 0.6), W / 2 - 0.22, 2.0, -3, 12);
+    const bull = cyl(0.12, 0.12, 0.1, std('#e11d48', 0.4, 0, '#e11d48', 0.6), W / 2 - 0.17, 2.0, -3, 12);
     bull.rotation.z = Math.PI / 2;
     // Jukebox with glowing front
     box(1.25, 2.0, 0.85, std('#2a2a3a', 0.35, 0.5), -9.6, 1.0, -4.8, true);
     box(1.0, 1.2, 0.05, new THREE.MeshBasicMaterial({ color: accentC }), -9.6, 1.3, -4.35);
     // Framed pub artwork + lamps + lights
     for (let i = 0; i < 4; i++) {
-      box(1.02, 0.82, 0.06, std('#2a1a10', 0.5), -8 + i * 3.4, 3.1, -D / 2 + 0.18);
-      box(0.84, 0.64, 0.07, std(['#c2410c', '#1d4ed8', '#a16207', '#047857'][i], 0.6), -8 + i * 3.4, 3.1, -D / 2 + 0.2);
+      box(1.02, 0.82, 0.06, std('#2a1a10', 0.5), -8 + i * 3.4, 3.1, -D / 2 + 0.03);
+      box(0.84, 0.64, 0.07, std(['#c2410c', '#1d4ed8', '#a16207', '#047857'][i], 0.6), -8 + i * 3.4, 3.1, -D / 2 + 0.05);
     }
     lamp(-6, -3.2);
     lamp(6, -3.5);
@@ -599,7 +601,7 @@ export function buildInterior(
     hemi = 0.42;
     for (const [tx, tz] of [[-6, -3], [0, -3], [6, -3], [-6, 1.5], [0, 1.5], [6, 1.5]]) {
       table(tx, tz, 0.75, 2, '#f1ece0');
-      cyl(0.04, 0.04, 0.2, std('#ffd9a0', 0.4, 0, '#ffb060', 1.6), tx, 1.17, tz, 6);
+      cyl(0.04, 0.04, 0.2, std('#ffd9a0', 0.4, 0, '#ffb060', 1.6), tx, 1.13, tz, 6);
       lamp(tx, tz, '#ffd29a');
     }
     counter(10, 0, 6.0, '#3a2416', '#d6c8a0');
@@ -630,7 +632,8 @@ export function buildInterior(
       );
       const mat = mbTex ? new THREE.MeshBasicMaterial({ map: mbTex, toneMapped: false }) : new THREE.MeshBasicMaterial({ color: ['#facc15', '#f97316', '#ef4444', '#facc15'][i] });
       const m = new THREE.Mesh(new THREE.PlaneGeometry(2.45, 1.25), mat);
-      m.position.set(-4.5 + i * 3, 3.25, D / 2 - 0.14);
+      box(2.55, 1.35, 0.12, std('#1b1c20', 0.5), -4.5 + i * 3, 3.25, D / 2 - 0.06);
+      m.position.set(-4.5 + i * 3, 3.25, D / 2 - 0.13);
       m.rotation.y = Math.PI;
       group.add(m);
     }
@@ -734,6 +737,7 @@ export function buildInterior(
       const promoTex = makeStoreSignTex(['FRESH DEALS', '2 FOR $8', 'ENERGY BOOST'][idx], ['24/7 MART VALUE', 'COLD DRINKS & SNACKS', 'OPEN ALL HOURS'][idx], '#0f172a', ['#22c55e', '#facc15', '#38bdf8'][idx]);
       if (promoTex) {
         const pm = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.36), new THREE.MeshBasicMaterial({ map: promoTex, toneMapped: false }));
+        box(1.16, 0.42, 0.14, darkTrim, gx, 1.82, endZ - 0.16);
         pm.position.set(gx, 1.82, endZ - 0.24);
         pm.rotation.y = Math.PI;
         group.add(pm);
@@ -835,7 +839,7 @@ export function buildInterior(
     const coffeeSign = makeStoreSignTex('FRESH COFFEE & BAKERY', 'ESPRESSO $5 · SANDWICHES $8', '#291c14', '#f59e0b');
     if (coffeeSign) {
       const m = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 0.85), new THREE.MeshBasicMaterial({ map: coffeeSign, toneMapped: false }));
-      m.position.set(-W / 2 + 0.08, 2.75, 0.8);
+      m.position.set(-W / 2 + 0.03, 2.75, 0.8);
       m.rotation.y = Math.PI / 2;
       group.add(m);
     }
@@ -881,6 +885,7 @@ export function buildInterior(
     for (let i = 0; i < 5; i++) {
       const cx = 3 + i * 1.15;
       box(0.88, 0.45, 0.68, std('#2563eb', 0.55), cx, 0.28, -5.5, true);
+      box(0.7, 0.06, 0.5, std('#334155', 0.5), cx, 0.03, -5.5);
       box(0.88, 0.55, 0.12, std('#1d4ed8', 0.55), cx, 0.72, -5.82, true);
     }
     // Examination bed with legs + pillow + medical cabinet
@@ -890,8 +895,8 @@ export function buildInterior(
     box(0.5, 0.16, 0.86, std('#cbd5e1', 0.5), 6.65, 0.92, 4.5);
     box(1.4, 1.6, 0.65, std('#e2e8f0', 0.4), 9.6, 0.8, 6.8, true); // supply cabinet
     // Properly proportioned Red Cross on right wall (fixed from plain red square!)
-    box(0.08, 0.92, 0.26, new THREE.MeshBasicMaterial({ color: '#ef4444' }), W / 2 - 0.08, 3.3, 0);
-    box(0.08, 0.26, 0.92, new THREE.MeshBasicMaterial({ color: '#ef4444' }), W / 2 - 0.08, 3.3, 0);
+    box(0.08, 0.92, 0.26, new THREE.MeshBasicMaterial({ color: '#ef4444' }), W / 2 - 0.04, 3.3, 0);
+    box(0.08, 0.26, 0.92, new THREE.MeshBasicMaterial({ color: '#ef4444' }), W / 2 - 0.04, 3.3, 0);
     neon(name, 0, 4.2, D / 2 - 0.2, 4.8);
     plant(-10, 6);
     light(-3, 3.8, 0, '#ffffff', 24, 14);
@@ -906,7 +911,7 @@ export function buildInterior(
     counter(8, 0, 5.5, '#2a1a30', '#d6b66a');
     for (const [sx, sz] of [[-6, -2], [6, -2]]) {
       box(2.6, 0.5, 1.0, std('#5b2c6f', 0.7), sx, 0.25, sz, true);
-      box(2.6, 0.9, 0.25, std('#4a205c', 0.7), sx, 0.55, sz + 0.55, true);
+      box(2.56, 0.9, 0.25, std('#4a205c', 0.7), sx, 0.55, sz + 0.55, true);
     }
     box(2.6, 3.0, 0.3, std('#9aa0a8', 0.2, 0.8), 8.0, 1.5, D / 2 - 0.2, true); // elevator
     box(0.9, 2.8, 0.05, new THREE.MeshBasicMaterial({ color: '#cbd5e1' }), 7.4, 1.5, D / 2 - 0.38);
@@ -916,6 +921,7 @@ export function buildInterior(
     plant(10, -6);
     const ch = new THREE.Mesh(new THREE.SphereGeometry(0.5, 12, 10), new THREE.MeshBasicMaterial({ color: '#ffe9b0' }));
     ch.position.set(0, H - 1.2, 0);
+    cyl(0.025, 0.025, 0.8, std('#c9a552', 0.3, 0.8), 0, H - 0.4, 0, 6);
     group.add(ch);
     light(0, H - 1.4, 0, '#ffe2a0', 26, 16);
     light(0, 3.4, 5, '#ffd080', 16, 11);
@@ -938,8 +944,8 @@ export function buildInterior(
     table(-5.5, 1.8, 1.15, 4, '#cdb88f');
     // Living area: rug, sofa, coffee table, TV (ALL solid except flat rug!)
     box(9.5, 0.04, 6.4, std(level >= 3 ? '#7a1f3a' : '#3a4a6a', 0.9), 6, 0.02, 0.8);
-    box(4.6, 0.55, 1.5, std('#6a7aa0', 0.8), 6, 0.28, 0.9, true);
-    box(4.6, 0.95, 0.35, std('#5a6a90', 0.8), 6, 0.65, 0.15, true);
+    box(4.4, 0.55, 1.44, std('#6a7aa0', 0.8), 6, 0.28, 0.9, true);
+    box(4.5, 0.95, 0.35, std('#5a6a90', 0.8), 6, 0.65, 0.17, true);
     box(0.4, 0.8, 1.5, std('#5a6a90', 0.8), 3.9, 0.4, 0.9, true);
     box(0.4, 0.8, 1.5, std('#5a6a90', 0.8), 8.1, 0.4, 0.9, true);
     box(2.2, 0.42, 1.0, std('#5a4330', 0.5), 6, 0.21, 3.1, true);
@@ -965,8 +971,8 @@ export function buildInterior(
     if (rich || level >= 1) {
       const art = ['#c0392b', '#2471a3', '#d4ac0d', '#1e8449'];
       for (let i = 0; i < 3; i++) {
-        box(1.6, 1.2, 0.08, std('#2a1a10', 0.5), -4 + i * 3.4, 3.3, D / 2 - 0.1);
-        box(1.35, 0.95, 0.06, std(art[(i + level) % 4], 0.7), -4 + i * 3.4, 3.3, D / 2 - 0.16);
+        box(1.6, 1.2, 0.08, std('#2a1a10', 0.5), [-9.55, -3.25, 2.55][i], 3.1, D / 2 - 0.04);
+        box(1.35, 0.95, 0.06, std(art[(i + level) % 4], 0.7), [-9.55, -3.25, 2.55][i], 3.1, D / 2 - 0.08);
       }
       plant(10.2, 3.0);
     }
@@ -992,6 +998,7 @@ export function buildInterior(
       light(3.6, 1.2, -6.2, '#ff8a3a', 10, 8);
       const ch = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 10), new THREE.MeshBasicMaterial({ color: '#ffe9b0' }));
       ch.position.set(0, H - 1.0, 0);
+      cyl(0.025, 0.025, 0.6, std('#c9a552', 0.3, 0.8), 0, H - 0.3, 0, 6);
       group.add(ch);
       light(0, H - 1.2, 0, '#ffe2a0', 22, 16);
     }
@@ -1025,12 +1032,12 @@ export function buildInterior(
     box(0.7, 0.8, 0.6, oak, -7.6, 0.4, 2.6, true);
     box(0.3, 0.02, 0.05, std('#111'), -7.6, 1.585, 2.6);
     spot('ballot', 'Press E — Polling station', -7.6, 1.5, 2.3);
-    box(0.12, 1.0, 5.6, oak, 5.2, 0.5, 5.2, true); // flush to back wall (z = 2.4 .. 8.0)
+    box(0.12, 1.0, 5.5, oak, 5.2, 0.5, 5.15, true); // flush to back wall (z = 2.4 .. 8.0)
     box(3.2, 0.95, 1.2, oak, 8.2, 0.48, 4.6, true);
     box(3.4, 0.07, 1.35, std('#3b2513', 0.3), 8.2, 0.98, 4.6);
     box(0.8, 1.3, 0.7, std('#3a1620', 0.5), 8.2, 0.65, 6.2, true);
     for (const x of [6.4, 10]) { cyl(0.035, 0.035, 3, gold, x, 1.5, 7.2, 8); box(0.8, 1.3, 0.05, x < 8 ? navy : std('#7a2430', 0.8), x + 0.42, 2.2, 7.2); }
-    cyl(0.62, 0.62, 0.06, gold, 8.2, 3.3, D / 2 - 0.2, 26).rotation.x = Math.PI / 2;
+    cyl(0.62, 0.62, 0.06, gold, 8.2, 3.3, D / 2 - 0.03, 26).rotation.x = Math.PI / 2;
     box(0.5, 0.36, 0.03, std('#14181e', 0.3), 7.5, 1.22, 4.5);
     spot('office', "Press E — The president's desk", 8.0, 2.9, 2.0);
     for (const x of [-9.8, 9.8]) plant(x, -6.4);
@@ -1044,7 +1051,8 @@ export function buildInterior(
     const floorM = std('#141a2c', 0.25, 0.3);
     box(17, 0.4, 5.6, floorM, 0, 0.2, 4.4, true);
     box(17.1, 0.06, 0.06, new THREE.MeshBasicMaterial({ color: '#ff7f8f' }), 0, 0.36, 1.57);
-    for (let i = 0; i < 7; i++) box(2.1, 3.7, 0.12, std(i % 2 ? '#1a2546' : '#223063', 0.5), -7.2 + i * 2.4, 2.4, 7.5);
+    for (let i = 0; i < 7; i++) box(2.1, 4.02, 0.12, std(i % 2 ? '#1a2546' : '#223063', 0.5), -7.2 + i * 2.4, 2.4, 7.5);
+    box(16.6, 0.12, 0.44, floorM, 0, 4.2, 7.78); // the panels hang from this
     neon(name, 0, 3.5, 7.38, 8);
     [-6.2, -3.1, 0, 3.1, 6.2].forEach((x, i) => {
       const c = ['#2f8f9d', '#d99a2b', '#ff7f8f', '#a63d4a', '#5b8f3e'][i];
@@ -1054,7 +1062,7 @@ export function buildInterior(
       cyl(0.012, 0.012, 0.22, std('#111'), x + 0.2, 1.56, 3.35, 6);
       if (i !== 2) { const q = mk([31, 52, 0, 38, 45][i], { jacket: ['#28505a', '#2c2f38', '', '#3a2026', '#31452a'][i], pants: '#1c1d22' }); q.group.position.set(x, 0.4, 4.15); q.group.rotation.y = Math.PI; group.add(q.group); cast.push(q); }
     });
-    for (let r = 0; r < 3; r++) for (let i = 0; i < 9; i++) { const q = mk(5 + r * 9 + i * 3); q.group.position.set(-6.4 + i * 1.6 + (r % 2) * 0.5, -0.4, -2.2 - r * 1.5); sit(q); group.add(q.group); box(0.5, 0.06, 0.5, std('#2b2f3c'), -6.4 + i * 1.6 + (r % 2) * 0.5, 0.46, -2.2 - r * 1.5); }
+    for (let r = 0; r < 3; r++) for (let i = 0; i < 9; i++) { const q = mk(5 + r * 9 + i * 3); q.group.position.set(-6.4 + i * 1.6 + (r % 2) * 0.5, -0.4, -2.2 - r * 1.5); sit(q); group.add(q.group); box(0.5, 0.06, 0.5, std('#2b2f3c'), -6.4 + i * 1.6 + (r % 2) * 0.5, 0.46, -2.2 - r * 1.5); box(0.08, 0.43, 0.4, std('#1c1f29'), -6.4 + i * 1.6 + (r % 2) * 0.5, 0.215, -2.2 - r * 1.5); }
     light(0, 4.4, 2.2, '#fff1dc', 22, 11);
     light(-6, 4.2, 2.4, '#dfe8ff', 15, 9);
     light(6, 4.2, 2.4, '#dfe8ff', 15, 9);
@@ -1070,7 +1078,10 @@ export function buildInterior(
     box(0.06, 1.42, 3.34, std('#1b2126', 0.5, 0.4), 3.29, 1.8, 0.6);
     box(1.9, 0.07, 1.0, std('#8b929a', 0.35, 0.7), 0, 0.78, 0.65, true);
     for (const [x, z] of [[-0.85, 0.25], [0.85, 0.25], [-0.85, 1.05], [0.85, 1.05]]) cyl(0.03, 0.03, 0.76, std('#555c63', 0.4, 0.8), x, 0.38, z, 6);
-    for (const z of [-0.55, 1.95]) { box(0.5, 0.06, 0.5, std('#2f353b', 0.6), 0, 0.46, z); box(0.5, 0.6, 0.05, std('#2f353b', 0.6), 0, 0.8, z + (z > 0 ? 0.26 : -0.26)); }
+    for (const z of [-0.55, 1.95]) {
+      box(0.5, 0.06, 0.5, std('#2f353b', 0.6), 0, 0.46, z); box(0.5, 0.64, 0.05, std('#2f353b', 0.6), 0, 0.78, z + (z > 0 ? 0.26 : -0.26));
+      for (const [lx, lz] of [[-0.21, -0.21], [0.21, -0.21], [-0.21, 0.21], [0.21, 0.21]]) box(0.03, 0.44, 0.03, std('#555c63', 0.4, 0.8), lx, 0.22, z + lz);
+    }
     box(0.3, 0.02, 0.42, std('#d9c49a', 0.9), 0.35, 0.83, 0.95);
     box(0.16, 0.05, 0.22, std('#1a1a1a', 0.4), -0.5, 0.84, 0.75);
     box(0.02, 0.02, 0.02, new THREE.MeshBasicMaterial({ color: '#ff2020' }), -0.5, 0.875, 0.7);
@@ -1135,9 +1146,9 @@ export function buildInterior(
     // Chairs, papers, laptops and water
     const chair = (x: number, z: number, back: number): void => {
       box(0.52, 0.08, 0.5, leather, x, 0.45, z);
-      box(0.5, 0.66, 0.07, leather, x, 0.86, z + back * 0.27);
-      cyl(0.03, 0.03, 0.36, steel, x, 0.24, z, 8);
-      for (let k = 0; k < 5; k++) { const a = (k / 5) * Math.PI * 2, leg = box(0.3, 0.03, 0.045, steel, x + Math.cos(a) * 0.15, 0.05, z + Math.sin(a) * 0.15); leg.rotation.y = -a; }
+      box(0.5, 0.72, 0.07, leather, x, 0.82, z + back * 0.27);
+      cyl(0.03, 0.03, 0.4, steel, x, 0.22, z, 8);
+      for (let k = 0; k < 5; k++) { const a = (k / 5) * Math.PI * 2, leg = box(0.3, 0.03, 0.045, steel, x + Math.cos(a) * 0.15, 0.035, z + Math.sin(a) * 0.15); leg.rotation.y = -a; }
     };
     for (const x of [-1.5, 0, 1.5]) { chair(x, -0.55, -1); chair(x, 1.95, 1); }
     const paper = std('#f3f0e8', 0.9), glass = new THREE.MeshStandardMaterial({ color: '#cfe4ee', roughness: 0.05, metalness: 0.1, transparent: true, opacity: 0.35 });
@@ -1181,7 +1192,7 @@ export function buildInterior(
     for (const sx of [-4.4, 4.4]) { cyl(0.04, 0.04, 3.4, brass, sx, 1.7, 6.9, 8); box(0.9, 1.5, 0.05, std(sx < 0 ? '#1f3352' : '#7a2430', 0.8), sx + 0.45, 2.6, 6.9); }
     box(0.4, 0.05, 0.12, oakD, 0.9, 2.05, 5.3);
     box(1.8, 1.0, 1.5, oakD, -5.6, 0.5, 4.8, true);
-    box(2.0, 0.1, 0.3, oak, -5.6, 1.15, 4.1);
+    box(2.0, 0.1, 0.3, oak, -5.6, 1.04, 4.1);
     for (const [x, y] of [[7.6, 0.35], [9.1, 0.8]]) box(1.5, y, 8, oakD, x, y / 2, 1.2, true);
     box(0.14, 1.0, 8.2, oak, 6.7, 0.5, 1.2, true);
     for (const x of [-3, 2.6]) {
@@ -1193,10 +1204,11 @@ export function buildInterior(
     for (const [x, w] of [[-6.2, 8], [5.8, 8.6]]) box(w, 0.95, 0.12, oak, x, 0.48, -2.3, true);
     for (const z of [-3.7, -5.2]) for (const x of [-5.8, 5.4]) {
       box(7, 0.1, 0.6, oak, x, 0.5, z);
-      box(7, 0.7, 0.1, oakD, x, 0.85, z - 0.32);
+      box(7, 0.74, 0.1, oakD, x, 0.83, z - 0.32);
+      for (const e of [-3.38, 0, 3.38]) box(0.1, 0.5, 0.6, oakD, x + e, 0.25, z);
       registerBoxSolid(7, 1.1, 0.7, x, 0.55, z - 0.05);
     }
-    for (const x of [-10.8, 10.8]) for (const z of [-4, 0, 4]) box(0.06, 2.3, 1.5, new THREE.MeshBasicMaterial({ color: '#dfeaf2' }), x, 2.7, z);
+    for (const x of [-10.8, 10.8]) for (const z of [-4, 0, 4]) box(0.06, 2.3, 1.5, new THREE.MeshBasicMaterial({ color: '#dfeaf2' }), x * 1.0165, 2.7, z), box(0.04, 2.46, 1.66, oakD, x * 1.0165, 2.7, z);
     light(0, 4.3, 3.4, '#fff0d2', 20, 12);
     light(7.4, 4.1, 1.2, '#ffe9c4', 15, 9);
     light(-3, 4.2, 0.2, '#ffeccb', 15, 10);
@@ -1240,7 +1252,7 @@ export function buildInterior(
     box(0.55, 0.38, 0.08, steelDark, -4.1, 1.36, -5.0);
     box(0.48, 0.3, 0.04, new THREE.MeshBasicMaterial({ color: '#38bdf8' }), -4.1, 1.36, -5.05);
     box(2.8, 0.48, 0.72, std('#334155', 0.7), 7.2, 0.24, -5.6, true); // lobby waiting bench
-    box(0.08, 0.65, 0.55, new THREE.MeshBasicMaterial({ color: '#2563eb' }), W / 2 - 0.08, 3.55, -3);
+    box(0.08, 0.65, 0.55, new THREE.MeshBasicMaterial({ color: '#2563eb' }), W / 2 - 0.04, 3.55, -3);
     neon(name, 0, 4.1, -D / 2 + 0.2, 4.8, 0);
 
     // THREE FULLY SEALED HOLDING CELLS ALONG BACK WALL (z = 3.0 .. 8.0, full width -11 .. +11)

@@ -4163,7 +4163,8 @@ export class CityWorld {
     if (inD && !job) {
       const lim = this.jailed && inD.cell ? inD.cell : inD.bounds;
       cx = Math.max(lim.minX - 0.12, Math.min(lim.maxX + 0.12, cx));
-      cz = Math.max(this.jailed && inD.cell ? lim.minZ - 1.1 : lim.minZ - 0.1, Math.min(lim.maxZ + 0.12, cz));
+      cz = Math.max(this.jailed && inD.cell ? lim.minZ - (inD.id === 'blackmere' ? 0.35 : 1.1) : lim.minZ - 0.1, // Blackmere's bars are further from you than the others: stay on your side of them
+        Math.min(lim.maxZ + 0.12, cz));
       if (inD.id === 'greywater' && this.wingNow !== 'max') { const k = inD.origin.z + 14.5; if (this.playerPos.z < k) cz = Math.min(cz, k); }
       cy = Math.min(4.4, cy);
       if (inD.hard) { const f = this.clearView(target, cx, cy, cz, 0.12); cx = target.x + (cx - target.x) * f; cy = target.y + (cy - target.y) * f; cz = target.z + (cz - target.z) * f; }
