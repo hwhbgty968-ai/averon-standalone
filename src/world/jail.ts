@@ -134,7 +134,7 @@ export class JailWorld {
     const hale = host.def.npcs.find((n) => n.id === 'hale');
     if (hale) add('guard', 72, 9001, 9, 8.4, hale);
     for (const [idx, seed, x, z] of [[14, 9002, -16, 6.6], [70, 9003, -11.4, -6], [74, 9004, 1.8, -4], [32, 9005, 12.4, 6.6]] as const) add('guard', idx, seed, x, z);
-    for (const [i, idx] of [10, 54, 22, 6, 26, 44, 38, 50, 2].entries()) { const s = DAYS.free[i]; add('inmate', idx, 7000 + i * 13, s[0], s[1]); }
+    for (const [i, idx] of [10, 54, 22, 6, 26, 44, 38, 50, 2].entries()) { const s = DAYS.free[i], a = add('inmate', idx, 7000 + i * 13, s[0], s[1]); if (i === 8) { a.id = 'magpie'; a.name = 'Magpie'; } }
   }
 
   get inmates(): Agent[] { return this.folk.filter((a) => a.kind === 'inmate'); }

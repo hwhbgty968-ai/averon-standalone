@@ -4,12 +4,13 @@ import { newCase, type CaseFile } from './justice';
 import type { Member, Op } from './ops';
 import { CITY_CELLS, CORE, LINES, WORLD_BOUNDS, type ArchId, type Cell } from './cityPlan';
 
-export type CrimeKind = 'brandish' | 'deal' | 'plane' | 'assault' | 'knockout' | 'mugging' | 'theft' | 'carjack' | 'robbery' | 'hit_officer' | 'hit_ped' | 'ram_police' | 'fled_stop' | 'tip' | 'gunfire' | 'murder' | 'gang_kill' | 'shot_officer' | 'warrant';
+export type CrimeKind = 'brandish' | 'deal' | 'plane' | 'assault' | 'knockout' | 'mugging' | 'shoplift' | 'theft' | 'carjack' | 'robbery' | 'hit_officer' | 'hit_ped' | 'ram_police' | 'fled_stop' | 'tip' | 'gunfire' | 'murder' | 'gang_kill' | 'shot_officer' | 'warrant';
 
 export const CRIMES: Record<CrimeKind, { heat: number; label: string }> = {
   assault: { heat: 9, label: 'Assault' },
   knockout: { heat: 14, label: 'Aggravated assault' },
   mugging: { heat: 18, label: 'Mugging' },
+  shoplift: { heat: 10, label: 'Shoplifting' },
   theft: { heat: 14, label: 'Vehicle theft' },
   carjack: { heat: 24, label: 'Carjacking' },
   robbery: { heat: 56, label: 'Armed-response robbery alarm' },

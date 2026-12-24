@@ -1,6 +1,7 @@
 import { playSfx } from '../systems/audio';
 import { Brag, FACE, Pontoon, SUIT, handName, total, type Card } from '../systems/cards';
 import type { GameStore } from '../systems/gameStore';
+import { pocket } from '../systems/inside';
 import { converse, factsOf, newChat, type Chat, type Deed, type Reply, type Speaker } from '../systems/chat';
 import { staffSeed } from '../systems/found';
 import { being, gloomOf, memory, moodOf, opinion, remember, swings, type Answer, type Being, type Scene } from '../systems/people';
@@ -61,9 +62,11 @@ export interface Sharp { b: Being; name: string; anger: () => void }
 /** A table on the wing. The money is real enough, and so are the arguments. */
 export class CardTable {
   constructor(private show: Show, private st: GameStore, private talk: PeopleUI, private respect: (n: number) => void) {}
-  private get cash(): number { return this.st.state.cash; }
-  private pay(n: number): void { this.st.state.cash -= n; this.st.emit(); }
-  private win(n: number): void { this.st.state.cash += n; this.st.emit(); }
+  /** In prison you play with prison money. */
+  private get purse(): { purse: number } | null { const p = this.st.life.prison; return p && (this.st.life.jailSec ?? 0) > 0 ? pocket(p) : null; }
+  private get cash(): number { return this.purse?.purse ?? this.st.state.cash; }
+  private pay(n: number): void { const k = this.purse; if (k) k.purse -= n; else this.st.state.cash -= n; this.st.emit(); }
+  private win(n: number): void { this.pay(-n); }
   private up(): Choice { return { label: 'Get up from the table.', pick: () => { this.st.save(); this.show(null); } }; }
 
   sit(who: Sharp[]): void {

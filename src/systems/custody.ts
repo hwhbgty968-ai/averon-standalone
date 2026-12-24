@@ -2,6 +2,7 @@
 import type { GunId } from './crime';
 import type { GunCare, ItemId } from './inventory';
 import { DAY } from './prison';
+import type { Row } from './inside';
 import { isKilling, weightOf, type CaseFile, type Interview } from './justice';
 
 export interface Seized { guns: Partial<Record<GunId, number>>; care: Partial<Record<GunId, GunCare>>; items: Partial<Record<ItemId, number>>; dirty: number }
@@ -38,6 +39,8 @@ export interface LawSave {
   heard: boolean;
   worked: boolean;
   seized: Seized | null;
+  /** You left before they could. It is still waiting. */
+  row?: Row;
 }
 export const newLaw = (): LawSave => ({ bail: null, missed: 0, escapes: 0, fugitive: false, parole: 0, owed: 0, breaking: false, count: 0, full: 0, heard: false, worked: false, seized: null });
 

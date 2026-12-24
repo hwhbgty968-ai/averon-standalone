@@ -45,9 +45,9 @@ export class CustodyUI {
     };
 
     if (this.left > 0) {
-      make('law-top', `<b>${inDays(this.left)}</b><span>left to serve in Greywater</span>`);
+      make('law-top', `<b>${inDays(this.left)}</b><span>left to serve in ${st.life.prison?.black ? 'Blackmere' : 'Greywater'}</span>`);
       make('law-note', l.heard ? 'The parole board has seen you.' : l.full >= BOARD_MIN ? `The parole board sits half way, with ${inDays(l.full / 2)} left. They like people who ${l.worked ? 'work, and you have' : 'turn up for work when the bell goes'}.` : 'Too short for the parole board to bother with.');
-      make('law-head', '<h4>The other way out</h4><p>Get out and you are a fugitive until you buy a new name. Get caught and it is two more days, in maximum security. Anything police took from you is on the shelves in the evidence room.</p>');
+      make('law-head', '<h4>The other way out</h4><p>Get out and you are a fugitive until you buy a new name. Get caught and it is two more days, in the block, or Blackmere if you make a habit of it. Anything police took from you is on the shelves in the evidence room.</p>');
       for (const k of BREAKS) {
         const no = k.id === 'shim' ? (st.bag.items.shim ? '' : 'No shim') : st.crime.rep < k.rep ? `Needs ${k.rep} respect` : '';
         row(`${k.name} <em>${k.who}</em>`, k.text, no || (k.price ? money(k.price) : 'Go'), no ? null : () => this.go(k));
@@ -170,7 +170,7 @@ export class CustodyUI {
   caught(): void {
     this.world.heist.end();
     this.store.recaught();
-    this.store.toast('Back inside', 'That is two more days, in maximum security. The other prisoners were impressed, briefly.', 'error');
+    this.store.toast('Back inside', 'That is two more days, somewhere quieter. The other prisoners were impressed, briefly.', 'error');
     this.world.sendToJail();
   }
 }

@@ -2,7 +2,8 @@ import { CAUGHT_EXTRA, COURT_IN, NEW_NAME, PAROLE_SEC, bondFee, newLaw, tickLaw,
 import { FITTINGS, carried, itemDef, newBag, newCare, put, roomFor, searched, settleBag, type BagSave, type Fitting, type ItemId, type Slot } from './inventory';
 import { nudge } from './bonds';
 import { Underground } from './underground';
-import { DAY, MAX_DAYS, courtTime, holdFor, inDays, toMax } from './prison';
+import { daysLeft, DAY, MAX_DAYS, courtTime, holdFor, inDays, toMax } from './prison';
+import { toBlackmere, type Row } from './inside';
 import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, HIT_SECONDS, RIVALS, fenceCut, newCrimeSave, payFor, rankFor, undercroftDoor, upgradeCrime, type ContractId, type CrimeSave, type GunId } from './crime';
 import { CANDIDATES, DEPOSIT, HEALTH_COST, TAX_RATES, dailyBill, dailyDrift, giveMomentum, newCivics, presidentName, recordPenalty, tickCivics, type CivicEvent, type Civics, type Decision, type Lever } from './civics';
 import { FUEL, METRO, cityHallDoor } from './services';
@@ -216,7 +217,19 @@ export class GameStore {
     return createDefaultState();
   }
 
+  /** This life is over: nothing may write over the new one. */
+  private over = false;
+  /** Back to the start. Settings and keys stay; everything you did does not. */
+  public startOver(): void {
+    this.over = true;
+    for (const k of Object.keys(localStorage)) if (/^averon_/.test(k) && !/settings|keys/.test(k)) localStorage.removeItem(k);
+    localStorage.setItem(SAVE_KEY, JSON.stringify(createDefaultState()));
+  }
+  /** The money you had inside comes out with you. */
+  private emptyPockets(): void { const k = this.life.prison?.pocket; if (k && k.purse > 0) { this.state.cash += k.purse; k.purse = 0; } }
+
   public save(): void {
+    if (this.over) return;
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(SAVE_KEY, JSON.stringify(this.state));
@@ -428,6 +441,7 @@ export class GameStore {
     if ((l.jailSec ?? 0) > 0) {
       l.jailSec = Math.max(0, (l.jailSec ?? 0) - 1);
       if (l.jailSec === 0) {
+        this.emptyPockets();
         delete l.prison;
         this.toast('Released', 'Your sentence is served. Stay out of trouble.', 'success');
         events.push({ type: 'released' });
@@ -1121,6 +1135,7 @@ export class GameStore {
     l.owed = this.life.jailSec ?? 0;
     l.parole = PAROLE_SEC;
     this.life.jailSec = 0;
+    this.emptyPockets();
     delete this.life.prison;
     this.life.noBail = false;
     this.toast('Out on licence', 'Five minutes without getting arrested and it is over.', 'success');
@@ -1140,6 +1155,8 @@ export class GameStore {
   public escaped(things: boolean, cash: number, count: number): void {
     const l = this.law, c = this.crime, s = l.seized;
     l.breaking = false;
+    if (this.life.prison?.row) l.row = this.life.prison.row;
+    const where = this.life.prison?.black ? 'Blackmere' : 'Greywater';
     delete this.life.prison;
     l.fugitive = true;
     l.escapes++;
@@ -1156,7 +1173,7 @@ export class GameStore {
       this.toast('Yours again', 'Everything they took from you, still in the bag with your name on it.', 'success');
     }
     if (cash) c.dirty += cash;
-    this.pushNews('Crime', 'Prisoner missing at Greywater', 'Police have released a picture and asked the public to keep their distance.');
+    this.pushNews('Crime', `Prisoner missing at ${where}`, 'Police have released a picture and asked the public to keep their distance.');
     this.save();
     this.emit();
   }
@@ -1165,6 +1182,8 @@ export class GameStore {
     l.breaking = false;
     this.life.jailSec = Math.min(MAX_DAYS * DAY, l.owed + CAUGHT_EXTRA);
     toMax(this.under.prison, 2);
+    if (l.escapes >= 2) toBlackmere(this.under.prison, 3);
+    this.backOnTheRow();
     l.full = this.life.jailSec;
     l.heard = true; // no parole after that
     l.owed = 0;
@@ -1180,6 +1199,7 @@ export class GameStore {
     if (!l.fugitive || !this.payDirty(NEW_NAME)) return false;
     l.fugitive = false;
     l.owed = l.count = 0;
+    delete l.row;
     this.crime.case = newCase();
     this.toast('Somebody else', 'New name, new papers. Police are still looking for a person who no longer exists.', 'success');
     this.save();
@@ -1191,9 +1211,29 @@ export class GameStore {
   private serve(sec: number, max: boolean): void {
     const law = this.law, back = law.fugitive || law.parole > 0 ? law.owed : 0;
     this.under.lockUp(Math.min(MAX_DAYS * DAY, sec + back), max);
+    if (max) toBlackmere(this.under.prison, Math.max(2, Math.floor(daysLeft(this.life.jailSec ?? 0) / 2))); // killers do not start in the wing
+    this.backOnTheRow();
     Object.assign(law, { fugitive: false, parole: 0, owed: 0, count: 0, full: this.life.jailSec ?? 0, heard: false, worked: false, breaking: false });
   }
 
+  /** They have not forgotten where you were. */
+  private backOnTheRow(): void {
+    const r = this.law.row;
+    if (!r) return;
+    delete this.law.row;
+    r.left = Math.max(r.left, DAY * 2);
+    this.condemn(r);
+  }
+  /** Death row. The ordinary sentence stops mattering. */
+  public condemn(r: Row): void {
+    const p = this.under.prison;
+    toBlackmere(p, MAX_DAYS);
+    p.row = r;
+    this.life.jailSec = MAX_DAYS * DAY;
+    this.pushNews('Courts', 'Sentenced to death', 'The prisoner was taken to Blackmere this evening. Lawyers say they will appeal.');
+    this.save();
+    this.emit();
+  }
   public convict(sec: number, fine: number, title: string): void {
     const l = this.life;
     const c = this.crime;
@@ -2501,6 +2541,7 @@ export class GameStore {
       return false;
     }
     this.life.jailSec = 0;
+    this.emptyPockets();
     delete this.life.prison;
     this.toast('Bail paid', `Bail posted (-$${cost}). You are free to go.`, 'success');
     this.save();

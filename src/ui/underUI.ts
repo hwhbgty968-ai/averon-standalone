@@ -19,6 +19,7 @@ import type { SceneNode } from './justiceFlow';
 import { StopUI } from './stopUI';
 import { CardTable, PeopleUI, type Sharp } from './peopleUI';
 import { WakeUI } from './wakeUI';
+import { InsideUI } from './insideUI';
 import { being, memory, type Being } from '../systems/people';
 import { lifeOf } from '../systems/chat';
 import type { Fighter } from '../world/crimeWorld';
@@ -53,6 +54,7 @@ export class UnderUI {
   readonly people: PeopleUI;
   readonly wake: WakeUI;
   private table: CardTable;
+  readonly inside: InsideUI;
   private night = false;
   private scare = false;
   private guardsWaiting = false;
@@ -70,6 +72,15 @@ export class UnderUI {
     hud.appendChild(this.pull);
     this.people = new PeopleUI((n) => ui.showScene(n), st, () => ({ inside: world.isJailed(), day: st.life.day ?? 0, hour: st.clockTime, wet: world.rain > 0.3, season: seasonOf(st.life.day ?? 0).id, feast: !!feastOn(st.life.day ?? 0), fame: st.crime.rep / 4, wanted: world.crime.wanted.stars > 0, mark: world.marked }), (who, text) => world.say(who, text));
     world.onSlap = () => { if (!st.life.slapped) { st.life.slapped = true; st.toast('Slapped', 'That will show for a couple of minutes. People will ask.', 'warning'); } };
+    world.onPinched = (id, kind, what, kg, who) => {
+      const pal = /^home:pal_(\d+)/.exec(id);
+      if (pal) { const b = being(Number(pal[1])); this.people.think(b, -14); world.say(b.first, `Is that my ${what}? You could have ASKED.`); return; }
+      if (kind === 'home' || world.isJailed() || Math.random() > 0.35 + Math.min(0.5, kg / 20)) return; // nobody was looking
+      world.say(who, `Oi! That ${what} lives HERE!`);
+      window.setTimeout(() => { world.crime.commit('shoplift'); st.toast('Somebody saw', `Walking out with a ${what} counts as stealing it. It is not worth it. It is a ${what}.`, 'warning'); }, 2600);
+    };
+    this.inside = new InsideUI(ui, st, world, this.people, (a, b, c, d, e, f) => this.bout(a, b, c, d, e, f));
+    this.inside.plans = () => this.plans();
     this.wake = new WakeUI((n) => ui.showScene(n), st, world, this.people);
     this.stops = new StopUI((n) => ui.showScene(n), st, world, (b, by) => this.people.think(b, by));
     const beat = world.beat!;
@@ -213,6 +224,7 @@ export class UnderUI {
     if (target === 'cop') { this.officer(); return true; }
     if (target.startsWith('pal_')) { this.hosted(Number(target.slice(4))); return true; }
     if (target.startsWith('soul_')) { this.inmate(target.slice(5)); return true; }
+    if (target.startsWith('black_')) return this.inside.spot(target);
     if (target.startsWith('jail_')) { this.staff(target.slice(5)); return true; }
     if (target.startsWith('uw_')) { this.belowTalk(target.slice(3)); return true; }
     return false;
@@ -391,7 +403,7 @@ export class UnderUI {
     const u = this.st.under, p = u.prison, loyal = this.st.crime.crew.filter((m) => m.loyalty >= 55 && !m.away).length;
     if (p.plan) { this.say('Tonight', 'It is arranged. All you have to do is be in your cell at lock-up, and look bored.', [this.bye('Look bored.')]); return; }
     const odds = (w: Way): string => { const q = u.odds(w); return q >= 0.85 ? 'It should work.' : q >= 0.6 ? 'Better than even.' : q >= 0.35 ? 'Risky.' : 'A terrible idea.'; };
-    this.say('Leaving early', `You have ${inDays(this.st.life.jailSec ?? 0)} left. Being caught adds two more, in maximum security. Who do you know?`, [
+    this.say('Leaving early', `You have ${inDays(this.st.life.jailSec ?? 0)} left. Being caught adds two more, somewhere quieter. Who do you know?`, [
       ...(u.odds('crew') > 0 ? [{ label: `Get word to your crew. ${odds('crew')}`, pick: () => this.agree('crew') }] : []),
       ...(u.odds('cartel') > 0 ? [{ label: `Ask for Bishop's people. ${odds('cartel')} They will send a bill.`, pick: () => this.agree('cartel') }] : []),
       ...(u.odds('below') > 0 ? [{ label: 'Knock three times on the floor.', pick: () => this.agree('below') }] : []),
@@ -422,7 +434,8 @@ export class UnderUI {
     if (id === 'names') { this.say('The wall', 'Nine thousand names, in white paint, in two people\'s handwriting. No dates. Somebody has left a child\'s mitten at the foot of it, and somebody else has put a stone on the mitten so that it does not blow away.', [this.bye('Read a few.')]); return true; }
     if (id === 'table') { this.ui.openUnder('below'); return true; }
     if (id === 'ward') { this.belowTalk('doctor'); return true; }
-    if (!st.life.prison || !this.world.isJailed()) return ['max_bunk', 'jail_plan', 'max_plan'].includes(id);
+    if (!st.life.prison || !this.world.isJailed()) return id.startsWith('black_') || id.startsWith('row_') || ['max_bunk', 'jail_plan', 'max_plan'].includes(id);
+    if (this.inside.spot(id)) return true;
     const p = u.prison, now = period(p.clock);
     if (id === 'bunk' || id === 'max_bunk') {
       if (now.id !== 'lock' || p.plan) { st.socialAction({ energy: 8, label: 'Rest' }); st.toast('Your bunk', p.plan && now.id === 'lock' ? 'You lie there with your shoes on.' : 'You count the cracks. There is one that looks like a horse.', 'info'); return true; }
@@ -440,7 +453,7 @@ export class UnderUI {
       return true;
     }
     if (id === 'jail_cards') { const j = this.world.jail; this.table.sit(this.sharps((j?.inmates ?? []).filter((a) => a.doing !== 'down' && a.doing !== 'fight' && Math.hypot(a.x + 4, a.z - 9.6) < 11))); return true; }
-    if (id === 'jail_eat') { if (at('meal', 'Canteen')) this.say('Dessert', u.eat(), [this.bye('Thank you.')]); return true; }
+    if (id === 'jail_eat') { if (at('meal', 'Canteen')) this.say('Dessert', u.eat(), [...this.inside.save(), this.bye('Thank you.')]); return true; }
     if (id === 'jail_gym' || id === 'jail_yard') { if (at('yard', 'Gym')) this.bout(id === 'jail_gym' ? 'Bench press' : 'The yard', id === 'jail_gym' ? 'Push when the light is in the gold.' : 'Let go of the ball when the light is in the gold.', id === 'jail_gym' ? 'Push' : 'Shoot', 6, 0.16 + u.strength * 0.0006, (b) => this.say('Mrs Ola', u.train(b), [this.bye('Water.')])); return true; }
     return false;
   }
@@ -477,7 +490,7 @@ export class UnderUI {
     if (n === 'ignored') { behave(p, CONDUCT.ignored); st.toast('In the book', 'You did not go, and somebody wrote it down. Your conduct drops.', 'info'); }
     else if (n === 'obeyed') behave(p, CONDUCT.slow);
     else if (n === 'hitInmate' && fresh) { behave(p, CONDUCT.inmate); name(2); if (a) this.people.think(a.b, -25); }
-    else if (n === 'beatInmate') { name(6); st.toast(`${a?.name ?? 'They'} went down`, 'People move their trays for you after that.', 'info'); }
+    else if (n === 'beatInmate') { this.inside.floored(a); name(6); st.toast(`${a?.name ?? 'They'} went down`, 'People move their trays for you after that.', 'info'); }
     else if (n === 'hitGuard' && fresh) { behave(p, CONDUCT.guard); name(8); this.struck = 1; if (a) this.people.think(a.b, -50); st.toast('You hit a guard', 'The wing has stopped talking. They are all coming.', 'error'); }
     else if (n === 'beatGuard') { name(14); l.jailSec = (l.jailSec ?? 0) + DAY; this.struck = 2; st.toast(`${a?.name ?? 'A guard'} is on the floor`, 'One more day on your sentence, and a name nobody here will forget.', 'error'); }
     else if (n === 'loose') { behave(p, CONDUCT.shove); name(3); st.toast('Loose', 'You pulled free. Now what?', 'info'); }
@@ -486,7 +499,7 @@ export class UnderUI {
       const night = period(p.clock).id === 'lock', bad = this.struck > 0;
       behave(p, CONDUCT.dragged);
       j.calm();
-      if (bad) { this.struck = 0; toMax(p, 1); l.jailSec = (l.jailSec ?? 0) + DAY; st.toast('Maximum security', 'You raised your hands to a guard. One extra day, somewhere quieter.', 'error'); st.save(); return; } // the bell walks you there
+      if (bad) { this.struck = 0; toMax(p, 1); l.jailSec = (l.jailSec ?? 0) + DAY; st.toast('The block', 'You raised your hands to a guard. One extra day, somewhere quieter.', 'error'); st.save(); return; } // the bell walks you there
       j.escort(night ? 'cell' : 'wl', { rough: true, by: a, lines: night ? ['We ask nicely. We do ask nicely.', 'Every night, somebody. Every night.'] : ['On the line, like everybody else.'], then: () => this.world.say(a?.name ?? 'A guard', j.after()) });
     }
     st.save();
@@ -494,8 +507,9 @@ export class UnderUI {
   /** Somebody on the wing, or a way off it. */
   private wing(id: string): void {
     const j = this.world.jail, u = this.st.under;
-    if (!j) return;
-    if (id === 'skip') { j.skip(); return; }
+    if (id !== 'skip' && !id.startsWith('warder') && !j) return;
+    if (id === 'skip') { this.world.skipLead(); return; }
+    if (id.startsWith('warder')) { const g = this.world.black?.guards.find((q) => q.id === id); if (!g) return; this.world.black!.chat = g; this.world.faceIn(g.x, g.z); this.people.open(g.b, g.name, { staff: true, end: () => { this.world.black!.chat = null; }, does: () => { this.world.black!.chat = null; behave(u.prison, CONDUCT.shove); } }); return; }
     if (id === 'slip') {
       this.st.startBreak(false);
       this.st.escaped(false, 0, 0);
@@ -504,8 +518,8 @@ export class UnderUI {
       this.world.freed('OUT', { x: GREYWATER.x + 20, z: GREYWATER.z + GREYWATER.d / 2 + 14 });
       return;
     }
-    const a = j.folk.find((q) => q.id === id);
-    if (!a) return;
+    const a = j?.folk.find((q) => q.id === id);
+    if (!a || !j) return;
     j.chat = a;
     this.world.faceIn(a.x, a.z);
     const p = u.prison, close = j.inmates.filter((q) => q !== a && q.doing !== 'down' && Math.hypot(q.x - a.x, q.z - a.z) < 5);
@@ -514,6 +528,7 @@ export class UnderUI {
       also: () => (a.kind === 'guard'
         ? [{ label: 'Refuse to move.', danger: true, pick: () => { this.ui.showScene(null); this.world.say(a.name, 'Oh, it is going to be one of THOSE days.'); behave(p, CONDUCT.shove); } }]
         : [
+          ...this.inside.also(a),
           ...(['free', 'meal', 'yard'].includes(period(p.clock).id) && !p.plan ? [{ label: canRiot(p) ? 'Say the word. Start a riot.' : `Talk about a riot. (They do not know you well enough: ${Math.round(p.name)} of ${RIOT_NAME})`, danger: true, pick: () => { if (canRiot(p)) { this.ui.showScene(null); j.startRiot(); this.st.toast('Riot', 'Every guard has their hands full. The red door by the gym is standing open.', 'warning'); } else { this.people.think(a.b, -2); this.say(a.name, '"You? You have been here five minutes. Win something. Hit somebody. Then come and talk to me about furniture."', [this.bye('Fair.')]); } } }] : []),
           ...(close.length ? [{ label: 'Fancy a game of cards?', pick: () => this.table.sit(this.sharps([a, ...close])) }] : []),
         ]),
@@ -523,7 +538,7 @@ export class UnderUI {
   private sharps(l: Agent[]): Sharp[] { return l.map((a) => ({ b: a.b, name: a.name, anger: () => this.world.jail?.provoke(a) })); }
   /** What they are about to do to you, in big letters. */
   private warn(): void {
-    const j = this.world.jail, on = this.world.isJailed() && this.world.getInteriorInfo()?.kind === 'prison' && !!j && !this.ui.busy(), touch = document.body.classList.contains('touch-on');
+    const j = this.world.jail, on = this.world.isJailed() && !this.world.inBlack && this.world.getInteriorInfo()?.kind === 'prison' && !!j && !this.ui.busy(), touch = document.body.classList.contains('touch-on');
     if (j?.chat && !this.ui.busy()) j.chat = null;
     const t = !on ? '' : j!.riot > 0 ? `<b>RIOT</b><span>${Math.ceil(j!.riot)}s until the helmets arrive. The red door is open</span>` : j!.heat === 'warned' ? `<b>${Math.ceil(j!.warnLeft)}</b><span>They want you ${j!.slot === 'lock' ? 'in your cell' : j!.slot === 'work' ? 'at work' : 'on the line'}. Go, or do not</span>` : j!.heat === 'hunted' ? '<b>!</b><span>They are coming for you. Run, fight, or put your hands down</span>' : j!.heat === 'held' ? `<b>HELD</b><span>${touch ? 'Tap the punch button' : 'Press Q'} to pull free</span>` : '';
     if (t !== this.warned) { this.warned = t; this.alarm.innerHTML = t; this.alarm.className = `jail-warn${t ? ' on' : ''}${j && (j.heat === 'hunted' || j.heat === 'held') ? ' bad' : ''}`; }
@@ -587,19 +602,22 @@ export class UnderUI {
   private jailSecond(): void {
     const st = this.st, u = st.under;
     if (!this.world.isJailed() || this.world.getInteriorInfo()?.kind !== 'prison') return;
-    if (!this.ui.busy() && !this.world.jail?.leads) for (const e of u.tickInside()) { // the clock waits while somebody is talking to you
+    const ticked = !this.ui.busy() && !this.world.led; let bell = false;
+    if (ticked) for (const e of u.tickInside()) {
+      if (e === 'bell') bell = true; // the clock waits while somebody is talking to you
       if (e === 'bell') { const q = period(u.prison.clock); playSfx('bell'); if (!u.prison.max) st.toast(q.name, `${q.where}. ${q.text}`, 'info'); }
       if (e === 'night') this.night = true;
       if (e === 'trouble') this.scare = true;
     }
+    this.inside.second(ticked, bell);
     const p = u.prison, q = period(p.clock);
-    this.world.jailTime(q.id, p.max);
+    if (!(this.ui.busy() && this.world.inBlack)) this.world.jailTime(q.id, p.max);
     if (q.id === 'roll' && this.night) { this.night = false; delete p.plan; st.toast('You were not in your cell', 'Whoever came for you found an empty bunk, and went home again.', 'warning'); }
     if (!this.ui.busy() && !this.world.isBusy()) {
       if (this.night && (p.max || this.world.jail?.zone === 'cell')) { this.night = this.scare = false; this.nightfall(); } else if (this.scare) { this.scare = false; this.yardTrouble(); }
     }
     this.jail.style.display = '';
-    this.jail.innerHTML = `<b>${p.max ? 'Maximum security' : q.name}</b><span>${p.max ? `Back to the wing in ${clock(p.maxLeft)}` : `${q.where}, ${untilNext(p.clock)}s`}</span><em>${daysLeft(st.life.jailSec ?? 0)} day${daysLeft(st.life.jailSec ?? 0) === 1 ? '' : 's'} left</em><i>Conduct ${bar(p.conduct, p.conduct < 35 ? '#ff6a5a' : '#5ad18a')}</i><i>Strength ${bar(u.strength, '#ffb347')}</i><i>Your name ${bar(p.name, '#ff8fb1')}</i>`;
+    this.jail.innerHTML = `<b>${p.row ? 'Death row' : p.black ? 'Blackmere' : p.max ? 'The block' : q.name}</b><span>${p.black ? (q.id === 'yard' ? `Your hour outside, ${untilNext(p.clock)}s` : p.row ? 'In your cell' : `Until they look at your file: ${clock(p.maxLeft)}`) : p.max ? `Back to the wing in ${clock(p.maxLeft)}` : `${q.where}, ${untilNext(p.clock)}s`}</span>${p.row ? '' : `<em>${daysLeft(st.life.jailSec ?? 0)} day${daysLeft(st.life.jailSec ?? 0) === 1 ? '' : 's'} left</em>`}${this.inside.hud()}<i>Conduct ${bar(p.conduct, p.conduct < 35 ? '#ff6a5a' : '#5ad18a')}</i><i>Strength ${bar(u.strength, '#ffb347')}</i><i>Your name ${bar(p.name, '#ff8fb1')}</i>`;
   }
 
   // ---------------------------------------------------------------- The panel

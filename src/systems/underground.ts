@@ -10,6 +10,7 @@ import type { CrimeSave } from './crime';
 import type { GameStore } from './gameStore';
 import { giveMomentum } from './civics';
 import { VOUCHES, deed, isCorner, known, newWord, vouch, type Deed, type Word } from './street';
+import { pocket } from './inside';
 import { chance, courtTime, finishGym, finishWork, inDays, newPrison, tickPrison, toMax, DAY, type Bout, type JailEvent, type PrisonSave, type Way, hours } from './prison';
 import { DEBT, DEBT_SEC, INFLUENCE, POT, POT_REST, TALES, TIERS, WAYS, nextTale, ready, tier, type InfluenceId, type Tale } from './society';
 import { played } from './stories';
@@ -304,6 +305,7 @@ export class Underground {
     if (c.judge) { c.judge = false; sec = Math.max(DAY, Math.round(sec / 2 / DAY) * DAY); this.s.toast('A word with the judge', 'She read your file twice, sighed, and halved it.', 'success'); }
     l.jailSec = sec;
     l.prison = newPrison(max);
+    pocket(l.prison).purse = 40; // all they let you keep
     l.lawyerUsed = false;
     return sec;
   }
@@ -311,7 +313,7 @@ export class Underground {
 
   tickInside(): JailEvent[] {
     const p = this.prison, ev = tickPrison(p);
-    if (ev.includes('max')) { this.s.life.jailSec = (this.s.life.jailSec ?? 0) + DAY; this.s.toast('Maximum security', 'You were moved in the night. One extra day, one hour of daylight, and a door with no handle.', 'error'); }
+    if (ev.includes('max')) { this.s.life.jailSec = (this.s.life.jailSec ?? 0) + DAY; this.s.toast('The block', 'You were moved in the night. One extra day, one hour of daylight, and a door with no handle.', 'error'); }
     if (ev.includes('back')) this.s.toast('Back to the wing', 'Somebody signed a form. You get your own shoes back.', 'success');
     if (ev.length) this.s.save();
     return ev;
@@ -321,7 +323,7 @@ export class Underground {
     if (!r) return 'You have done your shift for today.';
     l.jailSec = Math.max(1, (l.jailSec ?? 1) - r.off);
     if (b.hits) this.s.law.worked = true; // the parole board hears about it
-    this.s.state.cash += r.pay;
+    pocket(this.prison).purse += r.pay;
     l.energy = Math.max(0, l.energy - 8);
     this.done();
     return b.hits / b.of > 0.7 ? `Good work. About ${hours(r.off)} off your sentence, and $${r.pay} in your envelope.` : b.hits ? `It will do. About ${hours(r.off)} off, and $${r.pay}.` : 'The foreman looks at what you made for a long time. "What is it?" he says.';
@@ -346,7 +348,7 @@ export class Underground {
   backDown(): void { this.prison.name = Math.max(0, this.prison.name - 6); this.done(); }
   talkDown(): void { this.prison.name = Math.min(100, this.prison.name + 5); this.prison.conduct = Math.min(100, this.prison.conduct + 3); this.done(); }
 
-  odds(w: Way): number { return chance(w, { crew: this.c.crew.filter((m) => !m.away), cartel: !!this.c.cartel && !this.c.debt, standing: this.c.standing, strength: this.strength, max: this.prison.max }); }
+  odds(w: Way): number { return chance(w, { crew: this.c.crew.filter((m) => !m.away), cartel: !!this.c.cartel && !this.c.debt, standing: this.c.standing, strength: this.strength, max: this.prison.max, file: this.prison.pocket?.file }); }
   plan(w: Way): void {
     if (this.odds(w) <= 0) return;
     this.prison.plan = w;
@@ -363,19 +365,22 @@ export class Underground {
       Object.assign(law, { fugitive: true, owed: l.jailSec ?? 0, escapes: law.escapes + 1, count: 0 }); // out, but not forgiven
       l.jailSec = 0;
       l.noBail = false;
+      if (p.row) law.row = p.row;
+      const where = p.black ? 'Blackmere' : 'Greywater';
       delete l.prison;
       c.rep += w === 'below' ? 6 : 12;
       if (w === 'cartel') c.debt = { sum: DEBT + Math.round(c.rep * 60), left: DEBT_SEC };
       if (w === 'below') { c.favour = Math.max(0, c.favour - 20); if (!c.inside) this.welcome(); }
       if (w === 'crew') for (const m of team) m.loyalty = Math.min(100, m.loyalty + 6);
-      this.s.pushNews('Crime', 'Prisoner missing at Greywater', w === 'cartel' ? 'A wall is also missing.' : w === 'below' ? 'Guards found the cell locked, the bed made, and an empty soup bowl.' : 'The governor said he was "extremely disappointed", twice.');
+      this.s.pushNews('Crime', `Prisoner missing at ${where}`, w === 'cartel' ? 'A wall is also missing.' : w === 'below' ? 'Guards found the cell locked, the bed made, and an empty soup bowl.' : 'The governor said he was "extremely disappointed", twice.');
     } else {
       toMax(p, 2);
+      if (p.pocket) p.pocket.file = false;
       l.jailSec = (l.jailSec ?? 0) + DAY * 2;
       l.noBail = true;
       p.conduct = Math.max(p.conduct - 20, 21);
       if (w === 'crew' && team.length) { const m = team[Math.floor(rnd() * team.length)]; m.away = 360; this.s.toast(m.name, 'They did not get away. They have not given your name.', 'warning'); }
-      this.s.toast('Caught', `Two more days, in maximum security. ${inDays(l.jailSec)} left.`, 'error');
+      this.s.toast('Caught', `Two more days, ${p.black ? 'in Blackmere' : 'in the block'}. ${inDays(l.jailSec)} left.`, 'error');
     }
     this.done();
     return { way: w, ok };

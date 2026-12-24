@@ -291,7 +291,7 @@ export class AppUI {
     emBtn.className = 'mini-btn';
     emBtn.textContent = 'Emergency';
     emBtn.style.color = '#fca5a5';
-    emBtn.onclick = () => this.openDialogue('dispatch');
+    emBtn.onclick = () => { if (!this.under?.inside.barred('Phone')) this.openDialogue('dispatch'); };
     this.gpsEl = document.createElement('div');
     this.gpsEl.className = 'gps-hud';
     this.gpsEl.style.display = 'none';
@@ -826,6 +826,8 @@ export class AppUI {
 
   private togglePanel(tab: PanelTab): void {
     if (this.scene || this.dlg?.locked) return; // no walking out of an arrest through the menu
+    const no = tab && this.activePanel !== tab ? this.under?.inside.barred(tab) : null;
+    if (no) { this.toggleMenu(false); if (no[0]) { playSfx('error'); this.store.toast(no[0], no[1], 'warning'); } return; }
     if (tab) this.world.unlockPointer();
     this.activePanel = this.activePanel === tab ? null : tab;
     if (this.activePanel !== 'Dialogue') this.dlg = null;
@@ -1442,7 +1444,7 @@ export class AppUI {
     const blink = w.searching && Math.floor(performance.now() / 350) % 2 === 0;
     const mug = !rob && !this.activePanel && !ms.driving && cr.canMug();
     const g = this.world.guns;
-    const gun = g.gun && !this.activePanel ? g.gun : null, bloom = gun ? Math.round(this.world.crosshair()) : 0, strip = this.activePanel || ms.afloat || ms.flying ? '' : this.bag?.strip() ?? '';
+    const gun = g.gun && !this.activePanel ? g.gun : null, bloom = gun ? Math.round(this.world.crosshair()) : 0, strip = this.activePanel || this.world.isJailed() || ms.afloat || ms.flying ? '' : this.bag?.strip() ?? '';
     const spare = gun ? this.store.crime.guns[gun.id] ?? 0 : 0;
     const arm = Math.round(this.store.crime.armour);
     const pump = this.world.fuelStop();

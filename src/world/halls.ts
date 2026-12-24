@@ -258,7 +258,7 @@ export function buildPrison(id: string, name: string, o: THREE.Vector3, mk: Mk):
   h.wall('z', 14.8, -20, 20, '#5d6268', [[1.6, 1.9]]);
   h.solid(0.36, 2, 14.8, 1.6, 2.7, false);
   { const door = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.75, 2.1), new THREE.MeshStandardMaterial({ color: '#9a3b2a', roughness: 0.6 })); door.position.set(14.54, 1.375, 1.6); door.castShadow = door.receiveShadow = true; h.group.add(door); h.group.userData.door = door; }
-  h.text(['MAXIMUM', 'SECURITY'], 1.7, 0.8, 14.63, 3.2, 1.6, -Math.PI / 2, '#ffffff', '#9a3b2a', 170, false);
+  h.text(['THE BLOCK', 'SEGREGATION'], 1.7, 0.8, 14.63, 3.2, 1.6, -Math.PI / 2, '#ffffff', '#9a3b2a', 170, false);
   h.wall('x', 8.6, 14.8, 29, '#5d6268', [[21, 0.01]]);
   for (const x of [16.8, 28.6]) h.box(0.3, 6.4, 11, x, 3.2, 14.3, '#575c62', true);
   h.box(2, 0.3, 0.9, 27.2, 0.45, 18.8, '#6b7178', true); h.box(1.9, 0.12, 0.8, 27.2, 0.66, 18.8, '#8f979e'); h.box(0.5, 0.42, 0.55, 18, 0.21, 19, '#c4c8cb'); h.solid(0.6, 0.6, 18, 19, 0.5);
@@ -292,6 +292,75 @@ export function buildPrison(id: string, name: string, o: THREE.Vector3, mk: Mk):
   h.spot('jail_plan', 'Think about leaving', -27.2, 8, 1.8);
   h.spot('max_plan', 'Think about leaving', 19, 14, 2);
   return h.done(id, 'prison', name, [-26, 16.2], [-26, 16.2], 1, null);
+}
+
+/** Blackmere, relative to the middle of it: your cell, the row, and everywhere an hour outside lets you go. */
+export const BLACK: Record<'cell' | 'hall' | 'row' | 'rowHall', Box> = {
+  cell: { minX: -7.7, maxX: -3.3, minZ: 4.1, maxZ: 10.5 },
+  hall: { minX: -21.2, maxX: 13.2, minZ: -12.2, maxZ: 10.5 },
+  row: { minX: 15.2, maxX: 20.6, minZ: 4.1, maxZ: 10.5 },
+  rowHall: { minX: -21.2, maxX: 21, minZ: -12.2, maxZ: 10.5 },
+};
+/** Maximum security: one corridor, five cells, a cage with a sky in it, and a red line across the floor. */
+export function buildBlackmere(id: string, name: string, o: THREE.Vector3, mk: Mk): InteriorDef {
+  const h = new Hall(o, 44, 26, 7, mk), PALE = '#b4bdc2', STEEL = '#59636c', DARK = '#2c3238', RED = '#8e2f26';
+  h.shell('#87929a', '#8b959c', '#6a747b');
+  h.skin('block', '#a7b1b6', '#7d868b');
+  const doors: Record<string, THREE.Group> = {};
+  const slide = (key: string, x: number, z: number): void => {
+    const g = new THREE.Group(), m = new THREE.MeshStandardMaterial({ color: '#39424a', roughness: 0.42, metalness: 0.65 });
+    for (let i = 0; i <= 6; i++) { const b = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 2.7, 6), m); b.position.set(-0.7 + i * 0.233, 1.35, 0); g.add(b); }
+    for (const y of [0.12, 1.1, 1.36, 2.65]) { const b = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 0.06), m); b.position.set(0, y, 0); g.add(b); }
+    g.traverse((q) => { q.castShadow = true; }); g.position.set(x, 0, z); g.userData.shut = x; h.group.add(g); doors[key] = g;
+  };
+  const cell = (cx: number, mine: '' | 'cell' | 'row', w = 4.9): void => {
+    h.box(1.95, 0.42, 0.95, cx - w / 2 + 1.15, 0.21, 10.1, '#79838a'); h.box(1.85, 0.13, 0.86, cx - w / 2 + 1.15, 0.5, 10.1, '#aeb6ab'); h.box(0.42, 0.1, 0.66, cx - w / 2 + 0.44, 0.6, 10.1, '#dedacb'); h.solid(1.95, 0.95, cx - w / 2 + 1.15, 10.1, 0.6);
+    h.box(0.5, 0.42, 0.55, cx + w / 2 - 0.5, 0.21, 10.3, '#ccd2d5'); h.box(0.5, 0.34, 0.14, cx + w / 2 - 0.5, 0.8, 10.55, '#ccd2d5');
+    h.box(1.15, 0.07, 0.55, cx + w / 2 - 0.65, 0.76, 7.4, '#79838a'); h.k.cyl(0.17, 0.17, 0.46, cx + w / 2 - 0.9, 0.23, 6.8, '#79838a');
+    h.shine(0.95, 0.16, 0.03, cx, 3, 10.72, '#cfe0ea'); h.box(1.05, 0.26, 0.02, cx, 3, 10.75, DARK); // a window for people who like the idea of windows
+    if (!mine) { h.bars('x', 3.4, cx - w / 2, cx + w / 2, 3.1); h.box(w, 0.4, 0.2, cx, 3.3, 3.4, STEEL); return; }
+    h.bars('x', 3.4, cx - w / 2, cx + 0.3, 3.1); h.bars('x', 3.4, cx + 1.85, cx + w / 2, 3.1); h.box(w, 0.4, 0.2, cx, 3.3, 3.4, STEEL); slide(mine, cx + 1.08, 3.3);
+  };
+  for (let i = 0; i <= 5; i++) h.box(0.4, 3.6, 7.5, -19.05 + i * 5.4 - 0.05, 1.8, 7.1, PALE, true);
+  for (let i = 0; i < 5; i++) cell(-16.3 + i * 5.4, i === 2 ? 'cell' : '');
+  h.box(27.4, 0.3, 7.6, -5.5, 3.75, 7.1, '#6c767d'); h.box(27.4, 3, 0.3, -5.5, 5.4, 3.5, '#8b959c');
+  h.box(0.5, 0.3, 0.05, -7.86, 0.42, 7.6, DARK); for (let i = 0; i < 4; i++) h.box(0.02, 0.24, 0.07, -8.04 + i * 0.12, 0.42, 7.6, '#8f999f');
+  for (let i = 0; i < 26; i++) h.k.box(0.018, 0.2, 0.015, -4.6 + (i % 9) * 0.08 + Math.floor(i / 9) * 0.02, 1.7 - Math.floor(i / 9) * 0.32, 10.73, '#5a646b');
+  // The corridor: a yellow line to walk on, numbers, and lights that never go off
+  h.box(34, 0.012, 0.1, -4, 0.012, 1.7, '#d8b23c'); h.box(34, 0.012, 0.1, -4, 0.012, -1.7, '#d8b23c');
+  for (const x of [-17, -9, -1, 7]) { h.shine(3.4, 0.06, 0.34, x, 6.8, 0, '#f1f7ff'); h.light(x, 5.2, 0, '#dfeaf6', 19, 14); }
+  for (let i = 0; i < 5; i++) h.text([String(101 + i)], 0.7, 0.4, -16.3 + i * 5.4, 3.31, 3.27, Math.PI, '#e9eef1', '#39424a', 260, false);
+  h.text(['BLACKMERE', 'NO TALKING. NO WHISTLING. NO EXCEPTIONS.'], 7.6, 1.6, -5.5, 5.3, 3.32, Math.PI, '#e9eef1', '#2f383f', 88, false);
+  // The cage: an hour a day, and a rectangle of weather
+  h.bars('z', -8.9, -12.4, -3.4, 4.2); h.bars('x', -3.4, -21, -15.9, 4.2); h.bars('x', -3.4, -14, -8.9, 4.2); h.box(1.9, 0.14, 0.16, -14.95, 2.7, -3.4, STEEL);
+  h.box(12, 0.02, 9, -15, 0.02, -8, '#6f736d'); h.sky(12, 9, -15, 6.9, -8); for (let i = 0; i < 9; i++) h.k.rod([-21, 4.3, -12 + i * 1.07], [-8.9, 4.3, -12 + i * 1.07], 0.02, '#4a545c');
+  h.k.rod([-19.4, 2.35, -10.4], [-16.6, 2.35, -10.4], 0.032, '#c7ced2'); for (const x of [-19.4, -16.6]) h.k.cyl(0.05, 0.05, 2.4, x, 1.2, -10.4, STEEL);
+  h.light(-15, 5.4, -8, '#dbeaff', 20, 13);
+  // The booth: a telephone, a sheet of glass, and a chair nobody has ever been comfortable in
+  h.wall('z', -7.2, -13, -3.4, PALE); h.wall('z', 1.6, -13, -3.4, PALE); h.wall('x', -3.4, -7.2, 1.6, PALE, [[-2.8, 2.2]]);
+  h.box(8.6, 1, 0.5, -2.8, 0.5, -9, STEEL, true); h.box(8.6, 0.06, 0.8, -2.8, 1.03, -8.9, '#9aa4aa');
+  { const g = new THREE.Mesh(new THREE.BoxGeometry(8.6, 1.9, 0.05), new THREE.MeshStandardMaterial({ color: '#a9c4d0', transparent: true, opacity: 0.2, roughness: 0.08, metalness: 0.3 })); g.position.set(-2.8, 2, -9.05); h.group.add(g); }
+  h.solid(8.6, 0.3, -2.8, -9.05, 3); for (const x of [-4.6, -1]) { h.box(0.12, 0.42, 0.14, x, 1.45, -8.7, '#14171a'); h.k.cyl(0.2, 0.2, 0.48, x, 0.24, -7.7, '#79838a'); }
+  h.light(-2.8, 4.6, -7, '#fff0d6', 14, 10);
+  // The trolley, and the chair where somebody watches all of it
+  h.box(1.7, 1, 0.8, 7.4, 0.5, -11.6, '#49535b', true); for (let i = 0; i < 3; i++) h.shine(0.42, 0.3, 0.04, 6.9 + i * 0.48, 1.25, -11.6, '#7fb0d8'); h.light(7.6, 4.4, -8.4, '#cfdcf0', 13, 11);
+  h.box(0.9, 0.9, 0.55, 4.6, 0.55, -3.1, '#9aa4aa', true); for (let i = 0; i < 3; i++) h.k.cyl(0.13, 0.13, 0.05, 4.35 + i * 0.26, 1.03, -3.1, '#d9d4c6');
+  // The red line, and what is past it
+  h.wall('z', 13.8, -13, 13, '#6b5a57', [[0, 2.3]]); h.box(0.5, 0.35, 2.5, 13.8, 2.85, 0, RED); h.box(0.35, 0.014, 6.4, 13, 0.014, 0, '#b8332a');
+  h.text(['ROW'], 1.8, 0.7, 13.5, 3.5, 0, -Math.PI / 2, '#ffffff', RED, 420, false);
+  h.box(0.4, 3.6, 7.5, 14.4, 1.8, 7.1, '#a39b97', true); h.box(0.4, 3.6, 7.5, 21.4, 1.8, 7.1, '#a39b97', true); cell(17.9, 'row', 6.4); h.box(7.6, 0.3, 7.6, 17.9, 3.75, 7.1, '#6f6764'); h.box(7.6, 3, 0.3, 17.9, 5.4, 3.5, '#8f8784');
+  h.box(0.5, 0.3, 0.05, 14.66, 0.42, 8.4, DARK); h.light(17.9, 3.1, 6.8, '#ffe2b8', 12, 8); h.light(18, 5, -1.6, '#ffe6c8', 15, 11);
+  h.box(0.16, 2.5, 1.3, 21.75, 1.25, 0, '#e6e2d6'); h.box(0.1, 2.7, 1.55, 21.82, 1.35, 0, '#a69f92'); h.k.ball(0.05, 21.6, 1.15, 0.45, '#c9a227'); h.box(0.12, 0.44, 0.26, 21.7, 1.6, -1.7, RED); h.box(0.1, 0.3, 0.09, 21.62, 1.6, -1.7, '#1a1c1f'); // a plain door, and a telephone
+  h.box(1.5, 0.5, 0.5, 18, 0.25, -3.6, '#6b5a4a', true); h.box(8, 7, 0.3, 17.9, 3.5, -4.4, '#8f8784', true);
+  h.group.userData.doors = doors;
+
+  h.person('voss', 'Voss', 'Next door', 'black_voss', -10.4, 5, 2.6, 38, 'idle', ['Psst.', 'What day is it? No, do not tell me.', 'I can hear the sea. There is no sea.'], INMATE);
+  h.person('quill', 'Quill', 'Cell 104', 'black_quill', -0.6, 5.4, Math.PI, 50, 'sway', ['Two thousand and six. Two thousand and seven.', 'They changed the soap.'], INMATE);
+  h.person('lamb', 'Mr Lamb', 'Nineteen years on the row', 'black_lamb', 15.7, -2.4, 1.2, 52, 'idle', ['Morning. If it is.', 'I water that crack. There is a dandelion in it.', 'You get used to the lights.'], { jacket: '#d9d4c6', pants: '#8c867a' });
+  h.spot('black_bunk', 'Sleep until the next bell', -6.7, 9, 1.5); h.spot('black_vent', 'Talk through the vent', -7.4, 7.2, 1.25); h.spot('black_desk', 'Sit at the desk', -4, 6.6, 1.3); h.spot('black_eat', 'The tray in the slot', -5.5, 4.4, 1.2);
+  h.spot('black_bar', 'Pull-ups', -18, -9.8, 1.8); h.spot('black_glass', 'Pick up the telephone', -2.8, -7.6, 2.2);
+  h.spot('row_bunk', 'Sleep until the next bell', 16.2, 9, 1.6); h.spot('row_desk', 'Sit at the desk', 20.2, 6.8, 1.5); h.spot('row_vent', 'Talk to Mr Lamb', 16.2, 4.6, 1.5); h.spot('black_eat', 'The tray in the slot', 18.3, 4.4, 1.2);
+  return h.done(id, 'prison', name, [-5.5, 7], [-5.5, 7], 1.05, null);
 }
 
 export const BELOW = { W: 64, D: 46 };

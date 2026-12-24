@@ -1,3 +1,4 @@
+import type { Pocket, Row } from './inside';
 // Doing time: days with a timetable, work, the gym, the yard, and several ways of leaving early.
 
 /** One day inside, in seconds. Sentences are counted in these. */
@@ -35,6 +36,13 @@ export interface PrisonSave {
   plan?: Way;
   scares: number;
   tries: number;
+  /** Not Greywater: the other place. */
+  black?: boolean;
+  /** Times in the block. They only count so far. */
+  strikes?: number;
+  pocket?: Pocket;
+  /** Waiting for a date nobody comes back from. */
+  row?: Row;
 }
 export const newPrison = (max = false): PrisonSave => ({ clock: 6, conduct: 60, max, maxLeft: max ? DAY * 2 : 0, name: 0, worked: -1, trained: -1, ate: -1, scares: 0, tries: 0 });
 
@@ -52,7 +60,7 @@ export function tickPrison(p: PrisonSave, rnd: () => number = Math.random): Jail
   const out: JailEvent[] = [], was = period(p.clock).id;
   p.clock += 1;
   const now = period(p.clock);
-  if (p.max && --p.maxLeft <= 0) { p.max = false; p.conduct = Math.max(p.conduct, 45); out.push('back'); }
+  if (p.max && !p.row && --p.maxLeft <= 0) { p.max = false; p.black = false; p.conduct = Math.max(p.conduct, 45); out.push('back'); }
   if (now.id !== was) {
     out.push('bell');
     if (now.id === 'meal' && !p.max && p.worked !== day(p)) p.conduct = Math.max(0, p.conduct - 6); // did not turn up for work
@@ -84,14 +92,14 @@ export function finishGym(p: PrisonSave, b: Bout, strength: number): number | nu
 /** Punches land harder the stronger you are: up to 60% more. */
 export const punchMult = (strength: number): number => 1 + Math.min(100, strength) * 0.006;
 
-export interface BreakCtx { crew: { skill: number; loyalty: number; perk: string }[]; cartel: boolean; standing: number; strength: number; max: boolean }
+export interface BreakCtx { file?: boolean; crew: { skill: number; loyalty: number; perk: string }[]; cartel: boolean; standing: number; strength: number; max: boolean }
 /** Who would come for you, and how likely it is to work. */
 export function chance(way: Way, c: BreakCtx): number {
   const loyal = c.crew.filter((m) => m.loyalty >= 55);
   if (way === 'below') return c.standing >= 50 ? 0.96 : 0;
   if (way === 'cartel') return c.cartel ? (c.max ? 0.7 : 0.82) : 0;
   if (way === 'crew') return loyal.length < 3 ? 0 : Math.min(0.92, 0.3 + loyal.reduce((a, m) => a + m.skill * 0.035, 0) + (loyal.some((m) => m.perk === 'locks') ? 0.12 : 0) + (loyal.some((m) => m.perk === 'wheels') ? 0.1 : 0) - (c.max ? 0.2 : 0));
-  return c.max ? 0.06 : Math.min(0.4, 0.12 + c.strength * 0.003);
+  return Math.min(c.file ? 0.62 : 0.4, (c.max ? 0.06 : 0.12 + c.strength * 0.003) + (c.file ? 0.24 : 0));
 }
 
 export const NIGHT: Record<Way, { who: string; text: string; go: string; win: string; lose: string }> = {

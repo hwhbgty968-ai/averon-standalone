@@ -164,13 +164,15 @@ export class Loose {
   }
 
   /** The thing in front of you, if there is one. */
+  /** What you were sent for wins over whatever is lying beside it. */
+  wants = '';
   private find(): Loose['near'] {
     const p = this.host.player(), rx = p.x + Math.sin(p.yaw) * 0.55, rz = p.z + Math.cos(p.yaw) * 0.55, room = this.host.room();
     let best: Loose['near'] = null, score = 1.45;
     const rate = (x: number, y: number, z: number, big: number): number => { const h = y - p.y; return h < -0.4 || h > 2.15 ? 99 : Math.hypot(x - rx, z - rz) + Math.max(0, h - 1.2) * 0.4 + big * 0.12; };
     for (const f of this.free) {
       if (!f.rest || !f.g.visible || ((f.g.userData as { room?: InteriorDef }).room ?? room) !== room) continue;
-      const s = rate(f.g.position.x, f.g.position.y, f.g.position.z, 0) - 0.25;
+      const s = rate(f.g.position.x, f.g.position.y, f.g.position.z, 0) - (this.wants && f.name.includes(this.wants) ? 0.8 : 0.25);
       if (s < score) { score = s; best = { name: f.name, kg: f.kg, pull: () => { this.free.splice(this.free.indexOf(f), 1); f.g.removeFromParent(); return { g: f.g, name: f.name, kg: f.kg, size: f.size, shop: f.mine ? undefined : f.shop }; } }; }
     }
     if (!room) for (const l of this.cells.values()) for (const q of l) {

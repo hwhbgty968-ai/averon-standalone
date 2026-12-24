@@ -16,8 +16,10 @@ import { falloff, type ItemId } from '../systems/inventory';
 import type { GunId } from '../systems/crime';
 import { undercroftDoor } from '../systems/crime';
 import { WAYS, wayOf } from '../systems/society';
-import { BELOW, GATES, WINGS, buildPrison, buildUndercroft } from './halls';
-import { JailWorld, type Agent, type JailNews } from './jail';
+import { BLACK, buildBlackmere, BELOW, GATES, WINGS, buildPrison, buildUndercroft } from './halls';
+import { type JailHost, JailWorld, type Agent, type JailNews } from './jail';
+import { Blackmere } from './blackmere';
+import { outHour } from '../systems/inside';
 import { shrugOff, type Slot } from '../systems/prison';
 import { Hideaways } from './hideaways';
 import { GREYWATER } from '../systems/outlands';
@@ -2343,6 +2345,7 @@ export class CityWorld {
       if (e.code === 'KeyQ') { if (this.armedNow()) this.guns.press(); else this.throwPunch(); }
       if (e.code === 'KeyR' && !this.polite && !this.frozen && !this.cine) { if (this.guns.gun || this.interiorId) this.guns.reload(); else this.crime.mug(); }
       const slot = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code);
+      if (this.jailed) return; // they kept all of that at the gate
       if (slot === 3) { if (!this.useItem('bandage')) this.useItem('medkit'); }
       else if (slot >= 0) this.selectWeapon([null, this.slots().side, this.slots().long][slot], slot > 0);
       if (e.code === 'Digit5') this.useItem('plate');
@@ -3493,6 +3496,7 @@ export class CityWorld {
   }
   public setJailed(j: boolean): void {
     this.jailed = j;
+    if (j && this.guns.gun) this.selectWeapon(null);
   }
   public isJailed(): boolean {
     return this.jailed;
@@ -3518,7 +3522,7 @@ export class CityWorld {
     const tex = createSignTexture(info.name.toUpperCase(), sub, '#0f172a', '#ffffff', info.accent);
     if (info.kind === 'prison' || info.kind === 'underworld') {
       const at = new THREE.Vector3(info.kind === 'prison' ? 4200 : 4400, 0, 0), mk: Parameters<typeof buildPrison>[3] = (i, wear) => (wear ? buildHuman(i, false, wear) : this.createPedestrian(i));
-      d = info.kind === 'prison' ? buildPrison(venueId, info.name, at, mk) : buildUndercroft(venueId, info.name, at, mk);
+      d = venueId === 'blackmere' ? buildBlackmere(venueId, info.name, at.setX(4700), mk) : info.kind === 'prison' ? buildPrison(venueId, info.name, at, mk) : buildUndercroft(venueId, info.name, at, mk);
     } else d = buildInterior(venueId, info.kind, info.name, info.accent, new THREE.Vector3(2000 + this.interiors.size * 40, 0, 0), (i, wear) => (wear ? buildHuman(i, false, wear) : this.createPedestrian(i)), tex, info.level ?? 0, info.tier ?? '');
     this.scene.add(d.group);
     {
@@ -3865,6 +3869,7 @@ export class CityWorld {
     const venueId = this.interiorId;
     const info = venueId ? this.venueInfo.get(venueId) : null;
     if (!d || !info || this.cine) return;
+    const took = this.loose.held; if (took?.shop === d.id) { took.shop = undefined; this.onPinched(d.id, info.kind, took.name, took.kg, d.npcs[0]?.name ?? 'Somebody'); }
     this.startCine({
       walkTo: new THREE.Vector3(d.exitPos.x, 0.02, d.exitPos.z + (d.hard ? -0.3 : 0.25)),
       door: d.hard ? undefined : { big: true, x: d.exitPos.x, y: 0, z: d.exitPos.z - 0.42, yaw: 0, ...this.doorLook(info.kind), after: () => info.outPos ? { x: info.outPos.x, y: 0.32, z: this.wayIn.get(venueId!) ?? info.outPos.z - 1.6, yaw: 0, ...this.doorLook(info.kind) } : { big: true, x: info.cx, y: 0.32, z: 29.5, yaw: Math.PI, ...this.doorLook(info.kind) } },
@@ -3916,6 +3921,8 @@ export class CityWorld {
     });
   }
 
+  /** Walking out with something that belongs to the room. */
+  public onPinched: (id: string, kind: string, what: string, kg: number, who: string) => void = () => {};
   public onSlap: () => void = () => {};
   /** Is there a hand on your face? */
   public get marked(): boolean { return this.crime.blood.marked; }
@@ -3968,7 +3975,14 @@ export class CityWorld {
   private peopleJail(d: InteriorDef): void {
     if (this.jail) return;
     const o = d.origin;
-    this.jail = new JailWorld({
+    this.jail = new JailWorld(this.jailHost(d));
+    this.jail.on = (n, a) => this.onJail(n, a);
+    this.jail.onHurt = (dmg, by) => this.crime.onHurt(dmg, by);
+    this.jail.onFloor = (move, yaw) => this.flatten(move, yaw);
+  }
+  private jailHost(d: InteriorDef): JailHost {
+    const o = d.origin;
+    return {
       def: d,
       player: () => ({ x: this.playerPos.x - o.x, z: this.playerPos.z - o.z, yaw: this.playerYaw, blocking: this.crime.blocking }),
       place: (x, z, yaw, walking) => {
@@ -3985,12 +3999,55 @@ export class CityWorld {
       strength: () => this.crime.strength,
       hidePlayer: (h) => { this.hideMe = h; },
       watch: (at, look) => { this.snapCam = true; this.jailCam = at ? { at: new THREE.Vector3(o.x + at[0], at[1], o.z + at[2]), look: new THREE.Vector3(o.x + look![0], look![1], o.z + look![2]) } : null; },
-    });
-    this.jail.on = (n, a) => this.onJail(n, a);
-    this.jail.onHurt = (dmg, by) => this.crime.onHurt(dmg, by);
-    this.jail.onFloor = (move, yaw) => this.flatten(move, yaw);
+    };
   }
+
+  // ---------------------------------------------------------------- Blackmere
+  public black: Blackmere | null = null;
+  /** Which prison you belong in just now. */
+  public jailSite: () => 'grey' | 'black' | 'row' = () => 'grey';
+  private blackBox: keyof typeof BLACK = 'cell';
+  public get inBlack(): boolean { return this.interiorId === 'blackmere'; }
+  /** Somebody has you by the arm. */
+  public get led(): boolean { return !!this.inJail?.leads || (this.inBlack && !!this.black?.leads); }
+  /** How far away the nearest uniform is. */
+  public guardGap(): number {
+    if (this.inBlack && this.black) return this.black.gap();
+    const j = this.inJail, o = j && this.getInterior('greywater')!.origin;
+    return j && o ? Math.min(...j.guards.filter((g) => g.doing !== 'down').map((g) => Math.hypot(g.x - (this.playerPos.x - o.x), g.z - (this.playerPos.z - o.z)))) : 99;
+  }
+  private setBlack(k: keyof typeof BLACK): void { const d = this.getInterior('blackmere')!, b = BLACK[k]; this.blackBox = k; d.cell = { minX: d.origin.x + b.minX, maxX: d.origin.x + b.maxX, minZ: d.origin.z + b.minZ, maxZ: d.origin.z + b.maxZ }; }
+  private toBlack(row: boolean): void {
+    if (!this.venueInfo.has('blackmere')) this.venueInfo.set('blackmere', { kind: 'prison', name: 'Blackmere', accent: '#b8332a', cx: 0 });
+    const d = this.getInterior('blackmere')!;
+    this.jailed = true; this.dress(true); this.hideMe = false; this.jailCam = null;
+    if (!this.black) this.black = new Blackmere(this.jailHost(d));
+    this.setBlack(row ? 'row' : 'cell');
+    this.activateInterior('blackmere', new THREE.Vector3(d.origin.x + (row ? 18 : -5.5), 0.02, d.origin.z + 6.6));
+    this.interiorVenueId = 'blackmere';
+    this.playerYaw = Math.PI; this.camYaw = 0;
+    this.placeCameraBehind();
+  }
+  /** Once a second while you are in there. */
+  private blackTime(slot: Slot): void {
+    const b = this.black!, site = this.jailSite(), o = this.getInterior('blackmere')!.origin, z = this.playerPos.z - o.z, x = this.playerPos.x - o.x;
+    if (this.cine || b.leads) return;
+    if (site === 'grey') { b.lead([...(z > 3.4 ? [{ x: x > 14 ? 19 : -4.4, z: 4.2 }, { x: x > 14 ? 19 : -4.4, z: 1.2 }] : []), { x: -19.6, z: 0.6 }], ['On your feet. Somebody has signed a form.', 'You are going back to Greywater. I am told they have windows.', 'Try to be boring.'], () => this.startCine({ title: 'GREYWATER PRISON', dur0: 1.1, dur1: 1.6, mid: () => this.toCell(false) })); return; }
+    const row = site === 'row', home = row ? 'row' : 'cell', big = row ? 'rowHall' : 'hall', hx = row ? 19 : -4.4, inCell = z > 3.6 && (row ? x > 14.6 : x > -8 && x < -3), out = outHour(slot);
+    const back = (lines: string[]): void => { this.setBlack('rowHall'); b.lead([...(z > 3.4 ? [{ x: x > 14 ? 19 : -4.4, z: 1.2 }] : z < -3.4 ? [{ x: x < -8 ? -14.95 : -2.8, z: -4.4 }, { x: x < -8 ? -14.95 : -2.8, z: 0 }] : []), ...(row !== x > 14 ? [{ x: 13.8, z: 0 }] : []), { x: hx, z: 1.2 }, { x: hx, z: 5.8 }], lines, () => { this.setBlack(home); b.clang(); }); };
+    if (row !== (this.blackBox === 'row' || this.blackBox === 'rowHall')) { back(row ? ['Come with me, please.', 'Over the red line. Yes. That one.'] : ['You are coming off the row.', 'I have never walked anybody this way before.']); return; }
+    if (out && this.blackBox === home) { this.setBlack(big); b.clang(); this.say('The speaker', 'One hour. Walk on the yellow line.'); }
+    else if (!out && this.blackBox === big) { if (inCell) { this.setBlack(home); b.clang(); } else back(['That is your hour.', 'Same again tomorrow. That is the thing about it.']); }
+  }
+  /** A walk to the plain door at the end. */
+  public lastWalk(lines: string[], then: () => void): void {
+    const o = this.getInterior('blackmere')!.origin, x = this.playerPos.x - o.x;
+    this.setBlack('rowHall');
+    this.black!.lead([...(x > 14 ? [{ x: 19, z: 4.2 }, { x: 19, z: 1 }] : [{ x: 13.8, z: 0 }]), { x: 20.6, z: 0 }], lines, then);
+  }
+  public skipLead(): void { if (this.inBlack) this.black?.skip(); else this.jail?.skip(); }
   private toCell(max: boolean): void {
+    { const q = this.jailSite(); if (q !== 'grey') return this.toBlack(q === 'row'); }
     if (!this.venueInfo.has('greywater')) this.venueInfo.set('greywater', { kind: 'prison', name: 'Greywater Prison', accent: '#d8c777', cx: 0 });
     const d = this.getInterior('greywater')!;
     this.jailed = true;
@@ -4016,11 +4073,13 @@ export class CityWorld {
   public jailTime(slot: Slot, max: boolean): void {
     const j = this.inJail;
     this.jailSlot = slot;
+    if (this.jailed && this.inBlack) return this.blackTime(slot);
     if (!this.jailed || !j || this.cine || j.leads) return;
+    if (this.jailSite() !== 'grey') { j.calm(); j.escort('desk', { rough: true, lines: ['Get up. You are being moved.', 'Blackmere. Maximum security. We tried, and then we stopped trying.', 'The van is outside. It has no windows either. You will like the theme.'], then: () => this.startCine({ title: 'BLACKMERE', dur0: 1.3, dur1: 1.8, mid: () => this.toBlack(this.jailSite() === 'row') }) }); return; }
     if (max !== (this.wingNow === 'max')) {
       j.calm();
       const night = slot === 'lock';
-      if (max) { const g = j.escort('mx', { rough: true, lines: ['Get your things. You have no things. Get up.', 'Maximum security. It is quieter. You will hate how quiet it is.'], then: () => { this.setWing('max'); playSfx('clang'); g.x = 21; g.z = 7.4; this.say(g.name, 'One hour of daylight. Do not spend it all at once.'); } }); }
+      if (max) { const g = j.escort('mx', { rough: true, lines: ['Get your things. You have no things. Get up.', 'The block. It is quieter. You will hate how quiet it is.'], then: () => { this.setWing('max'); playSfx('clang'); g.x = 21; g.z = 7.4; this.say(g.name, 'One hour of daylight. Do not spend it all at once.'); } }); }
       else j.escort(night ? 'cell' : 'wl', { lines: ['Somebody signed a form. You are going back to the wing.', 'Your shoes. They are your own shoes. Try not to cry on them.'], then: () => { this.setWing(night ? 'cell' : 'all'); playSfx('clang'); } });
       return;
     }
@@ -4045,7 +4104,7 @@ export class CityWorld {
     this.cine = null;
     this.startCine({ title: 'LATER THAT NIGHT', dur0: 1.1, dur1: 0.8, mid: () => {
       this.hideMe = true;
-      if (!this.jail) { this.freed('OUT', to); return; }
+      if (!this.jail || this.inBlack) { this.freed(to === 'below' ? 'DOWN' : 'OUT', to); return; }
       this.jail.surprise(() => this.freed(to === 'below' ? 'DOWN' : 'OUT', to));
     } });
   }
@@ -4054,6 +4113,7 @@ export class CityWorld {
   public releaseFromJail(): void {
     if (!this.interiorId && !this.cine) { this.jailed = false; this.dress(false); return; } // the van may still be on its way
     const j = this.inJail, gate = { x: GREYWATER.gate.x + 3, z: GREYWATER.gate.z };
+    if (this.inBlack && this.black && !this.cine) { const x = this.playerPos.x - this.getInterior('blackmere')!.origin.x; this.jailed = false; this.setBlack('rowHall'); this.black.lead([{ x: x > 14 ? 19 : -4.4, z: 4.2 }, { x: x > 14 ? 19 : -4.4, z: 1 }, { x: -19.6, z: 0.6 }], ['You are done.', 'I know. I checked it twice as well.', 'Do not look so surprised, it makes us look bad.'], () => this.freed('RELEASED', gate)); return; }
     if (!j || this.cine) { this.freed('RELEASED', gate); return; }
     this.jailed = false;
     j.calm(); j.riot = 0;
@@ -4225,6 +4285,7 @@ export class CityWorld {
     const d = this.interiorId ? this.interiors.get(this.interiorId) : null;
     if (!d) return;
     refreshInteriorBadges(d, this.activeStoryNpc);
+    if (d.id === 'blackmere') this.black?.update(Math.min(dt, 0.05), { cell: this.blackBox === 'hall' || this.blackBox === 'rowHall' || !this.jailed, row: this.blackBox === 'rowHall' });
     if (d.id === 'greywater') this.jail?.update(Math.min(dt, 0.05), this.jailSlot, this.wingNow === 'cell' || !!this.cine || !this.jailed, this.wingNow === 'max');
     for (const n of d.npcs) {
       if (n.live) continue;
@@ -4285,6 +4346,11 @@ export class CityWorld {
     const d = this.interiorId ? this.interiors.get(this.interiorId) : null;
     if (!d) return null;
     if (d.kind === 'heist') { const p = this.heist.prompt(); return p && { id: 'heist', ...p }; }
+    if (this.inBlack && this.black) {
+      if (this.black.leads) return this.cine ? null : { id: 'jail', label: 'Press E — Skip ahead', target: 'skip' };
+      const g = this.black.near();
+      if (g && g.z < 3) return { id: 'jail', label: `Press E — Talk to ${g.name}`, target: g.id };
+    }
     const j = this.inJail;
     if (j) {
       if (j.leads) return this.cine ? null : { id: 'jail', label: 'Press E — Skip ahead', target: 'skip' };
@@ -5865,7 +5931,7 @@ export class CityWorld {
         if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveR += 1;
         if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveR -= 1;
         if ((moveF !== 0 || moveR !== 0) && this.impTipsy > 20) moveR += Math.sin(this.simTime * 2.3) * this.impTipsy * 0.012;
-        if (this.impLocked || this.frozen || this.port.fishing || this.inJail?.leads || this.inJail?.heat === 'held') {
+        if (this.impLocked || this.frozen || this.port.fishing || this.led || this.inJail?.heat === 'held') {
           moveF = 0;
           moveR = 0;
         }

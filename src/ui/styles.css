@@ -1075,12 +1075,12 @@ body.touch-on .ammo { bottom: calc(var(--tb) + 200px); right: var(--tr); }
   body.touch-on .goal-hud, body.touch-on .job-hud, body.touch-on .gps-hud, body.touch-on .crime-hud .cjob { top: calc(var(--tt) + 116px); max-width: calc(100vw - 160px); }
   body.touch-on .toast-stack { top: calc(var(--tt) + 246px); }
   body.touch-on .strip { left: var(--tl); top: calc(var(--tt) + 154px); flex-direction: column; }
-  body.touch-on .hh-card { top: calc(var(--tt) + 116px); } body.touch-on .hh-hint, body.touch-on .hh-lock { bottom: calc(var(--tb) + 252px); max-width: 92vw; } body.touch-on .hh-low { bottom: calc(var(--tb) + 212px); }
+  body.touch-on .hh-card { top: calc(var(--tt) + 116px); } body.touch-on .hh-hint, body.touch-on .hh-lock { bottom: calc(var(--tb) + 300px); max-width: 92vw; } body.touch-on .hh-low { bottom: calc(var(--tb) + 260px); }
   body.touch-on .radio-banner { top: calc(var(--tt) + 178px); }
-  body.touch-on .interact-prompt, body.touch-on .fish-hud, body.touch-on .fly-hud { bottom: calc(var(--tb) + 208px); max-width: 92vw; }
+  body.touch-on .interact-prompt, body.touch-on .fish-hud, body.touch-on .fly-hud { bottom: calc(var(--tb) + 256px); max-width: 92vw; }
   body.touch-on .fly-hud { left: 12px; right: 12px; }
-  body.touch-on .crime-hud .chint, body.touch-on .subtitle { bottom: calc(var(--tb) + 262px); max-width: 92vw; }
-  body.touch-on .combo-pill, body.touch-on .ammo { bottom: calc(var(--tb) + 262px); }
+  body.touch-on .crime-hud .chint, body.touch-on .subtitle { bottom: calc(var(--tb) + 310px); max-width: 92vw; }
+  body.touch-on .combo-pill, body.touch-on .ammo { bottom: calc(var(--tb) + 310px); }
   body.touch-on .menu-open .minimap-box, body.touch-on .menu-open .vitals-hud, body.touch-on .menu-open .goal-hud, body.touch-on .menu-open .job-hud, body.touch-on .menu-open .gps-hud { visibility: hidden; }
 }
 @media (orientation: landscape) and (max-height: 520px) {
@@ -1280,3 +1280,15 @@ body.touch-on .lift-prompt { display: none !important; }
 
 .vitals-hud ~ .controls-hint, .controls-hint { white-space: nowrap; }
 body:not(.touch-on) .subtitle { bottom: 178px; }
+
+.jail-hud .row-left { color: #ff8d7a; font-weight: 800; }
+.goods { display: grid; grid-template-columns: 1fr auto; gap: 1px 12px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,.12); font-size: 13px; } .goods span { grid-row: 2; color: #cfc9d2; } .goods em { grid-row: 1; grid-column: 2; font-style: normal; font-weight: 700; color: #ffd98a; }
+.the-end { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; background: #f4f1ea; color: #22202a; opacity: 0; transition: opacity 3.2s ease; font-family: var(--disp); } .the-end.on { opacity: 1; }
+.the-end > div { width: min(440px, 88vw); } .the-end h1 { font-size: 54px; margin: 0 0 6px; } .the-end p { font-size: 17px; line-height: 1.45; } .the-end dl { display: grid; grid-template-columns: 1fr auto; gap: 7px 20px; margin: 22px 0; font-size: 16px; } .the-end dd { margin: 0; font-weight: 800; font-variant-numeric: tabular-nums; }
+@media (min-width: 560px) { .panel-modal.talk .panel-body:has(.goods) { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px 8px; } .panel-body:has(.goods) > .card { grid-column: 1 / -1; } .panel-body:has(.goods) > .dlg-choice { margin: 0; } }
+.panel-modal.talk:has(.goods) { max-height: 82vh; }
+body.in-jail:has(.panel-modal:not(.talk)) .jail-hud, body.in-jail .minimap-box, body.in-jail .hud-top-bar { display: none !important; }
+body:has(.panel-modal.talk) .subtitle { opacity: 0 !important; }
+@media (min-width: 0px) { .controls-hint { bottom: 246px; } }
+.the-end .btn { margin-top: 10px; padding: 11px 20px; font-size: 16px; }
+@media (max-width: 559px) { body:has(.goods) .jail-hud { display: none; } .goods { font-size: 12.5px; padding: 5px 0; } .goods span { grid-column: 1 / -1; } .panel-modal.talk:has(.goods) { max-height: 88vh; } .panel-modal.talk .panel-body:has(.goods) { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .panel-body:has(.goods) > .card { grid-column: 1 / -1; } .panel-body:has(.goods) > .dlg-choice { margin: 0; font-size: 13px; padding: 9px 10px; } .panel-body:has(.goods) .dlg-text { font-size: 14px; } }
