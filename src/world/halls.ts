@@ -60,6 +60,19 @@ export class Hall {
     l.position.set(x, y, z);
     this.group.add(l);
   }
+  private pools: [x: number, z: number, hex: string, r: number, y: number][] = [];
+  /** The patch of floor a lamp lights up, for lamps too far off to have a light of their own just now. */
+  pool(x: number, z: number, hex: string, r = 7, y = 0.075): void { this.pools.push([x, z, hex, r, y]); }
+  private shinePools(): void {
+    if (!this.pools.length || typeof document === 'undefined') return;
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const g = c.getContext('2d'); if (!g || !g.createRadialGradient) return;
+    const f = g.createRadialGradient(64, 64, 2, 64, 64, 64); for (const [at, v] of [[0, 1], [0.25, 0.62], [0.55, 0.22], [0.8, 0.06], [1, 0]]) f.addColorStop(at, `rgba(255,255,255,${v})`);
+    g.fillStyle = f; g.fillRect(0, 0, 128, 128);
+    const n = this.pools.length, geo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), m = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), n), M = new THREE.Matrix4(), C = new THREE.Color();
+    this.pools.forEach(([x, z, hex, r, y], i) => { m.setMatrixAt(i, M.makeScale(r, 1, r).setPosition(x, y, z)); m.setColorAt(i, C.set(hex)); });
+    m.frustumCulled = false; m.renderOrder = 2; m.name = 'pools'; this.group.add(m);
+  }
   /** A hanging lamp you can see, with its light. */
   lamp(x: number, z: number, hex: string, power: number, range: number, y = this.H - 1.2): void {
     this.k.rod([x, this.H, z], [x, y + 0.2, z], 0.02, '#111');
@@ -166,6 +179,7 @@ export class Hall {
   }
   done(id: string, kind: string, name: string, spawn: [number, number], exit: [number, number], hemi: number, music: InteriorDef['music']): InteriorDef {
     this.group.add(this.k.build(false));
+    this.shinePools();
     const { o, W, D } = this, solids = new Solids();
     solids.box(o.x, o.z, W + 4, D + 4, -0.2, 0);
     for (const c of this.hard) solids.box((c.min.x + c.max.x) / 2, (c.min.z + c.max.z) / 2, c.max.x - c.min.x, c.max.z - c.min.z, 0, c.max.y);

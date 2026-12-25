@@ -26,6 +26,10 @@ export interface Uniform {
   stripe?: string;
   /** A proper suit in these colours, not work clothes. */
   suit?: boolean;
+  /** Their own coat, worn open, and brown shoes. */
+  coat?: boolean;
+  /** How old they are, from 0 to 1. Left out, it is up to their face. */
+  age?: number;
 }
 
 type V3 = [number, number, number];
@@ -344,7 +348,7 @@ function lookOf(idx: number, player: boolean, uniform?: Uniform): Look {
   const h = (k: number, o: number): number => hash(idx * k + o);
   const fem = !player && idx % 2 === 1;
   const tone = player ? 2 : Math.floor(h(7, 5) * SKINS.length);
-  const old = player ? 0 : Math.max(0, h(13, 21) * 1.5 - 0.75);
+  const old = uniform?.age ?? (player ? 0 : Math.max(0, h(13, 21) * 1.5 - 0.75));
   const roots = player ? [0.75, 0.15, 0.1] : ROOTS[tone];
   // Nobody is a pure average: push ancestry and sex around a little, so every face is its own
   const wob = [0, 1, 2].map((k) => roots[k] + (h(17, 31 + k) - 0.5) * 0.34);
@@ -353,16 +357,16 @@ function lookOf(idx: number, player: boolean, uniform?: Uniform): Look {
   for (const a of [1 - old, old]) for (const s of [g, 1 - g]) for (const e of wob) mix.push((a * s * e) / sum);
   const fit = player ? 0.45 : h(23, 7) * (fem ? 0.25 : 0.6), heavy = player ? 0 : Math.max(0, h(29, 9) * 1.1 - 0.5);
   mix.push(fem ? 0 : fit, fem ? 0 : heavy, fem ? fit : 0, fem ? heavy : 0);
-  const style: Style = uniform?.suit ? 2 : uniform ? 5 : player ? 3 : fem ? ([0, 3, 4, 1, 6, 4, 2] as const)[Math.floor(hash(idx + 41) * 7)] : ([0, 1, 2, 3, 6, 1, 3] as const)[Math.floor(hash(idx + 41) * 7)];
+  const style: Style = uniform?.suit ? 2 : uniform?.coat ? 3 : uniform ? 5 : player ? 3 : fem ? ([0, 3, 4, 1, 6, 4, 2] as const)[Math.floor(hash(idx + 41) * 7)] : ([0, 1, 2, 3, 6, 1, 3] as const)[Math.floor(hash(idx + 41) * 7)];
   const curly = tone === 4 || tone === 5;
   const cut: Cut = player ? 5 : fem ? (curly ? ([4, 2, 4, 3] as const)[Math.floor(hash(idx + 77) * 4)] : ([1, 8, 2, 3, 1] as const)[Math.floor(hash(idx + 77) * 5)]) : curly ? ([6, 7, 4, 6] as const)[Math.floor(hash(idx + 77) * 4)] : ([0, 5, 6, 0, 5] as const)[Math.floor(hash(idx + 77) * 5)];
   const hat = uniform?.hat ?? (!player && idx % 9 === 4 && style !== 2 && style !== 4 ? ['#7d2a2a', '#23405c', '#2b2d33'][idx % 3] : undefined);
-  const hairC = new THREE.Color(player ? '#211813' : HAIRS[tone >= 3 ? [0, 3, 6][idx % 3] : tone === 6 ? [0, 3][idx % 2] : Math.floor(h(5, 2) * HAIRS.length)]).lerp(new THREE.Color('#9a9894'), clamp(old * 1.5 - 0.15));
+  const hairC = new THREE.Color(player ? '#211813' : HAIRS[tone >= 3 ? [0, 3, 6][idx % 3] : tone === 6 ? [0, 3][idx % 2] : Math.floor(h(5, 2) * HAIRS.length)]).lerp(new THREE.Color(old > 0.85 ? '#cbc8c2' : '#9a9894'), clamp(old * 1.5 - 0.15));
   return {
-    idx, fem, mix, style, hat, uniform: uniform?.suit ? undefined : uniform, slim: h(3, 11),
+    idx, fem, mix, style, hat, uniform: uniform?.suit || uniform?.coat ? undefined : uniform, slim: h(3, 11),
     cut: hat && (cut === 4 || cut === 0 || cut === 5 || cut === 2) ? 6 : cut,
     top: uniform?.jacket ?? (player ? '#26384f' : style === 2 ? SUITS[Math.floor(hash(idx + 3) * SUITS.length)] : TOPS[Math.floor(hash(idx + 3) * TOPS.length)]), legs: uniform?.pants ?? (player ? '#23272f' : style === 2 ? SUITS[Math.floor(hash(idx + 3) * SUITS.length)] : TROUSERS[Math.floor(h(3, 11) * TROUSERS.length)]),
-    skin: player ? '#bd8a66' : SKINS[tone], hair: '#' + hairC.getHexString(), shoe: uniform ? '#14151a' : style === 2 ? ['#17181c', '#3a2418'][idx % 2] : player ? '#dfe0e2' : SHOES[Math.floor(h(11, 1) * SHOES.length)],
+    skin: player ? '#bd8a66' : SKINS[tone], hair: '#' + hairC.getHexString(), shoe: uniform?.coat ? '#5a3a22' : uniform ? '#14151a' : style === 2 ? ['#17181c', '#3a2418'][idx % 2] : player ? '#dfe0e2' : SHOES[Math.floor(h(11, 1) * SHOES.length)],
     under: player ? '#d9d6cf' : UNDER[idx % UNDER.length], eye: player ? '#4a2c17' : tone >= 2 ? EYES[[0, 3][idx % 2]] : EYES[idx % 5],
     beard: fem ? 0 : player ? 0.4 : [0.12, 0.3, 1, 0.2, 0.55][Math.floor(h(31, 4) * 5)], lips: fem ? 0.35 + h(37, 2) * 0.5 : 0,
     glasses: !player && !uniform && idx % 8 === 5, pack: idx % 6 === 1 && !player && !uniform && style !== 4 && style !== 2, tie: ['#7a2430', '#23395c', '#2f4f3c'][idx % 3],
@@ -466,7 +470,7 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
   yield;
   // ---------- Shoes, shaped over the foot with a rubber sole ----------
   {
-    const ground = J.sole[1] - 0.12 * k, sport = o.shoe === '#dfe0e2' || o.shoe === '#8d8f93' || o.shoe === '#26364c' || (style === 3 && !fem);
+    const ground = J.sole[1] - 0.12 * k, sport = o.shoe === '#dfe0e2' || o.shoe === '#8d8f93' || o.shoe === '#26364c' || (style === 3 && !fem && o.shoe !== '#5a3a22');
     const low = fem && style === 4;
     const foot = cloth.copy().relax(near ? 4 : 1, (i) => (cloth.q[i * 3 + 1] < -7 ? 0.5 : 0)).cut(([, y], a) => (a > 0.3 ? -1 : -7.0 - y)).lift(((sport ? 0.13 : 0.08)) * k).normals();
     yield;
@@ -983,9 +987,12 @@ class Figure extends THREE.LOD {
   }
 }
 
+/** One face, at one age. */
+const whoOf = (id: number, isPlayer: boolean, uniform?: Uniform): string => (isPlayer ? 'p' : `${id}${uniform?.age === undefined ? '' : `:${uniform.age}`}`);
+
 /** Puts somebody already standing there into other clothes. */
 export function redress(group: THREE.Object3D, idx: number, isPlayer: boolean, uniform?: Uniform): void {
-  const id = isPlayer ? 0 : idx % 60, who = isPlayer ? 'p' : `${id}`, look = lookOf(id, isPlayer, uniform), S = shapes.get(who);
+  const id = isPlayer ? 0 : idx % 60, who = whoOf(id, isPlayer, uniform), look = lookOf(id, isPlayer, uniform), S = shapes.get(who);
   if (S) group.traverse((o) => { if (o instanceof Figure) o.dress(`${who}|${uniform ? JSON.stringify(uniform) : ''}`, (lod) => tailor(look, lod, S)); });
 }
 
@@ -993,7 +1000,7 @@ export function redress(group: THREE.Object3D, idx: number, isPlayer: boolean, u
 export function fist(arm: THREE.Object3D, k: number): void { ((arm.userData.lower as THREE.Object3D | undefined)?.userData.fist as ((k: number) => void) | undefined)?.(k); }
 
 export function buildHuman(idx: number, isPlayer: boolean, uniform?: Uniform): Human {
-  const id = isPlayer ? 0 : idx % 60, who = isPlayer ? 'p' : `${id}`, key = `${who}|${uniform ? JSON.stringify(uniform) : ''}`;
+  const id = isPlayer ? 0 : idx % 60, who = whoOf(id, isPlayer, uniform), key = `${who}|${uniform ? JSON.stringify(uniform) : ''}`;
   const look = lookOf(id, isPlayer, uniform);
   let shape = shapes.get(who);
   if (!shape) shapes.set(who, (shape = shapeOf(look.mix, isPlayer ? 0.55 : 0.3 + hash(id + 61) * 1.1)));

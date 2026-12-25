@@ -4,6 +4,7 @@ import type { JobKind } from '../systems/deep';
 import type { GameStore } from '../systems/gameStore';
 import type { CityWorld } from '../world/cityWorld';
 import type { Fighter, Step } from '../world/crimeWorld';
+import type { Uniform } from '../world/humans';
 
 export interface Gig { id: string; title: string; kind: JobKind; from?: string; to?: string; /** What there is to pick up. */ thing?: 'case' | 'crate' | 'soil'; who?: string; win: () => void; lose?: (why: string) => void }
 const YARDS: ArchId[] = ['warehouses', 'containers', 'factory', 'power'], DOORS: ArchId[] = ['houses', 'apartments', 'hotel', 'church'], BUSY: ArchId[] = ['market', 'station', 'mall', 'library', 'museum'];
@@ -47,11 +48,11 @@ export class Gigs {
   }
 
   /** The other person stands about where a person like that would stand. */
-  person(at: Pt, idx: number, mood: 'walk' | 'held', wear?: { jacket: string; pants: string; hat?: string }): Fighter { const f = this.cr.spawn('civ', at.x, at.z, mood, 90, idx, wear); f.goal = { path: [], done: () => {}, there: true, nag: 9 }; return f; }
+  person(at: Pt, idx: number, mood: 'walk' | 'held', wear?: Uniform): Fighter { const f = this.cr.spawn('civ', at.x, at.z, mood, 90, idx, wear); f.goal = { path: [], done: () => {}, there: true, nag: 9 }; return f; }
   /** A walk of about this many metres along the pavements, from one block to the next. */
   stroll(a: Cell, blocks: number): Pt[] {
     const out: Pt[] = []; let c = a;
-    for (let i = 0; i < blocks; i++) { const n = pickCell([...DOORS, ...BUSY, 'tower', 'twin', 'lake', 'clock', 'opera', 'school', 'campus'], { x: c.cx, z: c.cz }, 80, 210); if (n === c) break; c = n; out.push({ x: c.cx + (i % 2 ? 6 : -6), z: kerb(c).z - 1.8 }); }
+    for (let i = 0; i < blocks; i++) { const n = pickCell([...DOORS, ...BUSY, 'tower', 'twin', 'lake', 'clock', 'opera', 'school', 'campus'], { x: c.cx, z: c.cz }, 80, 210); if (n === c) break; c = n; out.push({ x: c.cx + (i % 2 ? 6 : -6), z: kerb(c).z - 3.5 }); }
     return out;
   }
 
@@ -60,7 +61,7 @@ export class Gigs {
     const cr = this.cr, w = this.world, p = w.playerAt(), steps: Step[] = [], o: { time?: number; clean?: string; late?: string } = {};
     if (g.kind === 'fetch') {
       const a = pickCell(['warehouses', 'containers', 'golf', 'factory', 'station', 'greenhouse'], p, 160, 620), b = pickCell([...BUSY, 'harbor', 'church'], { x: a.cx, z: a.cz }, 260, 760), ka = kerb(a), kb = kerb(b);
-      steps.push({ kind: 'goto', ...ka, label: `${g.from ?? 'Collect it'}, ${a.name}`, onStart: () => w.folk.leave('job', g.thing ?? 'crate', ka.x, ka.z - 1.6, 'Pick it up'), onDone: () => {
+      steps.push({ kind: 'goto', ...ka, label: `${g.from ?? 'Collect it'}, ${a.name}`, onStart: () => w.folk.leave('job', g.thing ?? 'crate', ka.x, ka.z - 3.5, 'Pick it up'), onDone: () => {
         w.folk.drop('job'); cr.allow(110 + between(ka, kb) / 4.5);
         if (Math.random() < 0.55) { this.st.toast('Company', 'Somebody else had their eye on it.', 'warning'); for (let i = 0; i < 2; i++) cr.spawn('thug', ka.x + (i ? 7 : -7), ka.z - 3, 'fight', 40); }
       } }, { kind: 'goto', ...kb, label: `${g.to ?? 'Take it to them'}, ${b.name}` });
@@ -69,7 +70,7 @@ export class Gigs {
       const a = pickCell(DOORS, p, 140, 560), door = { x: a.cx, z: a.z1 + 1.6 }, k = kerb(a);
       steps.push({ kind: 'goto', x: k.x + 26, z: k.z, label: `Find somewhere to stand, ${a.name}` }, { kind: 'watch', ...door, near: 8, far: 30, sec: 38, label: 'Watch the door', hint: 'Stand still, and keep looking', onStart: () => this.after(24, () => { const f = this.person({ x: door.x, z: door.z + 0.6 }, 22, 'walk', { jacket: '#3a4a5a', pants: '#24282e' }); cr.walk(f, this.stroll(a, 1), () => { f.mood = 'stroll'; f.t = 0; }, 1.6); w.say('The door', 'It opens, about a hand\'s width, and then the rest of the way.'); }) });
     } else if (g.kind === 'tail') {
-      const a = pickCell(BUSY, p, 120, 480), k = { x: a.cx + 7, z: kerb(a).z - 1.8 }; let f: Fighter | null = null;
+      const a = pickCell(BUSY, p, 120, 480), k = { x: a.cx + 7, z: kerb(a).z - 3.5 }; let f: Fighter | null = null;
       const t: Step = { kind: 'tail', ...k, near: 7, far: 55, label: `Follow ${g.who ?? 'them'}`, who: null };
       steps.push({ kind: 'goto', x: k.x - 17, z: k.z, label: `Wait near ${a.name}`, onDone: () => { f = this.person(k, 24, 'walk', { jacket: '#4a3a5a', pants: '#24262c', hat: '#2a2430' }); t.who = f; cr.walk(f, this.stroll(a, 2), () => { const q = f!; cr.next(); q.mood = 'stroll'; q.t = 0; }, 2); } }, t);
     } else if (g.kind === 'raid') {
@@ -83,7 +84,7 @@ export class Gigs {
         { kind: 'goto', ...kerb(b), label: `Get them to ${b.name}`, hint: 'Keep them close' });
     } else if (g.kind === 'plant') {
       const spots = [pickCell(BUSY, p, 90, 360)]; for (let i = 0; i < 2; i++) { const l = spots[spots.length - 1]; spots.push(pickCell([...BUSY, 'lake', 'hotel'], { x: l.cx, z: l.cz }, 110, 380)); }
-      ['Hold F: under the bench', 'Hold F: inside the bin', 'Hold F: behind the poster'].forEach((label, i) => { const k = kerb(spots[i]); steps.push({ kind: 'goto', ...k, label: `${['First', 'Second', 'Last'][i]} one, ${spots[i].name}` }, { kind: 'free', x: k.x, z: k.z - 2, label }); });
+      ['Hold F: under the bench', 'Hold F: inside the bin', 'Hold F: behind the poster'].forEach((label, i) => { const k = kerb(spots[i]); steps.push({ kind: 'goto', ...k, label: `${['First', 'Second', 'Last'][i]} one, ${spots[i].name}` }, { kind: 'free', x: k.x, z: k.z - 3, label }); });
       o.clean = 'Blue lights all over it. They will search the place now.';
     } else {
       const at = [pickCell([...DOORS, ...BUSY], p, 160, 460)]; for (let i = 0; i < 2; i++) { const l = at[at.length - 1]; at.push(pickCell([...DOORS, ...YARDS], { x: l.cx, z: l.cz }, 180, 520)); }

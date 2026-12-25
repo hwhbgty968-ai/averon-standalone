@@ -5481,6 +5481,7 @@ export class CityWorld {
       scene: this.scene, solids: this.solids, clear: (x, z, q) => this.street.clearSpots(x, z, q), ground: (x, z) => this.solids.floorAt(x, z, 0.6) ?? 0.17,
       lamp: (x, y, z, hex, power, range) => { this.lights.sources.push({ pos: new THREE.Vector3(x, y, z), color: new THREE.Color(hex), intensity: power, distance: range, decay: 1.5, night: true }); },
       human: (i, wear) => buildHuman(i, false, wear),
+      blocked: (x, z, r) => this.crime.host.blocked(x, z, r),
     });
     this.services = new CityServices(this.scene, this.street, this.colliders, this.lights.sources);
     this.setupHeists();

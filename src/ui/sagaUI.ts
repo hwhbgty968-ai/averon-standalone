@@ -2,18 +2,19 @@ import { playAt, playSfx } from '../systems/audio';
 import { kerb, pickCell, type Pt } from '../systems/crime';
 import type { GameStore } from '../systems/gameStore';
 import { SITES } from '../systems/heist';
-import { AGAIN, BEA, BOXES, ERRAND, HINTS, LAST, LOCKUP, SUSPECTS, THORNE, WHY, WICK, botched, did, errandDone, finished, meeting, nextJob, placeFor, tickThread, trust, trustWord, type Thread, type ThreadId } from '../systems/saga';
+import { AGAIN, BEA, BOXES, ERRAND, HINTS, LAST, LOCKUP, SHED, SUSPECTS, THORNE, WHY, WICK, botched, did, errandDone, finished, meeting, nextJob, placeFor, tickThread, trust, trustWord, type Thread, type ThreadId } from '../systems/saga';
 import { WAYS } from '../systems/society';
 import type { CityWorld } from '../world/cityWorld';
 import type { Fighter, Step } from '../world/crimeWorld';
+import type { Uniform } from '../world/humans';
 import { Folk, NINTH_ADDRESS, PLATE } from '../world/folk';
 import type { Gigs } from './gigs';
 import type { SceneNode } from './justiceFlow';
 
 interface Host { showScene: (n: SceneNode | null) => void; busy: () => boolean }
 type Choice = SceneNode['choices'][number];
-const COAT = { jacket: '#6b4a2c', pants: '#3a3026', hat: '#4a3524' }, GREY = { jacket: '#555b64', pants: '#3a3f47' };
-const LOOK: Record<ThreadId, { idx: number; wear: { jacket: string; pants: string; hat?: string }; name: string }> = { wick: { idx: 50, wear: COAT, name: 'Wick' }, thorne: { idx: 43, wear: GREY, name: 'Thorne' } };
+const COAT = { jacket: '#6b4a2c', pants: '#3a3026', hat: '#4a3524', coat: true, age: 1 }, GREY = { jacket: '#555b64', pants: '#3a3f47', suit: true, age: 0.45 };
+const LOOK: Record<ThreadId, { idx: number; wear: Uniform; name: string }> = { wick: { idx: 50, wear: COAT, name: 'Wick' }, thorne: { idx: 43, wear: GREY, name: 'Thorne' } };
 const STEEL = WAYS[0];
 export interface Card { title: string; text: string; go?: { x: number; z: number; label: string } }
 
@@ -87,7 +88,7 @@ export class SagaUI {
     f.drop(id); f.put(id, { x: at.x, z: at.z, idx: LOOK[id].idx, wear: LOOK[id].wear, label: `Talk to ${LOOK[id].name}` });
     this.where.set(id, at); if (!this.leaving.includes(id)) this.leaving.push(id);
   }
-  private beside(): Pt { const p = this.world.playerAt(), a = Math.random() * 6; for (let i = 0; i < 12; i++) { const q = { x: p.x + Math.cos(a + i * 0.6) * 2.4, z: p.z + Math.sin(a + i * 0.6) * 2.4 }; if (!this.cr.host.blocked(q.x, q.z, 0.45)) return q; } return { x: p.x, z: p.z + 2 }; }
+  private beside(id: ThreadId = 'thorne'): Pt { const p = this.world.playerAt(); if (id === 'wick' && Math.hypot(p.x - SHED.x, p.z - SHED.z) < 12) return { x: SHED.x + 0.9, z: SHED.z - 0.6 }; const a = Math.random() * 6; for (let i = 0; i < 12; i++) { const q = { x: p.x + Math.cos(a + i * 0.6) * 2.4, z: p.z + Math.sin(a + i * 0.6) * 2.4 }; if (!this.cr.host.blocked(q.x, q.z, 0.45)) return q; } return { x: p.x, z: p.z + 2 }; }
 
   interact(kind: string, target: string): boolean {
     if (kind !== 'saga') return false;
@@ -158,7 +159,7 @@ export class SagaUI {
     this.ui.showScene(null);
     this.rob = null;
     f.mood = 'follow'; f.t = 0;
-    const k = kerb(LOCKUP);
+    const k = SHED;
     this.gigs.run('wick0', WICK[0].title, [
       { kind: 'lose', ...k, label: 'Lose the police', hint: 'He is keeping up' },
       { kind: 'goto', ...k, label: `Take him where he is pointing, ${LOCKUP.name}`, onStart: () => this.world.say('The old man', 'Left here. Sorry. No, YOUR left. You are very good at this.') },
@@ -168,7 +169,7 @@ export class SagaUI {
   }
   private lose(role: 'hostage' | 'thug'): void { for (const f of [...this.cr.fighters]) if (f.role === role) this.cr.remove(f); }
   private safe(): void {
-    const t = this.st.under.wick, at = this.beside();
+    const t = this.st.under.wick, at = this.beside('wick');
     this.lose('hostage'); this.settle('wick', at); this.world.faceTo(at.x, at.z);
     const end = (by: number, text: string, cash = 0): void => { if (cash) this.st.addDirty(cash, 'From a canvas bag'); t.met = true; did(t, WICK[0].trust + by); this.st.save(); this.say('Wick', `${text} "I will ring you. I mean, I do not know your number. But I will ring you."`, [this.bye('Eleven times?')]); };
     playSfx('coin');
@@ -201,7 +202,7 @@ export class SagaUI {
   }
   private failed(id: ThreadId): (why: string) => void { return () => { const t = this.thread(id); botched(t); this.world.folk.drop(id); this.world.folk.drop('files'); this.st.save(); }; }
   private finish(id: ThreadId, step: number, by: number, text: string, more: Choice[] = []): void {
-    const t = this.thread(id), ch = (id === 'wick' ? WICK : THORNE)[step], at = this.beside();
+    const t = this.thread(id), ch = (id === 'wick' ? WICK : THORNE)[step], at = this.beside(id);
     this.settle(id, at); this.world.faceTo(at.x, at.z);
     did(t, by); this.st.crime.rep += 3;
     if (ch.pay) { if (id === 'wick') this.st.addDirty(ch.pay, 'From Wick'); else this.st.gain(ch.pay); }
@@ -210,7 +211,7 @@ export class SagaUI {
   }
 
   private begin(id: ThreadId, t: Thread, job: number | 'errand'): void {
-    const g = this.gigs, w = this.world, cr = this.cr, lose = this.failed(id), home = kerb(LOCKUP);
+    const g = this.gigs, w = this.world, cr = this.cr, lose = this.failed(id), home = SHED;
     w.setGps(null);
     if (job === 'errand') {
       const e = ERRAND[id];
@@ -223,7 +224,7 @@ export class SagaUI {
       const c = placeFor(['market', 'houses', 'apartments', 'school'], w.playerAt(), 2, 150), k = kerb(c);
       w.folk.drop('wick');
       g.run('wick1', WICK[1].title, [
-        { kind: 'goto', ...k, label: `Look behind the skip, ${c.name}`, onStart: () => w.folk.leave('job', 'bag', k.x + 1, k.z - 1.8, 'A canvas bag'), onDone: () => { cr.allow(0); w.folk.drop('job'); this.bagged(t); } },
+        { kind: 'goto', ...k, label: `Look behind the skip, ${c.name}`, onStart: () => w.folk.leave('job', 'bag', k.x + 1, k.z - 3.5, 'A canvas bag'), onDone: () => { cr.allow(0); w.folk.drop('job'); this.bagged(t); } },
         { kind: 'goto', ...home, label: `Bring it to the lock-up, ${LOCKUP.name}` },
       ], { time: 260, late: 'Somebody with a broom got there first.' }, () => {
         const took = t.notes.includes('skim') ? 1 : t.notes.includes('all') ? 2 : 0;
@@ -242,7 +243,7 @@ export class SagaUI {
       }, lose);
     } else if (job === 3) this.doors(t, lose, home);
     else if (job === 4) {
-      const c = placeFor(['station', 'market', 'library', 'museum'], w.playerAt(), 1, 90), k = { x: c.cx + 8, z: kerb(c).z - 1.8 };
+      const c = placeFor(['station', 'market', 'library', 'museum'], w.playerAt(), 1, 90), k = { x: c.cx + 8, z: kerb(c).z - 3.5 };
       let f: Fighter | null = null;
       const tail: Step = { kind: 'tail', ...k, near: 7, far: 58, label: 'Follow the grey shoes', who: null };
       w.folk.drop('wick');
@@ -358,7 +359,7 @@ export class SagaUI {
       const c = placeFor(['clock', 'market', 'lake', 'church'], p, 2, 170), k = kerb(c); let f: Fighter | null = null, cold = 0;
       const check = (): void => { if (!cr.mission || cr.mission.id !== 'thorne1' || cr.mission.i !== 1) return; const q = w.playerAt(), d = f && f.mood !== 'gone' ? Math.hypot(f.x - q.x, f.z - q.z) : 99; cold = d > 44 || (d > 24 && !cr.host.lineClear(f!.x, f!.z, q.x, q.z, 1.4)) ? cold + 0.5 : 0; if (cold >= 4) { if (f) { f.mood = 'stroll'; f.t = 0; } cr.next(); } else g.after(0.5, check); };
       g.run('thorne1', THORNE[1].title, [
-        { kind: 'goto', ...k, label: `Under the ledge, ${c.name}`, onStart: () => w.folk.leave('job', 'tin', k.x + 0.8, k.z - 1.8, 'A tobacco tin'), onDone: () => { w.folk.drop('job'); window.setTimeout(() => this.tin(t), 60); } },
+        { kind: 'goto', ...k, label: `Under the ledge, ${c.name}`, onStart: () => w.folk.leave('job', 'tin', k.x + 0.8, k.z - 3.5, 'A tobacco tin'), onDone: () => { w.folk.drop('job'); window.setTimeout(() => this.tin(t), 60); } },
         { kind: 'wait', ...k, quiet: true, label: 'Somebody is following you. Lose them', hint: 'Get out of their sight, and stay out of it', onStart: () => { const at = cr.hiddenSpot({ x: k.x, z: k.z }, 26) ?? { x: k.x + 24, z: k.z }; f = cr.spawn('agent', at.x, at.z, 'shadow', 70); g.after(3, check); } },
         { kind: 'goto', ...kb, label: `Take it to the flat, ${back.name}` },
       ], { time: 330, clean: 'Blue lights. "I said uninteresting," says a voice in your ear, and hangs up.', late: 'The light in the flat is off. She has gone.' }, () => this.finish('thorne', 1, t.notes.includes('looked') ? 8 : 22, t.notes.includes('looked') ? 'She weighs the tin in her hand, and looks at the lid. "You opened it," says Thorne. "They all open it. It is a photograph of my sister." She puts it away. "I would have, too. But now I know something about you, and you know something about me, and only one of us did it on purpose."' : 'She turns the tin over. There is a hair across the lid, and it is not broken. Thorne looks at it, and then at you, and then does something with her face that must once have been a smile. "Eleven years," she says. "Do you know how many people have not opened it?"'), lose);
@@ -370,7 +371,7 @@ export class SagaUI {
         { kind: 'goto', ...kb, label: `Tell Thorne, ${back.name}` },
       ], {}, () => { if (!t.notes.includes('blue')) t.notes.push('blue'); this.finish('thorne', 2, THORNE[2].trust, THORNE[2].done); }, lose);
     } else {
-      const c = placeFor(['station', 'market', 'museum', 'library'], p, 2, 110), k = { x: c.cx + 8, z: kerb(c).z - 1.8 }; let f: Fighter | null = null, she: Fighter | null = null;
+      const c = placeFor(['station', 'market', 'museum', 'library'], p, 2, 110), k = { x: c.cx + 8, z: kerb(c).z - 3.5 }; let f: Fighter | null = null, she: Fighter | null = null;
       const tail: Step = { kind: 'tail', ...k, near: 7, far: 55, label: 'Follow the courier', who: null };
       g.run('thorne3', THORNE[3].title, [
         { kind: 'goto', x: k.x - 18, z: k.z, label: `He leaves from ${c.name}`, onDone: () => {

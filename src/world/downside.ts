@@ -16,7 +16,7 @@ function post(h: Hall, x: number, z: number, hex = WARM, power = 17, k: Kit = h.
   k.box(0.42, 0.06, 0.42, x, 3.97, z, IRON); k.box(0.46, 0.08, 0.46, x, 4.46, z, IRON); k.ball(0.17, x, 4.2, z, hex, 'lamp', 1.2);
   for (const [a, b] of [[-0.18, -0.18], [0.18, -0.18], [-0.18, 0.18], [0.18, 0.18]]) k.box(0.03, 0.46, 0.03, x + a, 4.22, z + b, IRON);
   h.solid(0.4, 0.4, x, z, 4);
-  if (lit) h.light(x, 4, z, hex, power, 15);
+  if (lit) { h.light(x, 4, z, hex, power, 15); h.pool(x, z, hex, 8.5); }
 }
 /** Somewhere people live: two floors, a door, windows with somebody in. `face` is which way the door looks along z. */
 function house(h: Hall, x: number, z: number, w: number, d: number, tall: number, hex: string, face: 1 | -1, seed: number): void {
@@ -81,7 +81,7 @@ export function buildDownside(id: string, name: string, o: THREE.Vector3, mk: Mk
 
   people(h);
   const walkers = strollers(h);
-  const def = h.done(id, 'downside', name, [0, -45.6], [0, -47.6], 0.92, 'calm');
+  const def = h.done(id, 'downside', name, [0, -45.6], [0, -47.6], 1.5, 'calm');
   def.extras = extras;
   let water: THREE.Object3D | undefined; h.group.traverse((q) => { if (q.name === 'river') water = q; });
   def.tick = (dt, t, hour) => {
@@ -105,7 +105,7 @@ function market(h: Hall): void {
   h.box(5.4, 0.8, 0.12, -16, 3.94, -18, '#2a1a16'); h.text(['TULLY BRASS: LOST AND FOUND'], 5.2, 0.62, -16, 3.94, -17.92, 0, '#ffd27a', '#3a1418', 92);
   h.light(-16, 2.8, -17, '#ffbf78', 18, 13);
   h.box(12, 1.5, 0.2, -40, 7.4, -46.6, '#2a1a16'); for (const x of [-45.4, -34.6]) h.box(0.2, 8.1, 0.2, x, 4.05, -46.8, IRON, true); h.text(['THE NIGHT MARKET'], 11.6, 1.2, -40, 7.4, -46.48, 0, '#ffb347', '#3a1418', 130);
-  for (const [x, z] of [[-60, -26], [-44, -36], [-28, -26], [-50, -14], [-34, -15]] as const) h.light(x, 5, z, '#ffb56a', 15, 16);
+  for (const [x, z] of [[-60, -26], [-44, -36], [-28, -26], [-50, -14], [-34, -15]] as const) { h.light(x, 5, z, '#ffb56a', 15, 16); h.pool(x, z, '#ffb56a', 9); }
   for (let r = 0; r < 2; r++) for (let i = 0; i < 24; i++) { const x = -66 + i * 2.3, z = -36 + r * 10, y = 4.6 - Math.abs(Math.sin(i * 0.45)) * 0.5, y2 = 4.6 - Math.abs(Math.sin((i + 1) * 0.45)) * 0.5; h.k.rod([x, y, z], [x + 2.3, y2, z], 0.014, '#1b1c20', undefined, 4); h.k.ball(0.07, x, y - 0.06, z, i % 3 ? '#ffcf7a' : '#ff8a5a', 'lamp'); if (i % 6 === 0) h.k.cyl(0.05, 0.07, y, x, y / 2, z, DARK, { seg: 6 }); }
   h.k.cyl(0.05, 0.07, 4.4, -66 + 24 * 2.3, 2.2, -36, DARK, { seg: 6 }); h.k.cyl(0.05, 0.07, 4.4, -66 + 24 * 2.3, 2.2, -26, DARK, { seg: 6 });
   for (const [x, z] of [[-71, -47], [-69.6, -47.2], [-72, -13], [-9, -46], [-10.2, -46.6]] as const) crate(h, x, z, 1.05); for (const [x, z] of [[-70.6, -45.6], [-9.4, -44.4], [-24, -47.6], [-25, -47.4]] as const) barrel(h, x, z);
@@ -127,7 +127,7 @@ function glasshouse(h: Hall): void {
       h.box(18, 0.7, 1.9, x, 0.35, z, '#4a3626', true); h.box(17.7, 0.06, 1.6, x, 0.73, z, '#241a14');
       for (let i = 0; i < 24; i++) { const px = x - 8.5 + i * 0.74, t = 0.5 + ((i * 7 + r * 3) % 5) * 0.09, pz = z + ((i % 3) - 1) * 0.44; h.k.cyl(0.02, 0.03, t, px, 0.76 + t / 2, pz, '#3f6a4a', { seg: 5 }); h.k.ball(0.13, px, 0.8 + t, pz, i % 4 ? hex : glow, i % 4 ? undefined : 'lamp', 1.25); if (i % 2) h.k.box(0.34, 0.02, 0.12, px + 0.08, 0.76 + t * 0.55, pz, '#4f8a5a', { ry: i, rz: 0.4 }); }
       for (const q of [-6, 0, 6]) { h.k.rod([x + q, 6.89, z], [x + q, 3.34, z], 0.012, '#1b1c20'); h.k.box(3.4, 0.1, 0.34, x + q, 3.3, z, IRON); h.k.box(3.2, 0.05, 0.24, x + q, 3.23, z, V, { part: 'lamp' }); }
-      if (r % 2 === 0) h.light(x, 3, z, V, 22, 15);
+      if (r % 2 === 0) { h.light(x, 3, z, V, 22, 15); h.pool(x, z, V, 7); }
     }
   });
   // The still, and the table where it all becomes a case
@@ -152,8 +152,8 @@ function rows(h: Hall, more: (key: string, make: (k: Kit) => void) => Kit): void
   h.light(-17, 3, 13, '#ffe0a8', 13, 12);
   more('school', (k) => { k.finish = 'dull'; k.box(13.6, 0.18, 5.4, -17, 4.15, 10.6, '#7a3a34', { rx: -0.32 }); k.box(13.6, 0.18, 5.4, -17, 4.15, 15.5, '#8a4238', { rx: 0.32 }); for (const s of [-1, 1]) k.box(0.2, 1.75, 0.2, -17 + s * 6.4, 4.06, 13.04, WOOD); k.cyl(0.24, 0.32, 0.42, -17, 5.26, 13.04, '#c9a24a', { seg: 12 }); });
   more('lamps', (k) => { for (const [x, z] of [[-70, 28.4], [-52.8, 28.4], [-35.6, 28.4], [-27, 28.4]]) { k.cyl(0.055, 0.075, 3.7, x, 1.86, z, IRON, { seg: 8 }); k.box(0.46, 0.08, 0.46, x, 4.12, z, IRON); k.ball(0.2, x, 3.86, z, '#ffe2a0', 'lamp', 1.2); } });
-  for (const x of [-61, -36]) h.light(x, 4.4, 28.4, '#c98a5a', 9, 14);
-  for (const x of [-66, -44, -30]) h.light(x, 4.2, 8.4, '#ffb87a', 11, 14);
+  for (const x of [-61, -36]) { h.light(x, 4.4, 28.4, '#c98a5a', 9, 14); h.pool(x, 28.4, '#a86a3a', 8); }
+  for (const x of [-66, -44, -30]) { h.light(x, 4.2, 8.4, '#ffb87a', 11, 14); h.pool(x, 8.4, '#ffb87a', 8); }
   h.k.ring(0.5, 0.05, -31, 0.52, 28.3, '#8a3a3a'); h.k.box(0.9, 0.3, 0.5, -24.4, 0.16, 20.2, '#4a6a8a'); h.k.cyl(0.5, 0.42, 0.6, -57.5, 0.3, 18.6, '#8a8d92', { seg: 14 }); h.solid(1, 1, -57.5, 18.6, 0.6);
 }
 
@@ -206,18 +206,18 @@ function river(h: Hall, more: (key: string, make: (k: Kit) => void) => Kit): voi
   h.box(16, 0.16, 3.4, 1, 0.42, 42, '#5b4634'); for (const x of [-6, 1, 8]) for (const z of [40.7, 43.3]) h.k.cyl(0.14, 0.16, 1.1, x, 0.57, z, DARK, { seg: 8 });
   more('dock', (k) => { k.finish = 'dull'; k.box(24, 0.3, 5.4, 1, 0.68, 43.4, '#7a6248'); for (const x of [-10, -3, 5, 12]) { k.cyl(0.2, 0.22, 2.4, x, 1.2, 46.3, DARK, { seg: 10 }); k.ball(0.16, x, 2.5, 46.3, WARM, 'lamp'); } k.box(0.4, 4.6, 0.4, 11, 3.13, 43, '#b5722c'); k.box(5.6, 0.34, 0.34, 8.6, 5.6, 43, '#b5722c'); k.rod([6.4, 5.45, 43], [6.4, 2.4, 43], 0.025, '#1b1c20'); k.box(1.1, 1.1, 1.1, 6.4, 1.9, 43, '#7a5a3a'); });
   for (const [x, z, hex, s] of [[-22, 46, '#2f4a4a', 1], [22, 46.4, '#5a2f2a', -1], [52, 45.8, '#3a4a2f', 1]] as const) { h.k.box(8, 0.88, 2.4, x, 0.46, z, hex); for (const e of [-1, 1]) h.k.cyl(1.2, 1.2, 0.86, x + e * 4, 0.45, z, hex, { seg: 20 }); h.k.box(7.4, 0.06, 1.9, x, 0.94, z, '#8a6a44'); h.k.box(2.4, 1.5, 1.8, x - s * 1.8, 1.7, z, '#c9b48a'); h.k.box(2.7, 0.12, 2.1, x - s * 1.8, 2.51, z, hex); h.k.rod([x + s * 3.4, 0.9, z], [x + s * 3.4, 2.6, z], 0.03, DARK); h.k.ball(0.13, x + s * 3.4, 2.66, z, WARM, 'lamp'); h.k.box(1.1, 0.9, 1.1, x + s * 1, 1.42, z, '#7a5a3a'); h.light(x + s * 3.4, 2.4, z, WARM, 9, 11); }
-  h.light(1, 3.6, 38, '#9ad8e0', 13, 14); h.box(7, 0.9, 0.16, 1, 4.1, 38.6, '#16262a'); for (const s of [-3.2, 3.2]) h.box(0.16, 4.4, 0.16, 1 + s, 2.2, 38.76, DARK, true); h.text(['NO RIVER HERE'], 6.7, 0.74, 1, 4.1, 38.5, Math.PI, '#9ad8e0', '#12262a', 130);
+  h.light(1, 3.6, 38, '#9ad8e0', 13, 14); for (const x of [-30, -14, 1, 16, 34, 52]) h.pool(x, 37.6, '#5a98a4', 8); h.box(7, 0.9, 0.16, 1, 4.1, 38.6, '#16262a'); for (const s of [-3.2, 3.2]) h.box(0.16, 4.4, 0.16, 1 + s, 2.2, 38.76, DARK, true); h.text(['NO RIVER HERE'], 6.7, 0.74, 1, 4.1, 38.5, Math.PI, '#9ad8e0', '#12262a', 130);
   for (const [x, z] of [[-9, 37.6], [-10.3, 37.4], [11.4, 37.4]] as const) crate(h, x, z, 1.1); crate(h, -9.6, 37.5, 0.9, '#8a6a4a', 1.1, 0.4); barrel(h, 12.8, 37.6);
 }
 
-const APRON: Uniform = { jacket: '#5a4a7a', pants: '#3a3448' }, OIL: Uniform = { jacket: '#1f4a5a', pants: '#1b2a30', hat: '#16242a' }, RED: Uniform = { jacket: '#7a1428', pants: '#241018' };
+const APRON: Uniform = { jacket: '#5a4a7a', pants: '#3a3448', age: 0.95 }, OIL: Uniform = { jacket: '#1f4a5a', pants: '#1b2a30', hat: '#16242a', age: 0.8 }, RED: Uniform = { jacket: '#7a1428', pants: '#241018', suit: true, age: 0.7 };
 function people(h: Hall): void {
   h.person('ds_fennel', 'Mother Fennel', 'The Gardeners', 'ds_gardeners', 15.6, -27.4, 0, 53, 'idle', ['Talk to them quietly, dear. They hear everything.', 'I have never touched it. I have seen what it does to the bees.', 'Mind the white ones.'], APRON);
   h.person('ds_osk', 'Captain Osk', 'The Ferrymen', 'ds_ferry', 4.6, 36.2, Math.PI, 38, 'sway', ['High water at four. Low water at whenever I say.', 'There is no river. Mind you do not fall in it.', 'Knots. It is all knots.'], OIL);
-  h.person('ds_lark', 'Lark', 'The Whisperers', 'ds_whisper', 15.4, 22.6, Math.PI, 31, 'idle', ['Go on. I am only knitting.', 'Somebody said your name in a lift this morning.', 'A secret is just a thing with one ear too many.'], { jacket: '#6a6a4a', pants: '#3a3a2f' });
+  h.person('ds_lark', 'Lark', 'The Whisperers', 'ds_whisper', 15.4, 22.6, Math.PI, 31, 'idle', ['Go on. I am only knitting.', 'Somebody said your name in a lift this morning.', 'A secret is just a thing with one ear too many.'], { jacket: '#6a6a4a', pants: '#3a3a2f', coat: true, age: 1 });
   h.person('ds_countess', 'The Countess', 'The Velvet', 'ds_velvet', 45, 16, Math.PI, 47, 'idle', ['Darling. You came down all those stairs.', 'The house never loses. It occasionally lends.', 'Smile. You are standing in the good light.'], RED);
-  h.person('ds_tully', 'Tully Brass', 'The Night Market', 'ds_market', -16, -16.6, 0, 26, 'sway', ['Lost something? Give me a day.', 'It is not stolen. It is early.', 'Everything has been somebody\'s. That is what makes it a THING.'], { jacket: '#8a5a1f', pants: '#3a2c1c', hat: '#3a2c1c' });
-  h.person('ds_wick', 'Wick', 'A friend', 'ds_wick', -3.4, -43.4, 0.6, 50, 'idle', ['You came down. I said you would. I may have bet on it.', 'Mind the third step. It is not there.', 'Excuse me. Sorry. After you.'], { jacket: '#6b4a2c', pants: '#3a3026', hat: '#4a3524' });
+  h.person('ds_tully', 'Tully Brass', 'The Night Market', 'ds_market', -16, -16.6, 0, 26, 'sway', ['Lost something? Give me a day.', 'It is not stolen. It is early.', 'Everything has been somebody\'s. That is what makes it a THING.'], { jacket: '#8a5a1f', pants: '#3a2c1c', hat: '#3a2c1c', coat: true, age: 0.4 });
+  h.person('ds_wick', 'Wick', 'A friend', 'ds_wick', -3.4, -43.4, 0.6, 50, 'idle', ['You came down. I said you would. I may have bet on it.', 'Mind the third step. It is not there.', 'Excuse me. Sorry. After you.'], { jacket: '#6b4a2c', pants: '#3a3026', hat: '#4a3524', coat: true, age: 1 });
   h.person('ds_teacher', 'Miss Ode', 'The school', 'ds_teacher', -17, 15.8, Math.PI, 41, 'sway', ['Who can tell me where rain goes? Anybody? Look UP, Pim.', 'We are doing fractions. Everything down here is a fraction.'], { jacket: '#4a6a7a', pants: '#2c3a44' });
   h.person('ds_teller', 'The cashier', 'Clean money', 'ds_wash', 29.2, 28.8, -Math.PI / 2 + Math.PI, 20, 'idle', ['Notes face up, please.', 'We do not say washed. We say rested.'], { jacket: '#1c1c22', pants: '#17171c' });
   h.person('ds_dealer', 'Dealer', 'Twenty-one', 'ds_cards', 36, 20.6, Math.PI, 8, 'idle', ['Cards are coming.', 'The house stands on seventeen.'], { jacket: '#241018', pants: '#17171c' });

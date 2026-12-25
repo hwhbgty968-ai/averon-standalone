@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { kerb, type Pt } from '../systems/crime';
-import { BOXES, placeFor } from '../systems/saga';
+import { BOXES, LOCKUP, SHED, placeFor } from '../systems/saga';
 import { playAt } from '../systems/audio';
 import { Kit } from './boats';
 import type { Human, Uniform } from './humans';
@@ -17,6 +17,7 @@ interface Host {
   ground: (x: number, z: number) => number;
   lamp: (x: number, y: number, z: number, hex: string, power: number, range: number) => void;
   human: (idx: number, wear?: Uniform) => Human;
+  blocked: (x: number, z: number, r: number) => boolean;
 }
 interface Standing { h: Human; x: number; z: number; yaw: number; label: string; t: number; r: number }
 interface Prop { g: THREE.Group; x: number; z: number; label: string }
@@ -33,6 +34,7 @@ export class Folk {
   constructor(private host: Host) {
     for (const b of BOXES) this.box(b.x, b.z, b.yaw);
     this.plate();
+    this.shed();
   }
 
   // ---------------------------------------------------------------- People
@@ -40,6 +42,7 @@ export class Folk {
   put(id: string, o: { x: number; z: number; yaw?: number; idx: number; wear?: Uniform; label: string }): void {
     if (this.who.has(id)) return;
     const h = this.host.human(o.idx, o.wear);
+    for (let i = 1; i < 9 && this.host.blocked(o.x, o.z, 0.35); i++) o = { ...o, x: o.x + (i % 2 ? i : -i) * 0.6 }; // not inside a lamp post
     h.group.position.set(o.x, this.host.ground(o.x, o.z), o.z); h.group.rotation.y = o.yaw ?? 0;
     this.host.scene.add(h.group);
     this.who.set(id, { h, x: o.x, z: o.z, yaw: o.yaw ?? 0, label: o.label, t: o.idx, r: 3.4 });
@@ -89,7 +92,7 @@ export class Folk {
     k.box(1.06, 0.12, 1.06, 0, 0.06, 0, '#4a4d50'); k.box(1.1, 0.2, 1.1, 0, 2.36, 0, G); k.box(0.94, 0.12, 0.94, 0, 2.52, 0, D);
     for (const a of [-0.47, 0.47]) for (const b of [-0.47, 0.47]) k.box(0.1, 2.2, 0.1, a, 1.2, b, G);
     k.box(0.88, 0.6, 0.05, 0, 0.42, -0.47, G); for (const s of [-1, 1]) k.box(0.05, 0.6, 0.88, s * 0.47, 0.42, 0, G);
-    k.box(0.86, 1.5, 0.02, 0, 1.48, -0.47, '#8fb0a8', { part: 'glass' }); for (const s of [-1, 1]) k.box(0.02, 1.5, 0.86, s * 0.47, 1.48, 0, '#8fb0a8', { part: 'glass' });
+   
     for (const q of [1.0, 1.5, 1.96]) { k.box(0.88, 0.04, 0.05, 0, q, -0.47, D); for (const s of [-1, 1]) k.box(0.05, 0.04, 0.88, s * 0.47, q, 0, D); }
     k.box(0.4, 0.56, 0.16, 0, 1.42, -0.36, '#1b1d20'); k.box(0.07, 0.32, 0.07, -0.14, 1.46, -0.245, '#0f1012'); k.cyl(0.08, 0.08, 0.03, 0.07, 1.46, -0.265, '#c9c3b2', { rx: Math.PI / 2, seg: 14 }); k.box(0.24, 0.03, 0.12, 0.05, 1.17, -0.27, '#8a8d92');
     const g = k.build(true), glow = new THREE.MeshStandardMaterial({ color: '#f4e8c4', emissive: '#ffdf9a', emissiveIntensity: 0.25 });
@@ -116,6 +119,23 @@ export class Folk {
     k.box(0.12, 0.12, 0.34, x, y + 3.02, z + 0.42, '#23252b', { air: true }); k.ball(0.11, x, y + 2.98, z + 0.62, '#ffe6b0', 'lamp');
     const grp = k.build(true); this.host.scene.add(grp);
     this.host.lamp(x, y + 2.9, z + 1.2, '#ffe0a8', 12, 9);
+  }
+
+  /** Brick, a tin roof, a shutter that has never gone all the way up, and somewhere to sit. */
+  private shed(): void {
+    const x = SHED.x, z = LOCKUP.z1 + 0.35;
+    this.host.clear(x, z, 4.2);
+    const y = this.host.ground(x, z + 1.6), k = new Kit(this.host.solids), B = '#7a4c3c';
+    k.finish = 'dull';
+    k.box(5.4, 3, 0.2, x, y + 1.5, z - 0.95, B); for (const s of [-1, 1]) k.box(0.2, 3, 2, x + s * 2.6, y + 1.5, z, B); k.box(5.4, 0.62, 0.2, x, y + 2.69, z + 0.95, B); for (const s of [-1, 1]) k.box(0.7, 2.4, 0.2, x + s * 2.15, y + 1.2, z + 0.95, B);
+    k.box(5.8, 0.12, 2.5, x, y + 3.08, z + 0.05, '#4f5357'); for (let i = 0; i < 12; i++) k.box(0.05, 0.05, 2.5, x - 2.6 + i * 0.47, y + 3.16, z + 0.05, '#5c6166', { air: true });
+    for (let i = 0; i < 7; i++) k.box(3.6, 0.12, 0.05, x, y + 2.32 - i * 0.125, z + 0.9, i % 2 ? '#5d6b66' : '#54615c', { air: true }); k.box(3.62, 0.08, 0.09, x, y + 1.5, z + 0.9, '#3f4a46', { air: true });
+    k.box(4.9, 0.04, 1.7, x, y + 0.03, z, '#4a4642'); k.box(1.5, 0.05, 0.4, x - 1.4, y + 1.5, z - 0.64, '#6a4a30', { air: true }); for (let i = 0; i < 4; i++) k.cyl(0.07, 0.07, 0.2, x - 1.95 + i * 0.34, y + 1.625, z - 0.64, ['#b8463a', '#c9b98a', '#4a6a7a', '#c9b98a'][i], { seg: 10 });
+    for (const [dx, dz, s, c] of [[-1.7, -0.3, 0.6, '#7a5a3a'], [-0.9, -0.45, 0.5, '#6a4a30'], [1.7, -0.35, 0.62, '#7a5a3a']] as const) k.box(s, s, s, x + dx, y + 0.05 + s / 2, z + dz, c); k.box(0.46, 0.4, 0.46, x + 1.7, y + 0.87, z - 0.35, '#8a6a44', { ry: 0.4 });
+    k.box(0.5, 0.42, 0.5, x - 1.5, y + 0.21, z + 1.5, '#7a5a3a', { ry: 0.2 }); k.box(0.24, 0.26, 0.2, x + 0.1, y + 0.18, z - 0.5, '#8a8d92'); // a crate to sit on, and a paraffin stove
+    k.box(0.2, 0.1, 0.26, x, y + 2.82, z + 1.12, '#23252b', { air: true }); k.ball(0.09, x, y + 2.74, z + 1.14, '#ffd9a0', 'lamp');
+    this.host.scene.add(k.build(true));
+    this.host.lamp(x, y + 2.6, z + 1.7, '#ffcf8a', 11, 9);
   }
 
   // ---------------------------------------------------------------- What you can do here

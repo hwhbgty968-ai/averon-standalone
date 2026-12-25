@@ -92,17 +92,20 @@ export function placeFor(kinds: ArchId[], from: Pt, n: number, min = 120): Cell 
   return l[n % Math.max(1, Math.min(l.length, 9))];
 }
 export const LOCKUP: Cell = placeFor(['warehouses', 'containers', 'factory', 'power'], FROM, 0, 160);
+/** A low brick lock-up at the side of it, with the shutter half up. */
+export const SHED: Pt = { x: LOCKUP.cx + 3, z: LOCKUP.z1 + 2.7 };
 /** Where they wait for you, before each piece of work. */
 export function meeting(id: ThreadId, t: Thread): Pt & { name: string } {
   const n = t.step + t.errands;
-  if (id === 'wick') { const c = t.step === 5 ? LOCKUP : placeFor(['lake', 'forest', 'church', 'market', 'station'], FROM, n, 100); return { x: c.cx + 9, z: kerb(c).z - 1.6, name: c.name }; }
+  if (id === 'wick') { const c = t.step === 5 ? LOCKUP : placeFor(['lake', 'forest', 'church', 'market', 'station'], FROM, n, 100); return t.step === 5 ? { ...SHED, name: 'The lock-up' } : { x: c.cx + 9, z: kerb(c).z - 3.5, name: c.name }; }
   const c = placeFor(['library', 'opera', 'museum', 'clock', 'station', 'observatory'], { x: 0, z: -300 }, n + 1, 60);
-  return { x: c.cx - 11, z: kerb(c).z - 1.6, name: c.name };
+  return { x: c.cx - 11, z: kerb(c).z - 3.5, name: c.name };
 }
 /** Telephone boxes nobody has connected to anything. */
 export const BOXES: (Pt & { yaw: number })[] = [
-  { x: -34, z: -9.2, yaw: Math.PI / 2 }, { x: 112, z: -9, yaw: Math.PI }, { x: -118, z: 24.4, yaw: 0 },
-  (() => { const c = placeFor(['opera'], { x: -93, z: -368 }, 0, 0); return { x: c.cx + 24, z: kerb(c).z - 1.8, yaw: 0 }; })(),
+  { x: -34, z: -12.9, yaw: 0 }, { x: -118, z: 24.4, yaw: 0 },
+  (() => { const c = placeFor(['station'], { x: 112, z: -9 }, 0, 0); return { x: c.cx - 22, z: c.z1 + 1.6, yaw: 0 }; })(),
+  (() => { const c = placeFor(['opera'], { x: -93, z: -368 }, 0, 0); return { x: c.cx + 24, z: c.z1 + 1.6, yaw: 0 }; })(),
 ];
 export const nearBox = (x: number, z: number, r: number): (Pt & { yaw: number }) | null => BOXES.find((b) => Math.hypot(b.x - x, b.z - z) < r) ?? null;
 
