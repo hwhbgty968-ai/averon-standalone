@@ -88,7 +88,9 @@ export class SagaUI {
     f.drop(id); f.put(id, { x: at.x, z: at.z, idx: LOOK[id].idx, wear: LOOK[id].wear, label: `Talk to ${LOOK[id].name}` });
     this.where.set(id, at); if (!this.leaving.includes(id)) this.leaving.push(id);
   }
-  private beside(id: ThreadId = 'thorne'): Pt { const p = this.world.playerAt(); if (id === 'wick' && Math.hypot(p.x - SHED.x, p.z - SHED.z) < 12) return { x: SHED.x + 0.9, z: SHED.z - 0.6 }; const a = Math.random() * 6; for (let i = 0; i < 12; i++) { const q = { x: p.x + Math.cos(a + i * 0.6) * 2.4, z: p.z + Math.sin(a + i * 0.6) * 2.4 }; if (!this.cr.host.blocked(q.x, q.z, 0.45)) return q; } return { x: p.x, z: p.z + 2 }; }
+  private beside(id: ThreadId = 'thorne'): Pt { const p = this.world.playerAt(); if (id === 'wick' && Math.hypot(p.x - SHED.x, p.z - SHED.z) < 12) return { x: SHED.x + 0.9, z: SHED.z - 0.6 }; let best: Pt = { x: p.x, z: p.z + 2 }, high = -9; // on the pavement if there is any within a few steps
+    for (const r of [2.2, 3, 3.9]) for (let i = 0; i < 12; i++) { const x = p.x + Math.cos(i * 0.524 + 0.3) * r, z = p.z + Math.sin(i * 0.524 + 0.3) * r, y = this.world.floorAt(x, z); if (y < 1.2 && y > high + 0.04 && !this.cr.host.blocked(x, z, 0.45)) { best = { x, z }; high = y; } }
+    return best; }
 
   interact(kind: string, target: string): boolean {
     if (kind !== 'saga') return false;

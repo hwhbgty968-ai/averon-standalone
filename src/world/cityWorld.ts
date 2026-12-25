@@ -3967,6 +3967,8 @@ export class CityWorld {
   /** Stays close for a moment after the words stop. */
   public linger = 0;
   /** Turn to somebody, and let the camera come round so that you can both be seen over the words. */
+  /** How high the ground is here, for telling the pavement from the road. */
+  public floorAt(x: number, z: number): number { return this.solids.floorAt(x, z, 0.6) ?? 0; }
   public faceTo(x: number, z: number): void { const p = this.isDriving ? this.heroCarPos : this.playerPos; if (Math.hypot(x - p.x, z - p.z) > 0.2) this.facing = { x, z, side: Math.sin(this.camYaw - Math.atan2(x - p.x, z - p.z)) > 0 ? 1 : -1 }; }
   public faceNpc(id: string): void { const it = this.interiorId ? this.getInterior(this.interiorId) : null, n = it?.npcs.find((q) => q.id === id); if (n) { const v = n.person.group.getWorldPosition(new THREE.Vector3()); this.faceTo(v.x, v.z); } }
   /** Somebody at this spot in the room we are in. */
