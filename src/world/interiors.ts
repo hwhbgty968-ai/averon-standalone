@@ -1096,7 +1096,8 @@ export function buildInterior(
     cyl(0.1, 0.1, 0.05, new THREE.MeshBasicMaterial({ color: '#fff3d6' }), 0, 2.63, 0.65, 12);
     light(0, 2.45, 0.65, '#ffe6bd', 13, 6);
     light(-2.4, 3.6, -2.2, '#7fa2c4', 4, 7);
-    const det = mk(62, { jacket: '#3a3f4a', pants: '#23262d' });
+    const det = mk(62, { jacket: '#5a4c3c', pants: '#2b2723', suit: true });
+    det.group.name = 'asks';
     det.group.position.set(0, -0.4, 1.95);
     det.group.rotation.y = Math.PI;
     sit(det);

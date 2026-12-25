@@ -933,13 +933,13 @@ export function personReady(idx: number, uniform?: Uniform, lod = 2): boolean {
   const id = idx % 60, key = `${id}|${uniform ? JSON.stringify(uniform) : ''}|${lod}`;
   if (cache.has(key)) return true;
   if (!later.some((j) => j.key === key)) later.push({ key, work: (function* (): Generator<void, THREE.BufferGeometry> {
-    const look = lookOf(id, false, uniform), shape = shapes.get(`${id}`) ?? crowdShape(id, look);
+    const look = lookOf(id, false, uniform), shape = shapes.get(whoOf(id, false, uniform)) ?? crowdShape(id, look, uniform);
     yield;
     return yield* tailor(look, lod, shape);
   })() });
   return false;
 }
-function crowdShape(id: number, look: Look): Shape { const s = shapeOf(look.mix, 0.3 + hash(id + 61) * 1.1); shapes.set(`${id}`, s); return s; }
+function crowdShape(id: number, look: Look, uniform?: Uniform): Shape { const s = shapeOf(look.mix, 0.3 + hash(id + 61) * 1.1); shapes.set(whoOf(id, false, uniform), s); return s; }
 
 /** Three levels of detail that share one skeleton. */
 class Figure extends THREE.LOD {

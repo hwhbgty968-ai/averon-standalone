@@ -51,7 +51,7 @@ export class Hunters {
   start(): void {
     if (this.on) return;
     this.clear();
-    this.on = true; this.wave = 0; this.cold = 0; this.breath = 0.1;
+    this.on = true; this.wave = 0; this.cold = 0; this.breath = 7; this.onWave(1); // time to look round, and run
     const p = this.host.player(); this.last = { x: p.x, z: p.z };
   }
   stop(): void { this.on = false; this.clear(); }
@@ -123,8 +123,10 @@ export class Hunters {
     if (this.cold >= COLD) { this.on = false; this.onOver('lost'); this.leave(); return; }
     const up = [...this.mine].filter((f) => f.mood === 'fight' || (f.mood === 'down' && !f.dead && f.t < 0.5)).length;
     if (this.breath > 0) {
-      if ((this.breath -= dt) > 0 || p.indoors !== 'none') { this.breath = Math.max(this.breath, 0.1); return; }
-      this.breath = 0; this.wave++; this.due = Math.min(3, this.wave); this.onWave(this.wave);
+      this.breath -= dt;
+      if (p.indoors !== 'none') this.breath = Math.max(this.breath, 0.5); // they wait for you to come out
+      if (this.breath > 0) return;
+      this.breath = 0; this.wave++; this.due = Math.min(3, this.wave); if (this.wave > 1) this.onWave(this.wave);
     }
     if (this.due > 0 && p.indoors === 'none') {
       const at = this.host.crime.hiddenSpot(this.seen ? p : this.last, 96);

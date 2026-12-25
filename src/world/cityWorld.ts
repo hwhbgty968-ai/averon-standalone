@@ -3324,6 +3324,7 @@ export class CityWorld {
         this.activateInterior(key, kind === 'debate' ? new THREE.Vector3(d.origin.x, 0.4, d.origin.z + 4.15) : new THREE.Vector3(d.origin.x + (kind === 'court' ? -2.9 : 0), kind === 'court' ? 0.02 : -0.4, d.origin.z + (kind === 'court' ? -0.15 : -0.62)));
         this.interiorVenueId = key;
         this.playerYaw = kind === 'debate' ? Math.PI : 0;
+        const asks = d.group.getObjectByName('asks'); if (asks) redress(asks, 62, false, title === 'SOMEWHERE ELSE' ? { jacket: '#4a4e55', pants: '#2f3237', suit: true } : { jacket: '#5a4c3c', pants: '#2b2723', suit: true });
         this.stageDef = d;
         this.stage = { pos: new THREE.Vector3(), look: new THREE.Vector3(), seated: kind === 'interview' || kind === 'boardroom', kind, o: d.origin.clone(), t: 0 };
         this.stageShot('wide', true);
@@ -3367,7 +3368,7 @@ export class CityWorld {
     const d = this.stageDef;
     if (this.boxed) { letGo(this.boxed.h); this.boxed.h.group.removeFromParent(); this.boxed = null; }
     if (!who || !d) return;
-    const suit = who.kind === 'officer' ? { jacket: '#1b2a4a', pants: '#151c2c', stripe: '#c8d2e0' } : who.kind === 'detective' ? { jacket: '#3a3f4a', pants: '#23262d' } : { jacket: ['#2b3140', '#3d2f2a', '#26352f', '#40404a'][who.seed % 4], pants: '#22242b', suit: true };
+    const suit = who.kind === 'officer' ? { jacket: '#1b2a4a', pants: '#151c2c', stripe: '#c8d2e0' } : who.kind === 'detective' ? { jacket: '#5a4c3c', pants: '#2b2723', suit: true } : { jacket: ['#2b3140', '#3d2f2a', '#26352f', '#40404a'][who.seed % 4], pants: '#22242b', suit: true };
     const h = who.kind === 'eye' ? this.createPedestrian(who.seed % 60) : buildHuman(who.seed % 60, false, suit);
     h.group.position.set(-5.6, 0.2, 4.75);
     h.group.rotation.y = Math.PI - 0.5;

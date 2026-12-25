@@ -184,7 +184,7 @@ const THUG_DRY = ['Nothing personal. It is by the hour.', 'You could always just
 const THUG_SHY = ['We could talk about this? No? All right.', 'Please do not hit my nose. I have a thing on Saturday.', 'I only came to make up the numbers.'];
 const BOLT = ['No. No, thank you. I resign.', 'They do not pay me enough for this!', 'Tell them I died. Tell them it was brave.', 'I have a bus!'];
 const COP: Uniform = { jacket: '#1b2a4a', pants: '#151c2c', hat: '#111827', stripe: '#c8d2e0' };
-const SUIT: Uniform = { jacket: '#17181c', pants: '#121317' };
+const SUIT: Uniform = { jacket: '#17181c', pants: '#121317', suit: true };
 const AGENT_SAYS = ['Stay where you are.', 'There is no one to call.', 'You are not under arrest. It is worse than that.', 'Hands. Slowly.', 'We only want a conversation.'];
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 const HIP = new THREE.Vector3();
@@ -1053,7 +1053,7 @@ export class CrimeWorld {
     if (f.row && f.mood === 'cross' && !f.blow) rant(f.h, f.t, f.row.phone > 0, d < 7);
     if (f.hurt) reel(f.h, f.hurt.move, f.hurt.t / 0.5, f.hurt.side);
     if (f.mood === 'held') { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = 0.55; }
-    if ((f.role === 'cop' || f.role === 'agent') && f.grab > 0.05) { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = -1.35; }
+    if ((f.role === 'cop' || f.role === 'agent') && f.grab > 0.05) for (const [a, s] of [[f.h.leftArm, 1], [f.h.rightArm, -1]] as const) { a.rotation.set(-1.3, 0, s * 0.12); const l = a.userData.lower as THREE.Object3D | undefined; if (l) l.rotation.x = -0.3; } // both hands on your sleeves
   }
 
   /** Somebody with something to say to you: they come over, they say it, and then it depends who they are. */
