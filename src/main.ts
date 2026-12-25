@@ -10,7 +10,7 @@ import { settleSave } from './systems/cloudSave';
 import { CityWorld } from './world/cityWorld';
 import { AppUI } from './ui/appUI';
 import { type CrimeKind } from './systems/crime';
-import { isSerious, placeCrime, recordCrime, type Charge } from './systems/justice';
+import { isSerious, placeCrime, placeFight, recordCrime, type Charge } from './systems/justice';
 import { JusticeFlow } from './ui/justiceFlow';
 import { Shell } from './ui/shell';
 import { CivicUI } from './ui/civicUI';
@@ -120,15 +120,18 @@ crime.onCrime = (r) => {
   if (!c || (!r.cop && !r.witnesses && !r.gun)) return; // nobody knows it was you
   // A mask hides who it was, though not from an officer who catches you. Gloves leave nothing on the door handle
   recordCrime(store.crime.case, c, { witnesses: store.wearing('mask') ? Math.floor(r.witnesses * 0.3) : r.witnesses, cop: r.cop, gun: r.gun, quiet: store.hushed(world.guns.gun?.id), car: r.car && !store.wearing('gloves'), phone: false });
+  placeFight(store.crime.case, c, r.fight);
   const at = world.playerAt(), cell = world.getBlockAt(at.x, at.z);
   placeCrime(store.crime.case, c, { place: cell ? DISTRICT_NAME[cell.district] : at.z < LAND_Z ? 'the county road' : 'the seafront', hour: store.clockTime, wet: world.rain > 0.3 }, r.witnesses ? world.bystanders(32).slice(0, 3) : []);
 };
+crime.onNabbed = (a) => store.nabbed(a);
 let topStars = 0;
 crime.onToast = (t, m, k) => store.toast(t, m, k);
 crime.onBusted = (stars) => {
   if (store.life.jailSec && store.life.jailSec > 0) return;
   heist.caught();
   topStars = 0;
+  if (store.crime.case.fight) store.crime.case.fight.left = crime.calm ? 'stayed' : stars >= 2 ? 'ran' : undefined; // asked about in court
   // What you are arrested for is settled now, not when you reach the car
   const file = structuredClone(store.crime.case), grave = isSerious(file) || !!store.law.bail || store.law.fugitive;
   world.cuff(() => {

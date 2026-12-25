@@ -10,6 +10,7 @@ import {
 import { ShotFx, aimPose, buildGun, gunArm, letGo } from './gunplay';
 import { falloff } from '../systems/inventory';
 import type { CarRig } from './carFx';
+import { fair, harder, newFight, type Cause, type Fight, type First, type Force } from '../systems/defence';
 import { being, rings, stepsIn, swings, type Being } from '../systems/people';
 import { Blood, COMBO, FORCE, IMPACT, MOVE_SEC, fall, guard, reel, strike, unwind, type Move, choose, getUp, restAt, restPose, upFrom, limp, type Lying } from './fight';
 import { spotHit, type Blow, type Bodies, type Doll, type Part } from './ragdoll';
@@ -49,6 +50,8 @@ export interface CrimeHost {
   whoNear: (x: number, z: number, r: number) => { who: number; d: number } | null;
   /** The same as takePerson, but only for people minding their own business. */
   takePasser: (x: number, z: number, r: number) => { x: number; z: number; ry: number; idx: number; who: number } | null;
+  /** Which people are standing about within r metres. */
+  faces?: (r: number) => number[];
   /** Somebody takes it out on your car. */
   kickCar: (x: number, z: number) => void;
   witnesses: (x: number, z: number, r: number) => number;
@@ -68,10 +71,10 @@ export interface CrimeHost {
   say: (who: string, text: string) => void;
   shake: (k: number) => void;
 }
-export interface CrimeReport { kind: CrimeKind; witnesses: number; cop: boolean; gun: boolean; car: boolean }
+export interface CrimeReport { kind: CrimeKind; witnesses: number; cop: boolean; gun: boolean; car: boolean; fight?: Fight }
 
 type Role = 'civ' | 'thug' | 'cop' | 'hostage' | 'crew' | 'ally';
-type Mood = 'slap' | 'lead' | 'flee' | 'fight' | 'down' | 'follow' | 'idle' | 'gone' | 'held' | 'talk' | 'stroll' | 'cross' | 'home';
+type Mood = 'slap' | 'lead' | 'flee' | 'fight' | 'down' | 'follow' | 'idle' | 'gone' | 'held' | 'talk' | 'stroll' | 'cross' | 'home' | 'tell' | 'duty';
 
 export interface Fighter {
   h: Human;
@@ -128,6 +131,16 @@ export interface Fighter {
   idx?: number;
   /** Who they are, once it matters. */
   b?: Being;
+  /** What a court would make of the two of you, and where it began. */
+  bout?: Fight;
+  began?: { x: number; z: number; t: number; back: boolean };
+  why?: Cause;
+  /** Somebody has already rung the police about them; and now the police are here. */
+  told?: boolean; sought?: boolean;
+  /** Ringing the police: about whom, and how much longer it takes. */
+  tell?: { about: Fighter; t: number } | null;
+  /** Walking where they have been told to. */
+  steer?: { x: number; z: number; speed: number } | null;
   /** Why they are coming over, and what happens when they are done with you. */
   row?: { why: 'crash' | 'grudge' | 'bump'; cost: number; shout: number; kicks: number; phone: number; x: number; z: number; done: () => void };
 }
@@ -146,6 +159,9 @@ interface CopCar {
   rethink: number;
   wander: Pt | null;
 }
+
+/** The police have come for somebody who is not you. */
+interface Hunt { list: Fighter[]; by: string; saw: number; car: CopCar | null; men: Fighter[]; got: Fighter | null; st: 'wait' | 'drive' | 'foot' | 'cuff' | 'walk' | 'leave'; t: number; n: number }
 
 interface Step {
   kind: 'goto' | 'drive' | 'steal' | 'fight' | 'free' | 'lose';
@@ -249,6 +265,8 @@ export class CrimeWorld {
   }
 
   onCrime: (r: CrimeReport) => void = () => {};
+  /** Somebody who attacked you is in the back of a police car. */
+  onNabbed: (who: { name: string; seed?: number; gang: boolean; hurt: number; saw: number; by: string }) => void = () => {};
   /** Knocked down by police while wanted: that is an arrest, not a hospital visit. */
   readonly fx: ShotFx;
   private shotCd = 0;
@@ -310,11 +328,12 @@ export class CrimeWorld {
     if (!best) return;
     const yaw = Math.atan2(d.x, d.z);
     const part = spotHit(by_, off, Math.cos(yaw - best.yaw) > 0), limb = part !== 'head' && part !== 'body', mortal = best.role !== 'cop';
+    this.struck(best, 'gun', dmg);
     this.hit(best, dmg * falloff(bt - minT, range) * (part === 'head' ? 1.9 : limb ? 0.72 : 1), yaw, 2.4, null, 'shot', part, mortal, Math.min(2.4, dmg / 26)); // aim high
     if (best.hp > 0) return;
     if (best.role === 'cop') this.commit('shot_officer', true); // vest takes it: they are hurt, not dead
     else {
-      this.commit(best.role === 'civ' ? 'murder' : 'gang_kill', false, this.host.quiet() ? 20 : 60);
+      this.commit(best.role === 'civ' ? 'murder' : 'gang_kill', false, this.host.quiet() ? 20 : 60, best);
     }
   }
 
@@ -332,6 +351,7 @@ export class CrimeWorld {
     for (const f of this.fighters) if (f.role === 'thug' && f.mood === 'idle' && Math.hypot(f.x - p.x, f.z - p.z) < r) { f.mood = 'fight'; f.t = 0; }
     if (this.shotCd > 0) return;
     this.shotCd = 4;
+    if (this.fighters.some((f) => f.mood === 'fight' && f.bout?.theirs === 'gun' && f.bout.first === 'them' && fair(f.bout) && f.bout.saw > 0)) return; // they are ringing about the other lot
     this.commit('gunfire', false, r);
   }
 
@@ -345,6 +365,7 @@ export class CrimeWorld {
     this.fx.shot(from, to, !hit);
     f.swing = 0.25;
     playSfx('shot');
+    if (f.role !== 'cop') this.swung(f, hit ? (p.driving ? dmg * 0.4 : dmg) : 0, 'gun');
     if (hit) {
       const part: Part = Math.random() < 0.62 ? 'body' : (['leftArm', 'rightArm', 'leftLeg', 'rightLeg', 'head'] as const)[Math.floor(Math.random() * 5)];
       this.host.felt?.({ by: 'shot', part, yaw: f.yaw, force: 1, dead: false, facing: p.yaw });
@@ -374,18 +395,22 @@ export class CrimeWorld {
 
   // ---------- Heat ----------
   /** A crime only matters if somebody saw it. Witnesses need a few seconds to call it in; officers do not. */
-  commit(kind: CrimeKind, instant = false, radius = 32): void {
+  commit(kind: CrimeKind, instant = false, radius = 32, foe?: Fighter): void {
     this.noteRide();
     const p = this.host.player();
     const copNear = this.fighters.some((f) => f.role === 'cop' && f.mood !== 'down' && Math.hypot(f.x - p.x, f.z - p.z) < 40) || this.onDuty.near(p.x, p.z, 45);
     const seers = this.host.witnesses(p.x, p.z, radius) + this.fighters.filter((f) => f.role === 'civ' && f.mood !== 'down' && Math.hypot(f.x - p.x, f.z - p.z) < radius).length;
-    this.onCrime({ kind, witnesses: seers, cop: copNear, gun: kind === 'murder' || kind === 'gang_kill' || kind === 'shot_officer', car: kind === 'theft' || kind === 'carjack' });
+    const b = foe && foe.role !== 'cop' ? foe.bout : undefined, just = !!b && fair(b), known = !!b && (b.saw > 0 || b.cop);
+    if (just && known) this.accuse(foe!);
+    if (just && known && kind !== 'murder' && kind !== 'gang_kill') return; // everybody here saw who started it
+    this.onCrime({ kind, witnesses: seers, cop: copNear, gun: kind === 'murder' || kind === 'gang_kill' || kind === 'shot_officer', car: kind === 'theft' || kind === 'carjack', fight: b });
+    if (just && known) { this.onToast('They saw it all', 'Somebody has died, so there will be questions. But people here saw who started it.', 'info'); return; }
     if (kind === 'carjack') this.trail.tell(this.trail.ride, 24); // the driver finds a phone
     else if (kind === 'theft' && seers > 0) this.trail.tell(this.trail.ride, 15);
     if ((kind === 'theft' || kind === 'carjack') && this.trail.clean) return; // the search does not know about this one yet
     if (instant || copNear || this.wanted.stars > 0) this.report(kind);
     else if (seers > 0) {
-      if (!this.reports.length) this.onToast('Witness', 'Someone saw that and is calling the police. Get out of here.', 'warning');
+      if (!this.reports.length) this.onToast('Witness', just ? 'Someone saw you hit them, but not who started it. They are calling the police.' : 'Someone saw that and is calling the police. Get out of here.', 'warning');
       this.reports.push({ t: 4.5, kind });
     }
     if (p.indoors === 'none') this.host.panic(p.x, p.z, 34);
@@ -420,6 +445,8 @@ export class CrimeWorld {
     this.wanted.clear();
     this.trail.clear();
     this.reports = [];
+    this.tips = [];
+    this.callOff(false);
     this.boxed = 0;
     this.tracked = 0;
     this.seen = false;
@@ -450,7 +477,7 @@ export class CrimeWorld {
       this.host.scene.add(h.group);
       f = { h, role, mood, x, z, yaw: 0, hp, t: 0, swing: 0, stagger: 0, atk: 0, phase: Math.random() * 6, vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, gun: null, loot: 0, blow: null, hurt: null, full: hp, up: 0, cover: 0 };
     }
-    Object.assign(f, { mood, x, z, one: !!wear, hp, t: 0, swing: 0, stagger: 0, atk: 0.8 + Math.random(), vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, loot: 0, blow: null, hurt: null, full: hp, up: 0, cover: 0, wild: undefined, name: undefined, idx, b: undefined, row: undefined, doll: null, lying: null, lame: 0, bleed: 0, soon: undefined });
+    Object.assign(f, { mood, x, z, one: !!wear, hp, t: 0, swing: 0, stagger: 0, atk: 0.8 + Math.random(), vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, loot: 0, blow: null, hurt: null, full: hp, up: 0, cover: 0, wild: undefined, name: undefined, idx, b: undefined, row: undefined, doll: null, lying: null, lame: 0, bleed: 0, soon: undefined, bout: undefined, began: undefined, why: undefined, told: false, sought: false, tell: null, steer: null });
     this.host.bodies.release(f.h);
     if (role === 'thug') { const t = being(400000 + Math.floor(Math.random() * 5000)).t; f.nerve = t.nerve; f.temper = t.temper; f.said = false; }
     Blood.clean(f.h);
@@ -530,8 +557,8 @@ export class CrimeWorld {
   settle(f: Fighter, how: 'bye' | 'fight' | 'leave' | 'police' | 'square' | 'slap'): void {
     if (f.mood === 'down' || f.mood === 'gone') return;
     f.t = 0;
-    if (how === 'slap') { f.mood = 'slap'; f.blow = null; return; }
-    if (how === 'fight') { f.mood = 'fight'; f.wild = true; f.atk = 0.5; this.host.say(f.name ?? 'Stranger', MAD[Math.floor(Math.random() * MAD.length)]); return; }
+    if (how === 'slap') { f.why = 'words'; f.mood = 'slap'; f.blow = null; return; }
+    if (how === 'fight') { f.why = f.row ? (f.row.why === 'grudge' ? undefined : f.row.why) : 'words'; f.mood = 'fight'; f.wild = true; f.atk = 0.5; this.host.say(f.name ?? 'Stranger', MAD[Math.floor(Math.random() * MAD.length)]); return; }
     if (how === 'police') { f.mood = 'cross'; f.row ??= { why: 'grudge', cost: 0, shout: 9, kicks: 0, phone: 0, x: f.x, z: f.z, done: () => {} }; f.row.phone = 5; return; }
     if (how === 'bye' && f.mood === 'cross') return; // walking off does not make them less cross
     f.mood = f.row?.why === 'crash' ? 'home' : how === 'leave' ? 'flee' : 'stroll';
@@ -602,7 +629,7 @@ export class CrimeWorld {
 
   /** Anyone in reach, turning a bystander into someone who can react. */
   private reach(r: number, yaw?: number): Fighter | null {
-    const f = this.closest(r, (q) => q.mood !== 'down' && q.role !== 'hostage' && q.role !== 'crew' && q.role !== 'ally', yaw);
+    const f = this.closest(r, (q) => q.mood !== 'down' && q.mood !== 'held' && q.role !== 'hostage' && q.role !== 'crew' && q.role !== 'ally', yaw);
     if (f) return f;
     const p = this.host.player();
     const t = this.host.takePerson(p.x, p.z, r);
@@ -655,10 +682,11 @@ export class CrimeWorld {
       playSfx('step'); this.host.shake(0.008);
       return;
     }
+    this.struck(f, 'fists', q.dmg);
     this.hit(f, q.dmg * punchMult(this.strength), yaw, q.push, m.move);
     this.host.shake(0.012 + q.dmg * 0.0022);
     if (f.role === 'cop') this.commit('hit_officer', true);
-    else if (f.role === 'civ' && !caught) { this.commit(f.hp <= 0 ? 'knockout' : 'assault'); this.standUp(f); }
+    else if (f.role === 'civ' && !caught) { this.commit(f.hp <= 0 ? 'knockout' : 'assault', false, 32, f); if (!f.bout || !fair(f.bout)) this.standUp(f); }
   }
   /** Your body while all this is going on. Returns false when there is nothing to show. */
   pose(h: Human, t: number): boolean {
@@ -679,7 +707,7 @@ export class CrimeWorld {
     const t = this.host.takePerson(p.x, p.z, 11);
     if (!t) return;
     const n = this.known(this.spawn('civ', t.x, t.z, 'fight', t.wear ? 60 : 44, t.idx, t.wear), t.who);
-    n.yaw = t.ry; n.atk = 1.2;
+    n.yaw = t.ry; n.atk = 1.2; n.why = 'stop'; this.open(n, 'you');
     this.host.say('Bystander', BRAVE[Math.floor(Math.random() * BRAVE.length)]);
     void victim;
   }
@@ -694,6 +722,7 @@ export class CrimeWorld {
   private sink(f: Fighter, blow: Blow, was: Move | 'shot' | 'car', vx = 0, vz = 0): void {
     f.mood = 'down'; f.t = 0; f.up = 0; f.blow = f.hurt = null; f.lying = null; f.grab = 0;
     f.dead = blow.dead;
+    if (f.bout && f.bout.end !== 'dead') f.bout.end = blow.dead ? 'dead' : f.hp <= 0 ? 'out' : f.bout.end;
     const pace = Math.hypot(f.vx, f.vz) > 0.1 ? 1 : 0;
     f.doll = this.host.bodies.drop(f.h, blow, vx + f.vx * 0.3 * pace, 0, vz + f.vz * 0.3 * pace);
     f.vx *= f.doll ? 0 : 0.35; f.vz *= f.doll ? 0 : 0.35;
@@ -754,6 +783,7 @@ export class CrimeWorld {
     f.yaw = Math.atan2(p.x - f.x, p.z - f.z);
     f.t = 0;
     if (f.b) this.onUpset(f.b, -50);
+    f.why = 'rob'; if (f.bout) { f.bout.first = 'you'; f.bout.cause = 'rob'; } else this.open(f, 'you');
     const r = f.b ? (f.wild ? 0.95 : f.b.t.nerve > 58 ? 0.7 : 0.2) : Math.random();
     if (r < 0.55) {
       this.onLoot(20 + Math.floor(Math.random() * 160), 'Wallet');
@@ -765,7 +795,7 @@ export class CrimeWorld {
       f.mood = 'fight';
       this.onToast('Wrong target', 'This one fights back.', 'warning');
     }
-    this.commit('mugging');
+    this.commit('mugging', false, 32, f);
     return true;
   }
 
@@ -777,7 +807,7 @@ export class CrimeWorld {
   /** A driver pulled out of their car: most run, some want it back. */
   ejectDriver(x: number, z: number, away?: number): void {
     const f = this.spawn('civ', x, z, Math.random() < 0.25 ? 'fight' : 'flee', 34);
-    f.stagger = 0.8;
+    f.stagger = 0.8; f.why = 'rob'; this.open(f, 'you');
     if (away !== undefined) { f.yaw = away + Math.PI; this.topple(f, 'shove', away, 1.9, Math.random() < 0.25 ? 'fight' : 'flee'); }
   }
   /** Something you threw has come down here. */
@@ -787,7 +817,8 @@ export class CrimeWorld {
     if (!f) return false;
     if (f.role === 'ally' || f.role === 'crew') return false;
     if (dmg < 3) { this.host.say(f.name ?? 'Stranger', 'Did you just throw that at me?'); if (f.mood === 'stroll') { f.mood = Math.random() < 0.3 ? 'fight' : 'flee'; f.t = 0; } return true; }
-    this.commit(f.role === 'cop' ? 'hit_officer' : 'assault', f.role === 'cop');
+    this.struck(f, 'thrown', dmg);
+    this.commit(f.role === 'cop' ? 'hit_officer' : 'assault', f.role === 'cop', 32, f);
     if (dmg > 15 && dmg < f.hp) { f.hp -= dmg; this.topple(f, 'cross', yaw, 1.4, f.role === 'cop' || Math.random() < 0.4 ? 'fight' : 'flee'); playSfx('punch'); } else this.hit(f, dmg, yaw, 1.5, 'cross');
     return true;
   }
@@ -798,8 +829,10 @@ export class CrimeWorld {
     f.soon = then;
   }
   /** The gun goes one way and the hand goes the other. */
-  private disarm(f: Fighter): void {
+  private disarm(f: Fighter, calm = false): void {
+    if (calm && !f.armed) return;
     f.armed = false; if (f.gun) f.gun.visible = false;
+    if (calm) return;
     playSfx('clatter');
     if (f.role === 'thug') this.host.say('Gang member', 'My hand! MY HAND!');
   }
@@ -819,14 +852,16 @@ export class CrimeWorld {
     const yaw = back ? p.yaw + Math.PI : p.yaw, cop = f.role === 'cop';
     if (v < 5) { // nudged off their feet
       if (cop) return;
+      this.struck(f, 'car', v * 2);
       f.hp -= v * 2; if (f.b) this.onUpset(f.b, -20);
       this.topple(f, 'shove', yaw, v * 0.5, f.wild ? 'fight' : 'flee');
-      this.commit('hit_ped');
+      this.commit('hit_ped', false, 32, f);
       return;
     }
+    this.struck(f, 'car', 40);
     this.hit(f, 200, yaw, 0, null, 'car', 'body', !cop && v > 12 && Math.random() < (v - 10) / 13);
     this.host.struck(f.x, f.z, v);
-    this.commit(cop ? 'hit_officer' : 'hit_ped', cop);
+    this.commit(cop ? 'hit_officer' : 'hit_ped', cop, 32, f);
   }
 
   /** Only two people swing at you at once; the rest hang back and circle, so a group fight stays readable. */
@@ -844,6 +879,201 @@ export class CrimeWorld {
       const ux = q > 0.01 ? dx / q : Math.sin(i), uz = q > 0.01 ? dz / q : Math.cos(i), k = (0.95 - q) * 0.3;
       a.x += ux * k; a.z += uz * k; b.x -= ux * k; b.z -= uz * k;
     }
+  }
+
+  // ---------- Who started it ----------
+  /** When somebody last threw a punch, either way. */
+  fightT = -99;
+  /** A record is opened the moment the first blow is thrown, by whoever threw it. */
+  private open(f: Fighter, first: First): Fight {
+    const p = this.host.player(), near = this.host.faces?.(20) ?? [];
+    const saw = Math.min(6, this.host.witnesses(p.x, p.z, 20) + this.fighters.filter((q) => q !== f && q.role === 'civ' && !q.bout && q.mood !== 'down' && Math.hypot(q.x - p.x, q.z - p.z) < 20).length);
+    if (first !== 'you' && !f.why && f.role === 'thug' && this.mission) f.why = 'job';
+    f.began = { x: p.x, z: p.z, t: this.time, back: false };
+    this.fightT = this.time;
+    return f.bout = newFight({
+      who: f.b?.name ?? (f.role === 'thug' ? 'a gang member' : 'a stranger'), seed: f.b?.seed, gang: f.role === 'thug', hot: (f.b?.t.temper ?? 0) > 66,
+      first, cause: f.why, saw, seen: near.filter((n) => n !== f.b?.seed).slice(0, 3), cam: Math.random() < 0.3, cop: this.onDuty.near(p.x, p.z, 30) || this.officers(p.x, p.z, 30),
+    });
+  }
+  /** They have swung at you, or shot at you. */
+  private swung(f: Fighter, dmg: number, how: 'fists' | 'gun'): void {
+    const p = this.host.player(), b = f.bout ?? this.open(f, 'them'), t = f.began!;
+    if (how === 'gun') b.theirs = 'gun';
+    b.took = Math.round((b.took + dmg) * 10) / 10;
+    b.foes = Math.max(b.foes, this.fighters.filter((q) => q.mood === 'fight' && (q.role === 'thug' || q.role === 'civ') && Math.hypot(q.x - p.x, q.z - p.z) < (q.armed ? 34 : 14)).length);
+    if (!b.gave && Math.hypot(p.x - t.x, p.z - t.z) > 6) b.back = true;
+    this.fightT = this.time;
+    if (b.first === 'them' && f.mood !== 'slap') this.accuse(f);
+  }
+  /** Your side of it: this one is about to be on the wrong end of you. */
+  private struck(f: Fighter, how: Force, dmg: number): void {
+    if (f.role === 'cop' || f.loot > 0) return;
+    // In a gang it does not matter which of them swung first
+    const lead = f.role === 'thug' && this.fighters.some((q) => q !== f && q.role === 'thug' && q.bout?.first === 'them' && Math.hypot(q.x - f.x, q.z - f.z) < 30);
+    const b = f.bout ?? this.open(f, lead ? 'them' : f.mood === 'fight' ? 'near' : 'you');
+    b.yours = harder(how, b.yours); b.gave = Math.round(b.gave + dmg);
+    if (f.mood === 'flee' || f.mood === 'held' || f.mood === 'down') b.after++;
+    this.fightT = this.time;
+  }
+
+  // ---------- Telling on somebody else ----------
+  private tips: { t: number; f: Fighter; by: string }[] = [];
+  private hunt: Hunt | null = null;
+  /** The police are on their way for somebody, or already here for them. */
+  get hunting(): string { return this.hunt?.st ?? (this.tips.length ? 'rung' : ''); }
+  /** People saw them go for you. One of them has a phone, and it is not you they are ringing about. */
+  private accuse(f: Fighter): void {
+    const b = f.bout;
+    if (f.told || !b || b.first === 'you' || b.cause === 'job' || this.mission || this.wanted.stars > 0 || !(b.saw > 0 || b.cop)) return;
+    f.told = true;
+    if (this.hunt && this.hunt.st !== 'leave') { if (this.hunt.list.length < 4) this.hunt.list.push(f); return; }
+    if (this.tips.length || this.fighters.some((q) => q.mood === 'tell')) { this.tips.push({ t: 8, f, by: '' }); return; }
+    if (b.cop) { this.tips.push({ t: 2, f, by: 'An officer' }); this.onToast('An officer saw that', 'They know who started it, and it was not you.', 'success'); return; }
+    const p = this.host.player();
+    for (const r of [9, 16, 24]) {
+      const t = this.host.takePasser(p.x, p.z, r);
+      if (!t) continue;
+      const n = this.known(this.spawn('civ', t.x, t.z, 'tell', 34, t.idx), t.who);
+      n.yaw = t.ry; n.tell = { about: f, t: 4.5 };
+      this.host.say(n.name ?? 'Bystander', TELL[Math.floor(Math.random() * TELL.length)]);
+      this.onToast('Somebody saw who started it', `${n.name ?? 'A passer-by'} is ringing the police. About them, not about you.`, 'success');
+      return;
+    }
+    this.tips.push({ t: 7, f, by: 'Somebody at a window' });
+    this.onToast('Somebody saw who started it', 'A window has opened, and there is a phone in it. They are ringing about them, not about you.', 'success');
+  }
+  private stepTips(dt: number): void {
+    for (const q of [...this.tips]) {
+      if ((q.t -= dt) > 0) continue;
+      this.tips.splice(this.tips.indexOf(q), 1);
+      if (!this.fighters.includes(q.f) || q.f.dead || this.wanted.stars > 0) continue;
+      if (this.hunt) this.hunt.list.push(q.f);
+      else this.hunt = { list: [q.f], by: q.by, saw: q.f.bout?.saw ?? 1, car: null, men: [], got: null, st: 'wait', t: 0, n: 0 };
+    }
+  }
+  /** You are the one they want now, or it is over. The officers who came for somebody else are the nearest there are. */
+  private callOff(turn: boolean): void {
+    const h = this.hunt;
+    if (!h) return;
+    this.hunt = null;
+    for (const f of h.list) { f.sought = false; f.steer = null; if (f.mood === 'held') { f.mood = 'flee'; f.t = 0; } }
+    for (const f of h.men) if (this.fighters.includes(f)) { f.steer = null; if (turn) { f.mood = 'fight'; f.t = 0; } else this.drop(f); }
+    if (h.car) { if (turn) { h.car.out = h.men.length > 0; this.cars.push(h.car); } else { h.car.group.visible = false; this.carPool.push(h.car); } }
+  }
+  private taken(f: Fighter): void {
+    const h = this.hunt!, b = f.bout;
+    if (b) b.nabbed = true;
+    h.n++;
+    h.list = h.list.filter((q) => q !== f);
+    this.onNabbed({ name: f.b?.name ?? (f.role === 'thug' ? 'a gang member' : 'the person who attacked you'), seed: f.b?.seed, gang: f.role === 'thug', hurt: b?.took ?? 0, saw: b?.saw ?? h.saw, by: h.by });
+  }
+  /** One car, two officers, and somebody else's bad day. */
+  private stepHunt(dt: number): void {
+    this.stepTips(dt);
+    const h = this.hunt;
+    if (!h) return;
+    if (this.wanted.stars > 0) return this.callOff(true);
+    const p = this.host.player(), c = h.car;
+    h.t += dt;
+    h.list = h.list.filter((f) => this.fighters.includes(f) && !f.dead);
+    const from = h.men[0] ?? c ?? p, far = (f: Pt): number => Math.hypot(f.x - from.x, f.z - from.z);
+    const f = h.got ?? h.list.sort((a, b) => far(a) - far(b))[0] ?? null;
+    if (f && Math.hypot(f.x - p.x, f.z - p.z) > 150) { this.taken(f); h.got = null; return this.callOff(false); } // you left them to it
+    if (!f && h.st !== 'leave') { h.st = 'leave'; h.t = 0; }
+    const lit = (on: boolean): void => { if (!c) return; const k = on && Math.floor(this.time * 7) % 2 === 0; c.lights[0].color.setRGB(k ? 6 : 0.2, k ? 0.2 : 0.02, 0.05); c.lights[1].color.setRGB(0.05, 0.1, k || !on ? 0.25 : 7); };
+    lit(h.st !== 'leave');
+    if (h.st === 'wait') {
+      if (h.t < 3) return;
+      const at = this.hiddenSpot(f!, 85) ?? this.hiddenSpot(f!, 55);
+      if (!at) { h.t = 1; return; }
+      h.car = this.addCar(at, Math.atan2(f!.x - at.x, f!.z - at.z));
+      this.cars.splice(this.cars.indexOf(h.car), 1); // not one of yours
+      h.st = 'drive'; h.t = 0;
+      return;
+    }
+    if (!c) { h.st = 'wait'; h.t = 0; return; }
+    if (h.st === 'drive') {
+      this.driveTo(c, f!, 21, dt);
+      const d = Math.hypot(f!.x - c.x, f!.z - c.z);
+      if (h.t > 22 && d > 26) { const n = this.hiddenSpot(f!, 34); if (n) { c.x = n.x; c.z = n.z; c.speed = 8; c.route = []; } h.t = 12; }
+      if (d > 15 && !(h.t > 9 && d < 26 && c.speed < 2)) return;
+      h.st = 'foot'; h.t = 0; c.out = true;
+      for (const s of [1, -1]) { const m = this.spawn('cop', c.x + Math.cos(c.yaw) * 1.7 * s, c.z - Math.sin(c.yaw) * 1.7 * s, 'duty', 42); m.yaw = c.yaw; h.men.push(m); }
+      this.host.say('Officer', STAY[Math.floor(Math.random() * STAY.length)]);
+      for (const q of this.fighters) if (h.list.includes(q) || (q.role === 'thug' && q.mood === 'fight')) { q.told = true; if (q.mood === 'fight') { q.mood = 'flee'; q.t = 0; q.blow = null; } q.sought = h.list.includes(q); }
+      return;
+    }
+    this.park(c, dt);
+    h.men = h.men.filter((m) => this.fighters.includes(m));
+    const lead = h.men[0], mate = h.men[1];
+    if (h.st === 'foot') {
+      for (const [i, m] of h.men.entries()) { const w = this.way(m, f!, dt); m.steer = { x: w.x + (i ? 0.9 : 0), z: w.z, speed: far(f!) > 1.3 ? 6.6 : 0 }; }
+      if (f!.mood === 'down') { if (!f!.soon && Math.hypot(lead.x - f!.x, lead.z - f!.z) < 2.6) { f!.soon = 'flee'; f!.hp = Math.max(f!.hp, 16); f!.t = Math.min(f!.t, 1); } }
+      else if (h.men.some((m) => m.mood === 'duty' && Math.hypot(m.x - f!.x, m.z - f!.z) < 1.45)) {
+        h.got = f!; f!.mood = 'held'; f!.blow = null; f!.steer = null; f!.lame = 0; h.st = 'cuff'; h.t = 0;
+        this.disarm(f!, true); playSfx('clatter');
+        this.host.say(f!.name ?? (f!.role === 'thug' ? 'Gang member' : 'Stranger'), CAUGHT[Math.floor(Math.random() * CAUGHT.length)]);
+      } else if (h.t > 26) { this.onToast('They got away', 'The police lost them. Somebody has given them a description, all the same.', 'info'); h.list = h.list.filter((q) => q !== f); h.t = 0; }
+      return;
+    }
+    if (h.st === 'cuff') {
+      for (const [i, m] of h.men.entries()) m.steer = { x: f!.x - Math.sin(f!.yaw) * 0.75 + (i ? 1.1 : 0), z: f!.z - Math.cos(f!.yaw) * 0.75, speed: 1.4 };
+      if (h.t > 2) { h.st = 'walk'; h.t = 0; }
+      return;
+    }
+    if (h.st === 'walk') {
+      const door = { x: c.x + Math.cos(c.yaw) * 1.5 - Math.sin(c.yaw) * 0.8, z: c.z - Math.sin(c.yaw) * 1.5 - Math.cos(c.yaw) * 0.8 }, w = this.way(f!, door, dt);
+      f!.steer = { x: w.x, z: w.z, speed: 1.9 };
+      if (lead) lead.steer = { x: f!.x - Math.sin(f!.yaw) * 0.8 + Math.cos(f!.yaw) * 0.35, z: f!.z - Math.cos(f!.yaw) * 0.8 - Math.sin(f!.yaw) * 0.35, speed: 2.3 };
+      if (mate) mate.steer = { x: c.x - Math.cos(c.yaw) * 1.7, z: c.z + Math.sin(c.yaw) * 1.7, speed: 3 };
+      if (Math.hypot(f!.x - door.x, f!.z - door.z) > 1.3 && h.t < 28) return;
+      this.taken(f!); this.drop(f!); h.got = null; playSfx('thud');
+      const more = h.n < 2 && h.list.some((q) => Math.hypot(q.x - c.x, q.z - c.z) < 45);
+      h.st = more ? 'foot' : 'leave'; h.t = 0;
+      return;
+    }
+    // Everybody back in the car
+    for (const m of [...h.men]) { const q = this.way(m, c, dt); m.steer = { x: q.x, z: q.z, speed: 3.4 }; if (Math.hypot(m.x - c.x, m.z - c.z) < 2.3 || h.t > 12) { h.men.splice(h.men.indexOf(m), 1); this.drop(m); } }
+    if (h.men.length) return;
+    c.out = false;
+    c.wander ??= nearestRoad({ x: c.x + Math.sin(c.yaw) * 260, z: c.z + Math.cos(c.yaw) * 260 });
+    this.driveTo(c, c.wander, 13, dt);
+    if (Math.hypot(c.x - p.x, c.z - p.z) > 140 || h.t > 50) this.callOff(false);
+  }
+  /** On foot, round whatever is in the way. */
+  private paths = new Map<Fighter, { p: Pt[]; t: number }>();
+  private way(m: Fighter, to: Pt, dt: number): Pt {
+    if (this.host.lineClear(m.x, m.z, to.x, to.z, 0.7)) { this.paths.delete(m); return to; }
+    let q = this.paths.get(m);
+    if (!q || (q.t -= dt) <= 0) { if (this.paths.size > 12) this.paths.clear(); q = { p: this.host.route?.(m.x, m.z, to.x, to.z) ?? [], t: 1.2 }; this.paths.set(m, q); }
+    while (q.p.length > 1 && Math.hypot(q.p[0].x - m.x, q.p[0].z - m.z) < 0.8) q.p.shift();
+    return q.p[0] ?? to;
+  }
+  private park(c: CopCar, dt: number): void { c.speed *= Math.pow(0.02, dt); this.place(c, dt); }
+  private place(c: CopCar, dt: number): void {
+    c.group.position.set(c.x, 0.05, c.z); c.group.rotation.y = c.yaw;
+    const rig = c.group.userData.car as CarRig | undefined;
+    if (rig) { rig.driver.visible = !c.out; rig.drive.uSpin.value += (c.speed * dt) / 0.35; rig.brakes.visible = c.speed < 0.5; }
+  }
+  /** Along the streets to somewhere, stopping short of anybody in front. */
+  private driveTo(c: CopCar, goal: Pt, top: number, dt: number): void {
+    const p = this.host.player(), dist = Math.hypot(goal.x - c.x, goal.z - c.z), direct = dist < 45 && this.host.lineClear(c.x, c.z, goal.x, goal.z, 0.8);
+    if ((c.rethink -= dt) <= 0) { c.rethink = 1.1; c.route = direct ? [goal] : roadRoute(c, goal); }
+    while (c.route.length > 1 && Math.hypot(c.route[0].x - c.x, c.route[0].z - c.z) < 9) c.route.shift();
+    const w = direct ? goal : c.route[0] ?? goal, turn = wrap(Math.atan2(w.x - c.x, w.z - c.z) - c.yaw), wd = Math.hypot(w.x - c.x, w.z - c.z);
+    if (Math.abs(turn) > 0.5) top = Math.min(top, 9);
+    if (!direct && wd < 26 && c.route.length > 1) top = Math.min(top, 13);
+    top = Math.min(top, Math.max(0, (dist - 9) * 1.4));
+    for (const q of [p, ...this.fighters.filter((o) => o.mood !== 'down')]) { const dx = q.x - c.x, dz = q.z - c.z, a = dx * Math.sin(c.yaw) + dz * Math.cos(c.yaw), l = Math.abs(dx * Math.cos(c.yaw) - dz * Math.sin(c.yaw)); if (a > 0 && a < 14 && l < 1.9) top = Math.min(top, Math.max(0, (a - 4.5) * 1.6)); }
+    c.speed += Math.max(-30 * dt, Math.min(12 * dt, top - c.speed));
+    c.yaw += Math.max(-2.7 * dt, Math.min(2.7 * dt, turn)) * Math.min(1, c.speed / 5);
+    const nx = c.x + Math.sin(c.yaw) * c.speed * dt, nz = c.z + Math.cos(c.yaw) * c.speed * dt, inside = this.host.blocked(c.x, c.z, 1.2);
+    let bad = false;
+    if (inside || !this.host.blocked(nx, c.z, 1.2)) c.x = nx; else bad = true;
+    if (inside || !this.host.blocked(c.x, nz, 1.2)) c.z = nz; else bad = true;
+    if (bad) c.speed *= Math.pow(0.1, dt);
+    this.place(c, dt);
   }
 
   private stepFighter(f: Fighter, dt: number): void {
@@ -874,6 +1104,13 @@ export class CrimeWorld {
       g.rotation.x += (0 - g.rotation.x) * Math.min(1, dt * 6);
       if (this.truce && f.mood === 'fight') { want = Math.atan2(dx, dz); speed = 0; f.atk = Math.max(f.atk, 1); }
       else if (f.stagger > 0) speed = 0;
+      else if (f.mood === 'duty' || (f.mood === 'held' && f.steer)) { const q = f.steer; if (q) { const l = Math.hypot(q.x - f.x, q.z - f.z); if (l > 0.25) { want = Math.atan2(q.x - f.x, q.z - f.z); speed = Math.min(q.speed, l * 5); } } }
+      else if (f.mood === 'tell') { // one hand over the other ear
+        want = Math.atan2(dx, dz) + 0.6;
+        const q = f.tell;
+        if (!q || this.wanted.stars > 0 || !this.fighters.includes(q.about)) { f.mood = 'stroll'; f.t = 0; f.tell = null; }
+        else if ((q.t -= dt) <= 0) { this.tips.push({ t: 0.1, f: q.about, by: f.name ?? 'A passer-by' }); f.tell = null; f.mood = 'stroll'; f.t = 0; }
+      }
       else if (f.mood === 'talk') { want = Math.atan2(dx, dz); if (d > 6) { f.mood = 'stroll'; f.t = 0; } }
       else if (f.mood === 'lead' && f.goal) { const q = this.stepLead(f, dt, d); want = q.want; speed = q.speed; }
       else if (f.mood === 'slap') { // two steps, one hand
@@ -885,8 +1122,8 @@ export class CrimeWorld {
       else if (f.mood === 'cross' || f.mood === 'home') { const q = this.stepRow(f, dt, d); if (!q) return; want = q.want; speed = q.speed; }
       else if (f.mood === 'flee') {
         want = Math.atan2(-dx, -dz) + Math.sin(f.phase + f.t * 0.7) * 0.5;
-        speed = f.loot ? 5.7 : 6.2; // a thief runs a little slower than you sprint
-        if (f.t > (f.loot ? 26 : 14) || d > (f.loot ? 70 : 90)) { if (f === this.thief) { this.thief = null; if (f.loot) this.onThiefGone(f.loot); } return this.drop(f); }
+        speed = f.loot ? 5.7 : f.sought ? 4.7 : 6.2; // a thief runs a little slower than you sprint, and somebody in a fight has no breath left
+        if (f.sought) { if (d > 170) return this.drop(f); } else if (f.t > (f.loot ? 26 : 14) || d > (f.loot ? 70 : 90)) { if (f === this.thief) { this.thief = null; if (f.loot) this.onThiefGone(f.loot); } return this.drop(f); }
       } else if (f.mood === 'follow' && f === this.thief) {
         want = Math.atan2(dx, dz);
         speed = d > 6 ? 3.1 : 2.2;
@@ -945,6 +1182,7 @@ export class CrimeWorld {
       speed *= 0.3;
       if (!b.done && b.t >= sec * IMPACT[b.move]) {
         b.done = true;
+        if (f.role !== 'cop') this.swung(f, 0, 'fists');
         if (d < FORCE[b.move].reach && !p.driving) {
           const full = FORCE[b.move].dmg * (f.role === 'thug' ? 0.58 : 0.4);
           const palm = b.move === 'slap';
@@ -954,6 +1192,7 @@ export class CrimeWorld {
           else {
           if (!this.blocking && b.move !== 'jab') this.blood.spray(p.x, p.y + 1.5, p.z, f.yaw, 0.2);
           this.host.felt?.({ by: 'blow', part: 'head', yaw: f.yaw, force: b.move === 'upper' || b.move === 'hook' ? 1.35 : 1.05, dead: false, facing: p.yaw });
+          if (f.bout) f.bout.took = Math.round((f.bout.took + (this.blocking ? full * 0.2 : full)) * 10) / 10;
           this.onHurt(this.blocking ? full * 0.2 : full, f.role === 'thug' ? 'a gang member' : 'an angry local');
           if (!this.blocking && b.move !== 'jab' && Math.random() < (b.move === 'cross' ? 0.08 : 0.3)) this.host.floor?.(b.move, f.yaw);
           }
@@ -1001,8 +1240,9 @@ export class CrimeWorld {
     else if (f.mood === 'fight' && f.role !== 'cop' && d < 3.4) { const legs = [f.h.leftLeg, f.h.rightLeg].map((l) => [l.rotation.x, (l.userData.lower as THREE.Object3D).rotation.x]); guard(f.h, this.time + f.full); if (speed > 0.4) [f.h.leftLeg, f.h.rightLeg].forEach((l, i) => { l.rotation.x = legs[i][0]; (l.userData.lower as THREE.Object3D).rotation.x = legs[i][1]; }); }
     if ((f.cover = Math.max(0, f.cover - dt)) > 0 && !f.blow) guard(f.h, this.time, true);
     if (f.row && f.mood === 'cross' && !f.blow) rant(f.h, f.t, f.row.phone > 0, d < 7);
+    if (f.mood === 'tell') rant(f.h, f.t, true, false);
     if (f.hurt) reel(f.h, f.hurt.move, f.hurt.t / 0.5, f.hurt.side);
-    if (f.mood === 'held') { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = 0.55; }
+    if (f.mood === 'held') { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = 0.6; if (f.sought) { f.h.leftArm.rotation.z = 0.3; f.h.rightArm.rotation.z = -0.3; } }
     if (f.role === 'cop' && f.grab > 0.05) { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = -1.35; }
   }
 
@@ -1301,7 +1541,7 @@ export class CrimeWorld {
       if (c.block && Math.hypot(c.x - p.x, c.z - p.z) > 220) this.dropCar(c);
     }
     this.stepHeli(dt, res.heli);
-    const loud = this.cars.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < 130) && p.indoors === 'none';
+    const loud = (this.cars.some((c) => Math.hypot(c.x - p.x, c.z - p.z) < 130) || (!!this.hunt?.car && this.hunt.st === 'drive' && Math.hypot(this.hunt.car.x - p.x, this.hunt.car.z - p.z) < 130)) && p.indoors === 'none';
     if (loud !== this.sirenOn) { this.sirenOn = loud; if (loud) startSiren(); else stopSiren(); }
     // Boxed in: two or more units pinning a stopped car
     const pin = p.driving && !this.trail.clean && Math.abs(p.speed) < 3 ? this.cars.filter((c) => Math.hypot(c.x - p.x, c.z - p.z) < 6).length : 0;
@@ -1464,6 +1704,7 @@ export class CrimeWorld {
 
   blips(): { x: number; z: number; kind: 'cop' | 'thug' }[] {
     const out: { x: number; z: number; kind: 'cop' | 'thug' }[] = this.cars.map((c) => ({ x: c.x, z: c.z, kind: 'cop' }));
+    if (this.hunt?.car) out.push({ x: this.hunt.car.x, z: this.hunt.car.z, kind: 'cop' });
     for (const f of this.fighters) if (f.mood !== 'down' && (f.role === 'cop' || (f.role === 'thug'))) out.push({ x: f.x, z: f.z, kind: f.role });
     return out;
   }
@@ -1492,6 +1733,7 @@ export class CrimeWorld {
     this.pickAttackers();
     this.stepOld(dt);
     for (const f of [...this.fighters]) this.stepFighter(f, dt);
+    this.stepHunt(dt);
     this.stepPolice(dt);
     this.stepMission(dt);
   }
@@ -1518,6 +1760,9 @@ const KEEP_UP = ['Keep up! It is not far.', 'This way. Mind the dog.', 'You walk
 const MAD = ['Right. RIGHT. Hold my shopping.', 'You hit me? You hit ME?', 'Oh, you have picked the wrong morning.', 'I did four years of judo and I have been waiting.', 'My mother hits harder than that!', 'Come here. Come HERE.'];
 const SCARED = ['Ow! What did I do?', 'Help! Somebody!', 'Take it, take it, whatever it is!', 'My nose! That is my actual nose!', 'You are insane!'];
 const SHOCK = ['Leave them alone!', 'I am ringing the police!', 'Did you SEE that?', 'What is wrong with you?', 'Oh my days.'];
+const TELL = ['Police, please. They just went for somebody. No reason at all!', 'Hello? Yes. I saw the whole thing. THEY started it.', 'Send somebody quickly. No, the other one is only defending themselves.', 'I have got it on my phone! I have got it all on my phone!', 'Yes, I can describe them. I could draw them.'];
+const STAY = ['Police! You, stay exactly where you are!', 'Police! Hands where I can see them. Not you. YOU.', 'That is them, is it? Right. Come here, please.'];
+const CAUGHT = ['It was not even me! Ask anybody! No, do not ask HER.', 'They looked at me funny!', 'I want my phone call. I want TWO phone calls.', 'All right, all right. Mind the sleeve.', 'I was going to say sorry. I was working up to it.'];
 const BRAVE = ['Oi! Try that with somebody who is looking!', 'Enough! You want one? Have one with me!', 'Not on my street.', 'Pick on ME, then!'];
 
 /** Hands up, for anything that only needs the stance (holding a rod, and so on). */
