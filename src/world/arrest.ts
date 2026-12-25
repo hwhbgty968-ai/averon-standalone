@@ -3,6 +3,7 @@ import { playSfx } from '../systems/audio';
 import { Struggle, STALL_MAX, pickTakedown, slipRate, type Hold, type Odds, type Takedown } from '../systems/arrest';
 import { CarDoor } from './boarding';
 import type { CarRig } from './carFx';
+import { bend, comeFrom, heavy, holding, laid, lay, palmAt, place, reachFor, upright, type Held, type Laid, type Stoop, type Touch } from './grip';
 import { restPose, unwind, type Lying } from './fight';
 import { fist, type Human } from './humans';
 
@@ -109,14 +110,15 @@ function shape(h: Human, p: Pose, t: number, drop = 0.1, cheek = -1): void {
   }
 }
 const T = new THREE.Vector3(), E = new THREE.Vector3(), D = new THREE.Vector3(), Q = new THREE.Quaternion(), P = new THREE.Vector3(), U = new THREE.Vector3(), W = new THREE.Vector3();
+const DOWNWARD = new THREE.Vector3(0, -1, 0);
 const QA = new THREE.Quaternion(), QB = new THREE.Quaternion();
 /** Two bones and somewhere for the hand to be, in the world. The elbow goes towards `pole`, in the figure's own space. */
 export function handTo(arm: THREE.Object3D, target: V3, pole: V3, w = 1): void {
-  const low = lowOf(arm), palm = low.children[0], body = arm.parent;
+  const low = lowOf(arm), palm = low.userData.knuckle as V3 | undefined, body = arm.parent;
   if (!palm || !body || w <= 0) return;
   body.updateWorldMatrix(true, false);
   T.copy(target); body.worldToLocal(T).sub(arm.position);
-  const a = low.position.length(), b = palm.position.length(), d = clamp(T.length(), Math.abs(a - b) + 0.02, (a + b) * 0.995);
+  const a = low.position.length(), b = palm.length(), d = clamp(T.length(), Math.abs(a - b) + 0.02, (a + b) * 0.995);
   D.copy(T).normalize();
   const x = (a * a - b * b + d * d) / (2 * d), hgt = Math.sqrt(Math.max(0, a * a - x * x));
   P.copy(pole).addScaledVector(D, -pole.dot(D)).normalize();
@@ -124,10 +126,10 @@ export function handTo(arm: THREE.Object3D, target: V3, pole: V3, w = 1): void {
   Q.setFromUnitVectors(U.copy(low.position).normalize(), W.copy(E).normalize());
   const upper = QA.copy(Q);
   W.copy(D).multiplyScalar(d).sub(E).normalize().applyQuaternion(QB.copy(upper).invert());
-  Q.setFromUnitVectors(U.copy(palm.position).normalize(), W);
+  Q.setFromUnitVectors(U.copy(palm).normalize(), W);
   arm.quaternion.slerp(upper, w); low.quaternion.slerp(Q, w);
 }
-const wristOf = (arm: THREE.Object3D, out: V3): V3 => { const l = lowOf(arm); return l.localToWorld(out.copy(l.children[0].position).multiplyScalar(0.74)); };
+const wristOf = (arm: THREE.Object3D, out: V3): V3 => { const l = lowOf(arm); return l.localToWorld(out.copy(l.userData.wrist as V3).multiplyScalar(0.97)); };
 const BACK_POLE = [new THREE.Vector3(-1, 0.1, -0.75), new THREE.Vector3(1, 0.1, -0.75)], DOWN_POLE = [new THREE.Vector3(-0.8, -1, -0.5), new THREE.Vector3(0.8, -1, -0.5)];
 
 // ---------------------------------------------------------------- Handcuffs
@@ -152,25 +154,31 @@ class Cuffs {
     for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(new THREE.TorusGeometry(0.012, 0.0036, 6, 14).scale(1.45, 1, 1), steel); m.visible = false; m.frustumCulled = false; this.links.push(m); scene.add(m); }
   }
   get parts(): THREE.Object3D[] { return [...this.rings, ...this.links]; }
-  put(me: Human, on: number, t = 0): void {
+  /** `held` is the ring that an officer still has hold of. */
+  put(me: Human, on: number, t = 0, held: { p: V3; axis: V3 } | null = null): void {
     this.on = on;
     const arms = this.right ? [me.rightArm, me.leftArm] : [me.leftArm, me.rightArm];
-    this.rings.forEach((g) => { g.visible = on > 0; });
-    this.links.forEach((l) => { l.visible = on > 0; });
-    if (!on) return;
+    const any = on > 0 || !!held;
+    this.rings.forEach((g) => { g.visible = any; });
+    this.links.forEach((l) => { l.visible = any; });
+    if (!any) return;
     const ends = [this.a, this.b];
     arms.forEach((arm, i) => {
       if (i >= on) return;
       arm.updateWorldMatrix(true, true);
       wristOf(arm, ends[i]);
       const low = lowOf(arm); // the hoop goes round the arm, wherever the arm is going
-      low.getWorldQuaternion(Q); W.copy(low.children[0].position).normalize().applyQuaternion(Q);
+      low.getWorldQuaternion(Q); W.copy(low.userData.wrist as V3).normalize().applyQuaternion(Q);
       this.rings[i].position.copy(ends[i]); this.rings[i].quaternion.setFromUnitVectors(U.set(0, 0, 1), W);
     });
-    if (on === 1) { // the other one swings about
+    if (held && on < 2) {
+      ends[on].copy(held.p); this.rings[on].position.copy(held.p); this.rings[on].quaternion.setFromUnitVectors(U.set(0, 0, 1), W.copy(held.axis));
+    }
+    if (on === 1 && !held) { // the other one swings about
       this.b.set(this.a.x + Math.sin(t * 7) * 0.03, this.a.y - 0.13, this.a.z + Math.cos(t * 5.3) * 0.03);
       this.rings[1].position.copy(this.b); this.rings[1].rotation.set(0.2, Math.sin(t * 6) * 0.5, 0);
     }
+    if (!on) { this.b.set(this.a.x + Math.sin(t * 7) * 0.02, this.a.y - 0.12, this.a.z + Math.cos(t * 5.3) * 0.02); this.rings[1].position.copy(this.b); this.rings[1].rotation.set(0.2, Math.sin(t * 6) * 0.5, 0); }
     this.links.forEach((l, i) => { const k = 0.3 + i * 0.2; l.position.lerpVectors(this.a, this.b, k); D.copy(this.b).sub(this.a).normalize(); l.quaternion.setFromUnitVectors(U.set(1, 0, 0), D); l.rotateX(i % 2 ? Math.PI / 2 : 0); });
   }
 }
@@ -180,10 +188,17 @@ interface Actor {
   h: Human; x: number; z: number; y: number; yaw: number;
   pose: Pose; was: Lying | null; k: number; sec: number;
   /** Where each hand is, and how sure of it. */
-  hands: [Reach | null, Reach | null]; hw: [number, number];
+  /** `near` is how close they are to being able to reach it. */
+  hands: [Reach | null, Reach | null]; near: [number, number];
+  /** Where they have got to, where they were before that, and how long since they were told. */
+  laid: [Laid, Laid]; from: [Laid | null, Laid | null]; held: [Held | null, Held | null]; arms: [Held | null, Held | null]; told: [number, number];
+  /** Leaning in to reach something. */
+  stoop: Stoop; eased: number;
+  /** The shape they are in, before any of that. */
+  plain: ReturnType<typeof restPose> | null;
   goal: () => Placed; pace: number; gone: number; step: number;
 }
-type Reach = () => V3;
+type Reach = (who: Actor) => Touch | V3;
 type Shot = 'burst' | 'slam' | 'wide' | 'low' | 'face' | 'hands' | 'hands2' | 'top' | 'front' | 'over' | 'walk' | 'door' | 'window';
 interface Beat { id: string; sec: number; hold: Hold; shot: Shot; on?: () => void; at?: [number, () => void][]; until?: () => boolean }
 
@@ -243,7 +258,7 @@ export class ArrestScene {
     window.clearTimeout(this.timer);
     this.back = this.worn === 2 ? [1, 1] : [0, 0]; this.backTo = [...this.back];
     const yaw = h.me().group.rotation.y, here: Placed = { x: p.x, z: p.z, yaw };
-    const actor = (hu: Human, at: Placed, pose: Pose): Actor => ({ h: hu, x: at.x, z: at.z, y: h.ground(at.x, at.z), yaw: at.yaw, pose, was: null, k: 1, sec: 1, hands: [null, null], hw: [0, 0], goal: () => at, pace: 4.6, gone: 0, step: 0 });
+    const actor = (hu: Human, at: Placed, pose: Pose): Actor => ({ h: hu, x: at.x, z: at.z, y: h.ground(at.x, at.z), yaw: at.yaw, pose, was: null, k: 1, sec: 1, hands: [null, null], near: [1, 1], laid: [laid(), laid()], from: [null, null], held: [null, null], arms: [null, null], told: [1, 1], stoop: upright(), eased: 0, plain: null, goal: () => at, pace: 4.6, gone: 0, step: 0 });
     this.m = actor(h.me(), here, 'stand'); this.m.was = restPose(h.me()); this.m.k = 0; this.m.sec = 0.25;
     this.car = this.findCar();
     const spots = [0, 1].map((n) => { const c = o.cops[n], d = c ? Math.hypot(c.x - p.x, c.z - p.z) : 99; if (c && d < 6) return c; for (let q = 0; q < 8; q++) { const s = from(here, (n ? -1 : 1) * (1.2 + q * 0.1), (n ? 2.2 : -1.6) + q * 0.1); if (!h.blocked(s.x, s.z, 0.3)) return s; } return from(here, n ? -0.8 : 0.5, n ? 1 : -0.7); });
@@ -323,15 +338,43 @@ export class ArrestScene {
   }
 
   // ---------- Moving people about ----------
-  private set(a: Actor, p: Pose, sec = 0.4): void { a.was = restPose(a.h); a.pose = p; a.k = 0; a.sec = sec; }
+  private set(a: Actor, p: Pose, sec = 0.4): void { a.was = a.plain ?? restPose(a.h); a.pose = p; a.k = 0; a.sec = sec; }
   private stay(a: Actor, at: Placed, pace = 3): void { a.goal = () => at; a.pace = pace; }
   /** Beside you, wherever you are. `turn` is from the way you face. */
   private by(a: Actor, r: number, f: number, turn = 0, pace = 4.6): void { a.goal = () => ({ ...from(this.m, r, f), yaw: this.m.yaw + turn }); a.pace = pace; }
-  private grip(a: Actor, l: Reach | null, r: Reach | null): void { a.hands = [l, r]; }
-  private wrist = (i: 0 | 1): Reach => { const v = new THREE.Vector3(); return () => wristOf(i ? this.m.h.rightArm : this.m.h.leftArm, v); };
-  private elbow = (i: 0 | 1): Reach => { const v = new THREE.Vector3(); return () => (i ? this.m.h.rightArm : this.m.h.leftArm).localToWorld(v.copy(lowOf(i ? this.m.h.rightArm : this.m.h.leftArm).position).multiplyScalar(0.8)); };
-  /** A spot on you: right, up the body from the feet, and front. It goes where your body goes. */
-  private spot = (x: number, y: number, z: number, move?: () => [number, number, number]): Reach => { const v = new THREE.Vector3(); return () => { const d = move?.() ?? [0, 0, 0]; return this.m.h.body!.localToWorld(v.set(x + d[0], y + d[1], z + d[2])); }; };
+  private grip(a: Actor, l: Reach | null, r: Reach | null): void {
+    a.hands = [l, r];
+    for (const i of [0, 1] as const) { const g = a.laid[i], arm = i ? a.h.rightArm : a.h.leftArm; a.from[i] = g.curl && a.told[i] > 0.5 && a.near[i] > 0.8 ? { ...g, p: g.p.clone(), q: g.q.clone() } : null; a.held[i] = holding(arm); a.told[i] = 0; g.way = 0; }
+  }
+  /** A hold on a limb, from whichever side they happen to be standing. */
+  private hold_(who: Actor, limb: THREE.Object3D, along: V3, k: number, r: number, curl: number, back = 0): Touch {
+    const at = limb.localToWorld(along.clone().multiplyScalar(k)), axis = along.clone().transformDirection(limb.matrixWorld);
+    const into = at.clone().sub(who.h.body!.localToWorld(new THREE.Vector3(0, 1.25, 0.05))).normalize();
+    if (back) into.addScaledVector(new THREE.Vector3(0, 0, 1).transformDirection(this.m.h.body!.matrixWorld), back * 1.6).normalize();
+    return { at, into, axis, r, curl, thumb: 0.9 };
+  }
+  private arm_ = (i: 0 | 1): THREE.Object3D => (i ? this.m.h.rightArm : this.m.h.leftArm);
+  /** Just above the wrist, leaving room for something else to go on it. */
+  private wrist = (i: 0 | 1): Reach => (q) => { const l = lowOf(this.arm_(i)); return this.hold_(q, l, l.userData.wrist as V3, 0.68, 0.047, 0.52, this.back[i]); };
+  private elbow = (i: 0 | 1): Reach => (q) => { const a = this.arm_(i); return this.hold_(q, a, lowOf(a).position, 0.7, 0.059, 0.47, this.back[i] * 0.4); };
+  private calf = (i: 0 | 1): Reach => (q) => { const l = lowOf(i ? this.m.h.rightLeg : this.m.h.leftLeg); return this.hold_(q, l, new THREE.Vector3(0, -0.3, -0.018), 1, 0.078, 0.38); };
+  /** A flat hand on you: right, up the body from the feet, and front, with the way it presses. It goes where your body goes. */
+  private spot = (x: number, y: number, z: number, into: [number, number, number], move?: () => [number, number, number], curl = 0.16): Reach => () => {
+    const d = move?.() ?? [0, 0, 0], b = this.m.h.body!;
+    return { at: b.localToWorld(new THREE.Vector3(x + d[0], y + d[1], z + d[2])), into: new THREE.Vector3(...into).normalize().transformDirection(b.matrixWorld), r: 0, curl, thumb: 0.15 };
+  };
+  private crown: Reach = () => { const h = this.m.h.head!; return { at: h.localToWorld(new THREE.Vector3(0, 0.172, 0.02)), into: DOWNWARD.clone().transformDirection(h.matrixWorld), r: 0, curl: 0.26, thumb: 0.3 }; };
+  /** The cuff itself, on its way to a wrist, between finger and thumb. */
+  private held: { p: V3; axis: V3 } | null = null;
+  private bring = (i: 0 | 1, by_: number, from_: 0 | 1 | null): Reach => (q) => {
+    const l = lowOf(this.arm_(i)), t = this.hold_(q, l, l.userData.wrist as V3, 0.97, 0, 0.62, this.back[i]), k = ease(clamp(this.t / by_));
+    const start = t.at.clone().addScaledVector(t.into, -0.2).add(new THREE.Vector3(0, 0.05, 0));
+    if (from_ !== null) wristOf(this.arm_(from_), start).addScaledVector(t.into, -0.1);
+    const ring = start.lerp(t.at, k);
+    if (from_ === null && this.worn) ring.addScaledVector(t.into, -0.035 - 0.065 * ease((this.t - by_) / 0.35)); // one on, one to go
+    this.held = { p: ring, axis: t.axis! };
+    return { ...t, at: ring.clone().addScaledVector(t.into, -0.041), pinch: true, thumb: 0.55 };
+  };
   /** A spot in front of an officer. */
   private own_ = (a: Actor, r: number, u: number, f: number): Reach => { const v = new THREE.Vector3(); return () => { const q = from(a, r, f); return v.set(q.x, a.y + u, q.z); }; };
   private aim(): void { this.set(this.b, 'aim', 0.3); this.grip(this.b, this.own_(this.b, -0.03, 1.36, 0.52), this.own_(this.b, 0.03, 1.38, 0.56)); this.taser.visible = true; }
@@ -351,24 +394,24 @@ export class ArrestScene {
     const one = this.cheek > 0 ? 1 : 0, two = one ? 0 : 1; this.cuffs.right = !had ? !!one : this.cuffs.right;
     const cuff = (): void => {
       if (had) return;
-      bs.push({ id: 'cuff1', sec: 1.35, hold: 'cuff', shot: 'hands', on: () => { this.backTo[one] = 1; this.grip(a, this.wrist(one), this.elbow(one)); playSfx('cloth'); }, at: [[0.75, () => { this.worn = 1; playSfx('cuff'); this.host.shake(0.012); this.host.say('Officer', pick(LINES.cuff)); }]] });
-      bs.push({ id: 'cuff2', sec: 1.75, hold: 'cuff', shot: 'hands2', on: () => { this.backTo[two] = 1; this.grip(a, this.wrist(0), this.wrist(1)); playSfx('cloth'); }, at: [[0.9, () => { this.worn = 2; playSfx('cuff'); this.host.shake(0.012); this.host.say('Officer', pick(LINES.both)); }]] });
+      bs.push({ id: 'cuff1', sec: 1.35, hold: 'cuff', shot: 'hands', on: () => { this.backTo[one] = 1; this.grip(a, this.wrist(one), this.bring(one, 0.75, null)); playSfx('cloth'); }, at: [[0.75, () => { this.worn = 1; playSfx('cuff'); this.host.shake(0.012); this.host.say('Officer', pick(LINES.cuff)); }]] });
+      bs.push({ id: 'cuff2', sec: 1.75, hold: 'cuff', shot: 'hands2', on: () => { this.backTo[two] = 1; this.grip(a, this.wrist(two), this.bring(two, 0.9, one)); playSfx('cloth'); }, at: [[0.9, () => { this.worn = 2; playSfx('cuff'); this.host.shake(0.012); this.host.say('Officer', pick(LINES.both)); }]] });
     };
     const pat = (reach: number, low: number): void => { // up one side, down the other
       const go = (s: number): (() => [number, number, number]) => () => { const k = this.clock * 1.5; return [0, Math.sin(k + s) * reach, Math.cos(k * 1.7) * 0.03]; };
-      this.grip(a, this.spot(-0.19, low, 0, go(0)), this.spot(0.19, low, 0, go(2.1)));
+      this.grip(a, this.spot(-0.175, low, 0.03, [1, 0, 0], go(0)), this.spot(0.175, low, 0.03, [-1, 0, 0], go(2.1)));
     };
     if (this.way === 'floor') {
       bs.push({ id: 'down', sec: 1.05, hold: 'down', shot: 'low', on: () => {
         say(LINES.floor)(); this.set(m, 'prone', this.o.down ? 0.5 : 0.62); this.backTo = had ? [1, 1] : [0, 0];
         const f = from(m, 0, 0.35); this.stay(m, { ...f, yaw: m.yaw }, 2.6);
-        this.set(a, 'knee', 0.75); this.by(a, 0.5, 0.02, -1.15, 4); this.grip(a, this.spot(-0.05, 1.28, -0.13), this.elbow(1));
+        this.set(a, 'knee', 0.75); this.by(a, 0.5, 0.02, -1.15, 4); this.grip(a, this.spot(-0.05, 1.28, -0.1, [0, 0, 1]), this.elbow(1));
         this.by(b, 1.7, 1.9, Math.PI - 0.7);
       }, at: [[0.5, () => { playSfx('thud'); this.host.shake(0.16); }]] });
       bs.push({ id: 'pin', sec: 2.1, hold: 'pin', shot: 'face', on: () => {
         say(LINES.pin)(); this.taser.visible = false;
-        this.set(b, 'legs', 0.5); this.by(b, 0, -1.42, 0, 3.6); this.grip(b, this.spot(-0.12, 0.2, -0.05), this.spot(0.12, 0.2, -0.05));
-        if (!had) { this.backTo[one] = 0.55; this.grip(a, this.wrist(one), this.spot(0.03, 1.3, -0.13)); }
+        this.set(b, 'legs', 0.5); this.by(b, 0, -1.42, 0, 3.6); this.grip(b, this.calf(0), this.calf(1));
+        if (!had) { this.backTo[one] = 0.55; this.grip(a, this.wrist(one), this.spot(0.03, 1.3, -0.1, [0, 0, 1])); }
       }, at: [[1, () => playSfx('gasp')]] });
       cuff();
       bs.push({ id: 'search', sec: 3.4, hold: 'held', shot: 'top', on: () => { say(LINES.rights)(); pat(0.3, 0.95); this.by(b, 1.35, -0.7, -0.9, 2.4); this.set(b, 'stand', 0.6); this.grip(b, null, null); }, at: [[0.4, () => playSfx('cloth')], [1.7, () => this.radio()]] });
@@ -377,19 +420,19 @@ export class ArrestScene {
       const w = this.route(L, this.own ? this.o.ride! : this.car!);
       bs.push({ id: 'march', sec: 0.2, hold: 'walk', shot: 'walk', until: near, on: () => { say(LINES.car)(); this.set(m, 'seized', 0.3); this.march(w, L.yaw, 2.6); this.by(a, 0.12, -0.52, 0, 6); this.by(b, -1.5, 0.3, 0.7, 4); } });
       bs.push({ id: 'slam', sec: 0.85, hold: 'down', shot: 'slam', on: () => {
-        this.set(m, 'bonnet', 0.32); this.set(a, 'lean', 0.35); this.by(a, -0.24 * this.cheek, -0.5, 0.12 * this.cheek); this.grip(a, this.spot(-0.08, 1.3, -0.13), this.elbow(1));
+        this.set(m, 'bonnet', 0.32); this.set(a, 'lean', 0.35); this.by(a, -0.24 * this.cheek, -0.5, 0.12 * this.cheek); this.grip(a, this.spot(-0.08, 1.3, -0.1, [0, 0, 1]), this.elbow(1));
         const c = this.own ? this.o.ride! : this.car!, q = from(c, local(c, m).r >= 0 ? 2.1 : -2.1, 3); this.stay(b, { ...q, yaw: Math.atan2(m.x - q.x, m.z - q.z) });
       }, at: [[0.2, () => { playSfx('thud'); playSfx('clatter'); this.host.shake(0.15); this.rock = 1; }]] });
-      bs.push({ id: 'spread', sec: 2, hold: 'pin', shot: 'face', on: () => { say(LINES.spread)(); if (!had) { this.backTo[one] = 0.5; this.grip(a, this.wrist(one), this.spot(0.02, 1.3, -0.13)); } }, at: [[0.5, () => { playSfx('kick'); this.host.shake(0.04); }]] });
+      bs.push({ id: 'spread', sec: 2, hold: 'pin', shot: 'face', on: () => { say(LINES.spread)(); if (!had) { this.backTo[one] = 0.5; this.grip(a, this.wrist(one), this.spot(0.02, 1.3, -0.1, [0, 0, 1])); } }, at: [[0.5, () => { playSfx('kick'); this.host.shake(0.04); }]] });
       cuff();
       bs.push({ id: 'search', sec: 3.2, hold: 'held', shot: 'top', on: () => { say(LINES.rights)(); pat(0.34, 0.86); }, at: [[0.4, () => playSfx('cloth')], [1.6, () => this.radio()]] });
       bs.push({ id: 'up', sec: 1, hold: 'held', shot: 'front', on: () => { say(LINES.up)(); this.set(m, 'stand', 0.7); this.set(a, 'hold', 0.6); this.by(a, 0.3, -0.45, -0.3); this.grip(a, this.elbow(0), this.elbow(1)); this.set(b, 'stand', 0.4); this.grip(b, null, null); } });
     } else if (L) {
       bs.push({ id: 'march', sec: 0.2, hold: 'walk', shot: 'walk', until: near, on: () => { say(LINES.curb)(); this.set(m, 'seized', 0.3); this.march([L], L.yaw, 2.2); this.by(a, 0.12, -0.52, 0, 6); this.by(b, -1.6, 0.4, 0.8, 4); } });
-      bs.push({ id: 'knees', sec: 1.35, hold: 'down', shot: 'low', on: () => { this.set(m, 'kneel', 0.6); this.set(a, 'lean', 0.6); this.by(a, 0.24, -0.62, -0.2); this.grip(a, this.spot(-0.14, 1.36, -0.02), this.elbow(1)); this.by(b, -1.3, 1.5, Math.PI + 0.7); if (!had) this.backTo[one] = 0.5; }, at: [[0.42, () => { playSfx('thud'); this.host.shake(0.09); }]] });
+      bs.push({ id: 'knees', sec: 1.35, hold: 'down', shot: 'low', on: () => { this.set(m, 'kneel', 0.6); this.set(a, 'lean', 0.6); this.by(a, 0.24, -0.62, -0.2); this.grip(a, this.spot(-0.14, 1.5, 0, [0.15, -1, 0.1], undefined, 0.4), this.elbow(1)); this.by(b, -1.3, 1.5, Math.PI + 0.7); if (!had) this.backTo[one] = 0.5; }, at: [[0.42, () => { playSfx('thud'); this.host.shake(0.09); }]] });
       cuff();
       bs.push({ id: 'sit', sec: 1.5, hold: 'held', shot: 'front', on: () => { say(LINES.sit)(); this.set(m, 'sit', 0.9); this.grip(a, this.elbow(0), this.elbow(1)); this.by(b, -1.5, 1.55, Math.PI + 0.75); this.set(b, 'stand', 0.4); this.grip(b, null, null); this.taser.visible = false; }, at: [[0.75, () => playSfx('cloth')]] });
-      bs.push({ id: 'search', sec: 4, hold: 'held', shot: 'face', on: () => { say(LINES.rights)(); this.set(a, 'crouch', 0.6); this.by(a, 0.85, 0.45, -2.1, 2.6); this.grip(a, this.spot(0.2, 1.1, 0.05), this.own_(a, 0.18, 0.5, 0.3)); }, at: [[1.9, () => { this.cut('over'); this.radio(); }]] });
+      bs.push({ id: 'search', sec: 4, hold: 'held', shot: 'face', on: () => { say(LINES.rights)(); this.set(a, 'crouch', 0.6); this.by(a, 0.85, 0.45, -2.1, 2.6); this.grip(a, this.spot(0.17, 1.1, 0.06, [-1, 0, 0], () => [0, Math.sin(this.clock * 1.6) * 0.1, 0]), this.elbow(1)); }, at: [[1.9, () => { this.cut('over'); this.radio(); }]] });
       bs.push({ id: 'up', sec: 1.7, hold: 'held', shot: 'low', on: () => { say(LINES.up)(); this.set(m, 'kneel', 0.55); this.set(a, 'lean', 0.4); this.by(a, 0.32, -0.42, -0.35); this.grip(a, this.elbow(0), this.elbow(1)); this.set(b, 'stand', 0.4); this.grip(b, null, null); }, at: [[0.65, () => { this.set(m, 'stand', 0.7); playSfx('cloth'); }], [1.1, () => this.set(a, 'hold', 0.5)]] });
     }
     const c = this.car;
@@ -401,8 +444,8 @@ export class ArrestScene {
         const q = from(c, this.side * 1.55, 0.35); this.stay(b, { ...q, yaw: c.yaw + Math.PI + this.side * 0.5 }, 2.7); this.set(b, 'stand', 0.4); this.grip(b, null, null);
       }, at: [[0.9, () => this.hang()]] });
       bs.push({ id: 'load', sec: 1.75, hold: 'load', shot: 'door', on: () => {
-        say(LINES.load)(); this.hang(); this.set(m, 'duck', 0.6); this.grip(a, this.spot(-0.02, 1.72, -0.03), this.elbow(1));
-      }, at: [[0.5, () => { const s = from(c, this.side * 0.42, -0.86); this.stay(m, { x: s.x, z: s.z, yaw: c.yaw }, 1.9); }], [0.95, () => { this.set(m, 'seat', 0.5); this.by(a, 0, 0); const q = from(c, this.side * 1.75, -1.25); this.stay(a, { ...q, yaw: c.yaw - (this.side * Math.PI) / 2 }); }]] });
+        say(LINES.load)(); this.hang(); this.set(m, 'duck', 0.6); this.grip(a, this.crown, this.elbow(1));
+      }, at: [[0.5, () => { const s = from(c, this.side * 0.42, -0.86); this.stay(m, { x: s.x, z: s.z, yaw: c.yaw }, 1.9); }], [0.95, () => { this.grip(a, null, null); this.set(m, 'seat', 0.5); this.by(a, 0, 0); const q = from(c, this.side * 1.75, -1.25); this.stay(a, { ...q, yaw: c.yaw - (this.side * Math.PI) / 2 }); }]] });
       bs.push({ id: 'shut', sec: 0.55, hold: 'load', shot: 'door', on: () => { this.grip(a, null, null); this.set(a, 'stand', 0.4); if (this.door) { this.door.want = 0; this.door.speed = 5; } }, at: [[0.3, () => { playSfx('car_shut'); this.rock = 0.8; this.host.shake(0.05); }]] });
       bs.push({ id: 'back', sec: 4.2, hold: 'back', shot: 'window', on: () => { say(LINES.back)(); const q = from(c, this.side * 1.5, -2.7); this.stay(a, { ...q, yaw: c.yaw + this.side * 0.8 }, 2.2); } });
     }
@@ -491,7 +534,7 @@ export class ArrestScene {
   }
   private tidy(keep = false): void {
     this.host.torch.intensity = 0;
-    for (const c of [this.a, this.b]) if (c) c.h.group.visible = false;
+    for (const c of [this.a, this.b]) if (c) { c.h.group.visible = false; fist(c.h.leftArm, 0.2); fist(c.h.rightArm, 0.2); }
     if (this.rig) { this.rig.group.visible = false; const s = (this.rig.group.userData.car as CarRig).shell; s.rotation.z = 0; }
     this.door?.put(); this.door = null;
     this.taser.visible = this.wires.visible = false;
@@ -536,8 +579,8 @@ export class ArrestScene {
       q.gone += (v - q.gone) * Math.min(1, dt * 10); q.step += v * dt * 2.7;
       q.yaw += wrap(g.yaw - q.yaw) * Math.min(1, dt * 8);
       q.y += (this.host.ground(q.x, q.z) - q.y) * Math.min(1, dt * 14);
-      q.k = Math.min(1, q.k + dt / q.sec);
-      for (const i of [0, 1] as const) q.hw[i] += ((q.hands[i] ? 1 : 0) - q.hw[i]) * Math.min(1, dt * 9);
+      q.k = Math.min(1, q.k + dt / q.sec); q.eased = Math.min(1, dt * 9);
+      for (const i of [0, 1] as const) q.told[i] = Math.min(1, q.told[i] + dt / 0.42);
     }
     for (const i of [0, 1] as const) this.back[i] += clamp(this.backTo[i] - this.back[i], -dt * 2.6, dt * 1.9);
     const m = this.m;
@@ -560,8 +603,41 @@ export class ArrestScene {
       P.set(0, HIP, 0).applyQuaternion(h.body!.quaternion); h.body!.position.lerpVectors(U, W, k).sub(P);
     }
     g.position.set(q.x, q.y + seat, q.z); g.rotation.set(0, q.yaw, 0, 'YXZ'); g.updateMatrixWorld(true);
-    if (q === this.m) { this.arms(h, this.back); return; }
-    for (const i of [0, 1] as const) { const r = q.hands[i]; if (r) handTo(i ? h.rightArm : h.leftArm, r(), DOWN_POLE[i], q.hw[i]); fist(i ? h.rightArm : h.leftArm, r ? 0.62 : 0.2); }
+    if (q === this.m) { this.arms(h, this.back); g.updateMatrixWorld(true); return; }
+    q.plain = restPose(h);
+    const at = ([0, 1] as const).map((i) => {
+      const t = q.hands[i]?.(q); if (!t || t instanceof THREE.Vector3) { q.near[i] = 1; return null; }
+      const d = (i ? h.rightArm : h.leftArm).getWorldPosition(U).distanceTo(t.at); q.near[i] += clamp((1 - ease((d - 0.95) / 0.35)) * (1 - ease((this.miss[q === this.a ? 'a' : 'b'][i] - 0.07) / 0.12)) - q.near[i], -q.eased * 0.4, q.eased * 0.4);
+      return d < 1.2 ? t.at : null;
+    }) as [V3 | null, V3 | null];
+    const down = q.pose === 'knee' || q.pose === 'legs' || q.pose === 'crouch', want = reachFor(h, at, { lean: down ? 0.75 : 0.6, step: down ? 0.22 : 0.45, dip: down ? 0 : 0.32 });
+    want.forEach((v, n) => { q.stoop[n] += (v - q.stoop[n]) * q.eased; });
+    bend(h, q.stoop);
+    for (const i of [0, 1] as const) this.touch(q, i);
+  }
+  /** How far out of reach anything is, in metres. */
+  readonly miss = { a: [0, 0], b: [0, 0] };
+  /** One officer's hand, on whatever it has been told to be on. */
+  private touch(q: Actor, i: 0 | 1): void {
+    const arm = i ? q.h.rightArm : q.h.leftArm, g = q.laid[i], t = q.hands[i]?.(q), k = ease(q.told[i]), was = q.held[i], miss = this.miss[q === this.a ? 'a' : 'b'];
+    miss[i] = 0;
+    if (!t || t instanceof THREE.Vector3) {
+      g.curl = 0; fist(arm, t ? 0.62 : 0.2); if (t) handTo(arm, t, DOWN_POLE[i], 1);
+      if (was && k < 1) comeFrom(arm, was, k, t ? 0.62 : 0.2, 0);
+      q.arms[i] = heavy(arm, q.arms[i], q.eased);
+      return;
+    }
+    place(arm, t, DOWN_POLE[i], g);
+    if (q.from[i] && q.told[i] < 0.3 && q.from[i]!.q.angleTo(g.q) > 1.5) q.from[i] = null; // too far round to turn in the air
+    const f = q.from[i], first = !f && q.told[i] < 0.15;
+    if (f && k < 1) { // off one thing and on to the next, without going through anybody
+      const hop = Math.sin(k * Math.PI) * Math.min(1, f.p.distanceTo(g.p) / 0.2);
+      g.p.lerpVectors(f.p, g.p, k).addScaledVector(t.into, -hop * 0.07); g.q.copy(f.q.clone().slerp(g.q, k)); g.curl = Math.max(0.1, g.curl - hop * 0.35); g.thumb = Math.max(0, g.thumb - hop * 0.35);
+    }
+    miss[i] = lay(arm, g, DOWN_POLE[i], ease(q.near[i]), first ? 1 : 0.2, f ? Math.sin(k * Math.PI) : 0);
+    if (!f && was && k < 1) comeFrom(arm, was, k, g.curl, g.thumb);
+    q.arms[i] = heavy(arm, q.arms[i], q.eased);
+    if (g.pinch && this.held) { if (!f && k < 0.3) this.held = null; else palmAt(arm, g, this.held.p).addScaledVector(t.into, 0.041); } // it is wherever the fingers are
   }
   /** Your own two hands: behind you as far as they have been pulled, and otherwise doing what hands do. */
   private arms(h: Human, back: [number, number]): void {
@@ -597,9 +673,9 @@ export class ArrestScene {
     if (!this.live) return;
     const { a, b, m } = this;
     if (m.h !== this.host.me()) m.h = this.host.me();
-    this.draw(m); this.draw(a); this.draw(b);
-    this.cuffs.put(m.h, this.worn, this.clock);
-    if (this.taser.visible) { const l = lowOf(b.h.rightArm); l.localToWorld(this.taser.position.copy(l.children[0].position).multiplyScalar(1.08)); this.taser.position.y += 0.03; this.taser.rotation.set(0, b.yaw, 0); }
+    this.held = null; this.draw(m); this.draw(a); this.draw(b);
+    this.cuffs.put(m.h, this.worn, this.clock, this.held);
+    if (this.taser.visible) { const l = lowOf(b.h.rightArm); l.localToWorld(this.taser.position.copy(l.userData.knuckle as V3).multiplyScalar(1.08)); this.taser.position.y += 0.03; this.taser.rotation.set(0, b.yaw, 0); }
     this.sparks();
     const shell = this.car && this.rig ? (this.rig.group.userData.car as CarRig).shell : null;
     if (shell) shell.rotation.z = Math.sin(this.clock * 21) * 0.02 * this.rock * (this.own ? 0 : 1);
@@ -659,7 +735,7 @@ export class ArrestScene {
       case 'hands': case 'hands2': {
         const f = this.cheek > 0, w = wristOf(f ? m.h.rightArm : m.h.leftArm, new THREE.Vector3()), q = wristOf(f ? m.h.leftArm : m.h.rightArm, new THREE.Vector3()), two = this.shot === 'hands2';
         look.copy(w).lerp(q, two ? 0.5 : 0.1);
-        if (m.pose === 'prone') put(at, -0.62, 0.95 - t * 0.04, two ? -0.45 : 0.42); else if (m.pose === 'bonnet') put(at, this.cheek * 0.78, 1.6 - t * 0.03, two ? -0.55 : -0.15); else put(at, -0.68, two ? 1.15 : 0.98, two ? -0.8 : -0.55);
+        if (m.pose === 'prone') { if (two) put(at, -0.68, 0.8 - t * 0.02, 0.12); else put(at, -0.8, 0.62 + t * 0.03, 0.02 - t * 0.04); } else if (m.pose === 'bonnet') put(at, this.cheek * (two ? 0.6 : 0.78), (two ? 1.8 : 1.6) - t * 0.03, two ? -0.02 : -0.15); else put(at, -0.7, 0.7 + t * 0.03, -0.6);
         break;
       }
       case 'top': if (m.pose === 'bonnet') { put(at, this.cheek * (2.5 - t * 0.06), 1.62, 1.1); put(look, 0, 0.98, 0.15, m); } else { put(at, -1.95 + t * 0.05, 1.35 - t * 0.06, 1.25); put(look, 0.1, 0.25, 0.1, m); } break;
@@ -679,7 +755,7 @@ export class ArrestScene {
     this.frame(this.mirror, this.cam, this.look);
     // Always somebody with a torch, and never pointing it where you would like
     const inside = this.shot === 'window', close = inside || /hands|face/.test(this.shot), lamp = this.host.torch;
-    lamp.intensity = Math.max(inside ? 3 : 0, this.host.dusk() * (close ? 3.2 : 7));
+    lamp.intensity = Math.max(inside ? 3 : /hands/.test(this.shot) ? 1.5 : 0, this.host.dusk() * (close ? 3.2 : 7));
     if (inside && this.car) { const q = from(this.car, this.side * 0.12, -0.45); lamp.pos.set(q.x, this.host.ground(this.car.x, this.car.z) + 1.42, q.z); }
     else lamp.pos.copy(this.look).lerp(this.cam, close ? 0.85 : 0.6).setY(this.cam.y + (close ? 0.35 : 0.9));
     // Somebody is holding this camera, and you are not making it easy
@@ -687,7 +763,7 @@ export class ArrestScene {
     const at = this.cam.clone(), look = this.look.clone();
     at.x += Math.sin(t * 1.7) * w; at.y += Math.sin(t * 2.3 + 1) * w; at.z += Math.cos(t * 1.9) * w;
     look.x += Math.sin(t * 7.1) * w * 0.7; look.y += Math.sin(t * 8.3) * w * 0.7;
-    if ((this.crowdT -= dt) <= 0) { this.crowdT = 0.2; this.crowd = !/hands|window|face/.test(this.shot) && this.crowded() > 0; }
+    if ((this.crowdT -= dt) <= 0) { this.crowdT = 0.2; this.crowd = !/hands|window|face/.test(this.shot) && (this.crowded() > 0 || (this.shot === 'walk' && (this.host.blocked(this.cam.x, this.cam.z, 0.9) || this.host.sight(this.look, this.cam) < 0.97))); }
     this.lift += ((this.crowd ? 1 : 0) - this.lift) * Math.min(1, dt * 3); at.y += this.lift * 0.95; // over their heads
     const f = this.host.sight(this.look, at);
     if (f < 1) at.lerpVectors(this.look, at, Math.min(1, Math.max(f, 0.7 / Math.max(0.7, look.distanceTo(at)))));

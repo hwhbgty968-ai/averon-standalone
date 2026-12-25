@@ -38,7 +38,7 @@ type Stuff = 0 | 1 | 2 | 3 | 4 | 5;
 /** Body part tint slots for the instanced crowd: skin, top, trousers, dark. */
 type Slot = 0 | 1 | 2 | 3;
 
-const B = { body: 0, la: 1, laLow: 2, ra: 3, raLow: 4, ll: 5, llLow: 6, rl: 7, rlLow: 8, head: 9, lk: 10, lt: 11, rk: 12, rt: 13 }; // k and t: finger knuckles and tips
+const B = { body: 0, la: 1, laLow: 2, ra: 3, raLow: 4, ll: 5, llLow: 6, rl: 7, rlLow: 8, head: 9, lk: 10, lt: 11, rk: 12, rt: 13, lw: 14, rw: 15, lh: 16, rh: 17 }; // k and t: finger knuckles and tips; w and h: wrist and thumb
 // Joint heights of the crowd body, for the shader that walks it
 export const HIP = 0.93;
 export const KNEE = 0.42;
@@ -633,11 +633,16 @@ function* tailor(o: Look, lod: number, shape: Shape): Generator<void, THREE.Buff
   yield;
   const hands = Sheet.of(shape, ['hand'], Math.min(2, lod + 1));
   yield;
-  for (let i = 0; i < hands.count; i++) { // fingers bend at two joints; the thumb stays with the palm
-    const [x, y, z] = hands.at(i);
-    if (y > 0.08 || (y > -0.14 && z > 1 && Math.abs(x) < 1.82)) continue;
-    const m = ss(0.08, -0.14, y), t = ss(-0.3, -0.48, y) * m, r = x > 0;
-    [r ? B.raLow : B.laLow, r ? B.rk : B.lk, r ? B.rt : B.lt, 0, Math.round((1 - m) * 255), Math.round((m - t) * 255), Math.round(t * 255), 0].forEach((v, k) => { hands.w[i * 8 + k] = v; });
+  for (let i = 0; i < hands.count; i++) { // fingers bend at two joints, the thumb at one, and all of it at the wrist
+    const [x, y, z] = hands.at(i), r = x > 0, put = (...v: number[]): void => v.forEach((q, k) => { hands.w[i * 8 + k] = q; });
+    if (y > 0.64) continue; // the seam with the forearm is above here, and has to stay shut
+    if (y > 0.08 || (y > -0.14 && z > 1 && Math.abs(x) < 1.82)) {
+      const w = Math.round(ss(0.64, 0.16, y) * 255), h = Math.round(ss(0.6, 0.95, z) * ss(0.6, 0.3, y) * w);
+      put(r ? B.raLow : B.laLow, r ? B.rw : B.lw, r ? B.rh : B.lh, 0, 255 - w, w - h, h, 0);
+      continue;
+    }
+    const m = ss(0.08, -0.14, y), t = ss(-0.3, -0.48, y) * m;
+    put(r ? B.rw : B.lw, r ? B.rk : B.lk, r ? B.rt : B.lt, 0, 255 - Math.round((m - t) * 255) - Math.round(t * 255), Math.round((m - t) * 255), Math.round(t * 255), 0);
   }
   T.sheet(hands, o.skin, 0, 0, { ao: 0.8 });
   yield;
@@ -996,6 +1001,9 @@ export function redress(group: THREE.Object3D, idx: number, isPlayer: boolean, u
   if (S) group.traverse((o) => { if (o instanceof Figure) o.dress(`${who}|${uniform ? JSON.stringify(uniform) : ''}`, (lod) => tailor(look, lod, S)); });
 }
 
+/** The whole hand: how closed, which way the wrist is turned, and how far round the thumb is. */
+export function hand(arm: THREE.Object3D, k: number, turn: THREE.Quaternion | null, thumb: number): void { ((arm.userData.lower as THREE.Object3D | undefined)?.userData.hand as ((k: number, t: THREE.Quaternion | null, h: number) => void) | undefined)?.(k, turn, thumb); }
+
 /** Closes a hand: 0 relaxed, 1 a tight fist. */
 export function fist(arm: THREE.Object3D, k: number): void { ((arm.userData.lower as THREE.Object3D | undefined)?.userData.fist as ((k: number) => void) | undefined)?.(k); }
 
@@ -1026,12 +1034,26 @@ export function buildHuman(idx: number, isPlayer: boolean, uniform?: Uniform): H
     Object.defineProperty(head.userData, 'face', { value: face, writable: true, configurable: true });
     return face;
   } });
-  const fingers = (s: number, low: THREE.Bone): [THREE.Bone, THREE.Bone] => {
+  const fingers = (s: number, low: THREE.Bone): THREE.Bone[] => {
     const u = bone([J.wrist[0] * s - 0.003 * s - J.elbow[0] * s, J.wrist[1] - 0.076 * (S.k / 0.1) - J.elbow[1], J.wrist[2] - J.elbow[2] + 0.02], low), t = bone([-0.004 * s, -0.038 * (S.k / 0.1), 0], u);
-    low.userData.fist = (k: number): void => { u.rotation.z = -1.25 * k * s; t.rotation.z = -1.5 * k * s; };
-    return [u, t];
+    // The wrist and thumb come after the knuckles, which plenty of people look for first. Nothing hangs off the wrist: it is all carried round with it.
+    const k1 = S.k / 0.1, w = bone([J.wrist[0] * s - J.elbow[0] * s, J.wrist[1] - J.elbow[1], J.wrist[2] - J.elbow[2]], low), h = bone([w.position.x - 0.004 * s, w.position.y - 0.024 * k1, w.position.z + 0.034 * k1], low);
+    const u0 = u.position.clone(), h0 = h.position.clone(), curl = new THREE.Quaternion(), e = new THREE.Euler();
+    low.userData.wrist = w.position.clone(); low.userData.palm = w; low.userData.knuckle = u0; low.userData.side = s;
+    low.userData.hand = (k: number, turn: THREE.Quaternion | null = null, thumb = 0): void => {
+      low.userData.closed = k; low.userData.thumb = thumb;
+      if (turn) w.quaternion.copy(turn); else w.quaternion.identity();
+      u.position.copy(u0).sub(w.position).applyQuaternion(w.quaternion).add(w.position);
+      h.position.copy(h0).sub(w.position).applyQuaternion(w.quaternion).add(w.position);
+      u.quaternion.copy(w.quaternion).multiply(curl.setFromEuler(e.set(0, 0, -1.25 * k * s)));
+      h.quaternion.copy(w.quaternion).multiply(curl.setFromEuler(e.set(0.35 * thumb, 0, -0.95 * thumb * s)));
+      t.rotation.z = -1.5 * k * s;
+    };
+    low.userData.fist = low.userData.hand;
+    return [u, t, w, h];
   };
-  root.add(new Figure(key, (lod) => tailor(look, lod, S), [body, la, la2, ra, ra2, ll, ll2, rl, rl2, head, ...fingers(-1, la2), ...fingers(1, ra2)]));
+  const hl = fingers(-1, la2), hr = fingers(1, ra2);
+  root.add(new Figure(key, (lod) => tailor(look, lod, S), [body, la, la2, ra, ra2, ll, ll2, rl, rl2, head, ...hl.slice(0, 2), ...hr.slice(0, 2), hl[2], hr[2], hl[3], hr[3]]));
   return { group, leftArm: la, rightArm: ra, leftLeg: ll, rightLeg: rl, body, head };
 }
 
@@ -1047,7 +1069,7 @@ export function crowdGeometry(fem = false): THREE.BufferGeometry {
   const work = tailor({ ...look, style: 6, cut: fem ? 1 : 0, hat: undefined, pack: false, glasses: false, beard: 0, top: w, legs: w, skin: w, hair: w, shoe: w, under: w }, 2, shapeOf(look.mix));
   let r = work.next(); while (!r.done) r = work.next();
   const g = r.value, si = g.getAttribute('skinIndex'), n = si.count, limb = new Float32Array(n);
-  for (let i = 0; i < n; i++) { const k = si.getX(i); limb[i] = k === B.la || k === B.laLow || k === B.lk || k === B.lt ? 2 : k === B.ra || k === B.raLow || k === B.rk || k === B.rt ? -2 : k === B.ll || k === B.llLow ? -1 : k === B.rl || k === B.rlLow ? 1 : 0; }
+  for (let i = 0; i < n; i++) { const k = si.getX(i); limb[i] = k === B.la || k === B.laLow || k === B.lk || k === B.lt || k === B.lw || k === B.lh ? 2 : k === B.ra || k === B.raLow || k === B.rk || k === B.rt || k === B.rw || k === B.rh ? -2 : k === B.ll || k === B.llLow ? -1 : k === B.rl || k === B.rlLow ? 1 : 0; }
   g.setAttribute('aLimb', new THREE.BufferAttribute(limb, 1));
   g.setAttribute('aPart', g.getAttribute('aSlot'));
   g.setAttribute('aTint', g.getAttribute('color'));
