@@ -68,7 +68,7 @@ export class AgencyUI {
     if (ev === 'doubt') this.asked = true;
     if (this.asked && wild && !h.on && !w.crime.wanted.stars) { this.asked = false; this.bothAsk(); }
     if (wild && !h.busy && band(a.eye) >= 2 && !a.inside && --this.follow <= 0) { this.follow = 95 + Math.random() * 70; if (Math.random() < 0.6) h.tail(); else h.park(); }
-    if (out) for (const d of [...this.due]) { this.due.delete(d); if (d === 'team') w.crime.hireGuards(360); else this.car(); }
+    if (out) for (const d of [...this.due]) { this.due.delete(d); if (d === 'team') w.crime.hireGuards(360, true); else this.car(); }
     this.show();
     if (this.ui.showing === 'Agency' && a.jobs !== this.drawn) this.ui.redraw();
   }

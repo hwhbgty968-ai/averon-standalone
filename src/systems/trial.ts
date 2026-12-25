@@ -146,7 +146,7 @@ export function openDocket(c: CaseFile, iv: Interview, mem: string[], o: { minor
   return {
     minor, hold: o.hold, step: minor ? 'plea' : 'bail', n: 0, months: 0, held: 0, saga, trail: [{ m: 0, text: 'Arrested and charged' }], breaks, sit: 0, tries: 1,
     iv: { ...iv }, lawyer: iv.lawyer, prep: { investigator: false, motion: false, leaned: false },
-    list, guilt: start(iv), trust: iv.trust, bars: minor ? [54] : Array.from({ length: 12 }, () => bar(rnd)), events: [], defence: [], refused: 0,
+    list, guilt: start(iv), trust: iv.trust, bars: minor ? [47] : Array.from({ length: 12 }, () => bar(rnd)), events: [], defence: [], refused: 0,
   };
 }
 /** Caught again before it was over, for something else. The new evidence joins the old. */

@@ -301,10 +301,10 @@ export class CrimeWorld {
   }
 
   /** Two bodyguards for a few minutes. They deal with gangs, never with the police. */
-  hireGuards(sec: number): void {
+  hireGuards(sec: number, agents = false): void {
     const p = this.host.player();
     for (const f of this.fighters.filter((q) => q.role === 'ally')) this.drop(f);
-    for (const o of [-1.6, 1.6]) this.arm(this.spawn('ally', p.x + o, p.z - 1.5, 'follow', 110, 30 + Math.round(o)));
+    for (const o of [-1.6, 1.6]) this.arm(this.spawn('ally', p.x + o, p.z - 1.5, 'follow', 110, 30 + Math.round(o), agents ? SUIT : undefined));
     this.guardT = sec;
   }
   get guardsLeft(): number { return this.fighters.some((f) => f.role === 'ally') ? this.guardT : 0; }

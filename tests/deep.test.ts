@@ -3,6 +3,7 @@ import { NOTICE, HUNT_AT, band, callOff, grade, inTheChair, newAgency, notice, s
 import { BUYERS, GOODS, HOUSES, HOUSE_JOBS, POSTS, TwentyOne, cases, has, jobFor, lean, load, newDeep, place, please, retail, room, seize, sell, slots, sum, tickDeep, wholesale } from '../src/systems/deep';
 import { AGAIN, BOXES, HINTS, LAST, NEED, SUSPECTS, THORNE, WICK, botched, did, errandDone, finished, meeting, newThread, nextJob, tickThread, type ThreadId } from '../src/systems/saga';
 import { CITY_CELLS } from '../src/systems/cityPlan';
+import { Gigs } from '../src/ui/gigs';
 
 describe('the two closed doors', () => {
   for (const id of ['wick', 'thorne'] as ThreadId[]) {
@@ -69,10 +70,35 @@ describe('the agency', () => {
     notice(a, 'heist'); notice(b, 'heist', { spy: true }); notice(c, 'heist');
     expect(b.eye).toBeCloseTo(a.eye / 2); expect(c.eye).toBeLessThan(b.eye);
   });
+  it('both sides can only be fooled for so long, and it really does come to a head', () => {
+    const a = newAgency(); a.inside = true;
+    let got: unknown = null;
+    for (let i = 0; i < 4000 && got !== 'doubt'; i++) { if (i % 20 === 0) a.doubt = Math.min(100, a.doubt + 4); got = tickAgency(a, false); }
+    expect(got).toBe('doubt'); // it fades every second, so the limit has to be one it can still reach
+    a.side = 'gsa'; a.doubt = 100;
+    expect(tickAgency(a, false)).not.toBe('doubt');
+  });
   it('the chair: every answer costs something, and offering your services makes a telephone ring', () => {
     const quiet = inTheChair(newAgency(), 'silent', 1000), name = inTheChair(newAgency(), 'name', 1000), a = newAgency(), offer = inTheChair(a, 'offer', 1000);
     expect(quiet.cash).toBeGreaterThan(offer.cash); expect(name.standing).toBeLessThan(0); expect(a.thread.rest).toBe(0); expect(a.eye).toBeLessThan(HUNT_AT);
     a.eye = 90; a.hunt = 5; callOff(a); expect(a.eye).toBe(20); expect(grade(0)).toBe(0); expect(grade(500)).toBe(4);
+  });
+});
+
+describe('people you follow', () => {
+  it('walk along pavements, and never through a building', () => {
+    for (let n = 0; n < 6; n++) for (const c of CITY_CELLS) {
+      if (Math.abs(c.cx) > 560 || Math.abs(c.cz) > 560) continue;
+      let at = { x: c.cx + 7, z: c.z1 + 1.9 };
+      for (const to of Gigs.prototype.stroll.call(null as never, c)) {
+        for (let i = 0; i <= 40; i++) {
+          const x = at.x + ((to.x - at.x) * i) / 40, z = at.z + ((to.z - at.z) * i) / 40;
+          const hit = CITY_CELLS.find((q) => x > q.x0 + 0.5 && x < q.x1 - 0.5 && z > q.z0 + 0.5 && z < q.z1 - 0.5);
+          expect(hit?.name, `${c.name}: ${x.toFixed(0)}, ${z.toFixed(0)}`).toBeUndefined();
+        }
+        at = to;
+      }
+    }
   });
 });
 
