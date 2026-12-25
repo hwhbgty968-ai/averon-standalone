@@ -39,4 +39,19 @@ describe('a gun, seen from behind it', () => {
       expect((h.leftArm.userData.lower as THREE.Object3D).rotation.y).toBe(0);
     });
   }
+
+  it('stays in the hand of somebody falling, and is back in both when they are up', () => {
+    const p = new Gunplay(), h = body(), spine = new THREE.Bone();
+    h.group.add(spine); spine.add(h.leftArm, h.rightArm);
+    p.ammo = { owned: () => true, spare: () => 90, take: (_, n) => n, quiet: () => false, care: () => newCare() };
+    p.attach(h.group, spine); p.equip('sidewinder'); p.wear(null, 'drover');
+    p.hold(h, 1 / 60, 0, 0);
+    const m = p.model!, low = h.leftArm.userData.lower as THREE.Object3D, gap = (): number => { h.group.updateWorldMatrix(true, true); return m.getWorldPosition(new THREE.Vector3()).distanceTo(low.getWorldPosition(new THREE.Vector3())); };
+    const was = gap(), slung = spine.children.find((c) => !(c as THREE.Bone).isBone)!;
+    expect(slung.visible).toBe(true); // bends with the back it hangs on
+    p.cling(h); spine.rotation.x = 1.4; h.leftArm.rotation.x += 1;
+    expect(gap()).toBeCloseTo(was);
+    spine.rotation.x = 0; p.hold(h, 1 / 60, 0, 0);
+    expect(m.parent).toBe(h.group);
+  });
 });

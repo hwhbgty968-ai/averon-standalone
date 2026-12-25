@@ -170,6 +170,7 @@ crime.onEscaped = () => {
   topStars = 0;
 };
 crime.onAgentDown = () => store.under.seenBy('agent');
+world.onSting = (from) => ui.sting(from);
 crime.onHurt = (dmg, by) => {
   ui.flashHurt(Math.min(0.7, 0.15 + dmg * 0.05));
   world.addShake(0.03 + dmg * 0.012);

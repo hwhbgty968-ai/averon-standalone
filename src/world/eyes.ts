@@ -18,6 +18,7 @@ function closeUp(m: THREE.Material, arms: boolean): THREE.Material {
   if (had) return had;
   const c = m.clone(), before = m.onBeforeCompile, key = m.customProgramCacheKey();
   c.defines = { ...m.defines };
+  if (!arms && 'roughness' in c) (c as THREE.MeshStandardMaterial).roughness = Math.max(0.58, (c as THREE.MeshStandardMaterial).roughness); // a lamp overhead must not blind you off your own sights
   c.customProgramCacheKey = () => `${key}|close${arms ? '-arms' : ''}`;
   c.onBeforeCompile = (sh, r) => {
     before.call(m, sh, r);

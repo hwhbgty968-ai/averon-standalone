@@ -344,9 +344,13 @@ export class Gunplay {
   private models = new Map<GunId, THREE.Group>();
   private worn = new Map<GunId, THREE.Group>();
   private body: THREE.Object3D | null = null;
+  private spine: THREE.Object3D | null = null;
   ammo: Ammo = { owned: () => false, spare: () => 0, take: () => 0, quiet: () => false, care: () => undefined };
 
-  attach(body: THREE.Object3D): void { this.body = body; }
+  /** `spine`: what turns when they bend, so what is on their back goes with it. */
+  attach(body: THREE.Object3D, spine?: THREE.Object3D): void { this.body = body; this.spine = spine ?? body; }
+  /** Falling: it stays in the hand that has it, wherever that goes. The next `hold` takes it back. */
+  cling(h: Human): void { const m = this.model, low = lowerOf(h.leftArm); if (m && low && m.parent === this.body) low.attach(m); }
 
   private at = V();
   private turn = new THREE.Quaternion();
@@ -356,6 +360,9 @@ export class Gunplay {
   /** 0 to 1: how far it is up to your eye. */
   sighted = 0;
   private lag = { yaw: 0, pitch: 0, x: 0, y: 0 };
+  private blow = 1;
+  /** Hit somebody with it. */
+  bash(): void { this.blow = 0; }
   /** How far the body stands side-on behind a long gun. */
   twist = 0;
 
@@ -363,6 +370,7 @@ export class Gunplay {
   hold(h: Human, dt: number, pitch: number, stride: number): void {
     const m = this.model;
     if (!m) return;
+    if (this.body && m.parent !== this.body) { this.body.add(m); m.scale.setScalar(1); this.placed = false; }
     const r = rigOf(m), k = this.jammed ? -1 : this.changing, up = k < 0 && (this.aiming || this.ready > 0), long = this.long, rec = this.recoil;
     const turnTo = up && long ? 0.6 : 0;
     this.twist += (turnTo - this.twist) * Math.min(1, dt * 12);
@@ -372,7 +380,12 @@ export class Gunplay {
     else if (long) { to.set(-0.1, 1.1 + Math.abs(Math.sin(stride)) * 0.012, 0.22); e.set(0.62, 0.72, -0.12); }
     else { to.set(-0.235, 0.985, 0.17 + Math.sin(stride) * 0.05); e.set(0.98, 0.05, 0); }
     if (this.eyes) this.own(this.eyes, r, k, pitch, stride, dt, to, e); else this.sighted = 0;
-    const q = new THREE.Quaternion().setFromEuler(e), s = this.placed ? 1 - Math.exp(-dt * (this.eyes ? 16 : up ? 20 : 12)) : 1;
+    if (this.blow < 1) { // out and across, then back
+      this.blow = Math.min(1, this.blow + dt / 0.34);
+      const b = Math.sin(Math.PI * Math.pow(this.blow, 0.6));
+      to.x += 0.1 * b; to.y += 0.07 * b; to.z += (this.eyes ? 0.2 : 0.3) * b; e.x -= 0.5 * b; e.y += (long ? 0.9 : 0.55) * b; e.z += 0.5 * b;
+    }
+    const q = new THREE.Quaternion().setFromEuler(e), s = this.blow < 1 ? 1 - Math.exp(-dt * 34) : this.placed ? 1 - Math.exp(-dt * (this.eyes ? 16 : up ? 20 : 12)) : 1;
     if (!this.placed && this.eyes) { this.at.copy(to).y -= 0.32; this.turn.copy(q).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), 0.7)); } // up into view
     else { this.at.lerp(to, s); this.turn.slerp(q, s); }
     this.placed = true;
@@ -455,7 +468,7 @@ export class Gunplay {
         if (back) { m.setRotationFromMatrix(new THREE.Matrix4().makeBasis(V(0, 0, 1), V(-0.8, -0.6, 0), V(0.6, -0.8, 0))); m.position.set(0.0, 1.21, -0.175); }
         else { m.rotation.set(id === 'hornet' ? 1.35 : 1.45, 0, 0); m.position.set(id === 'hornet' ? -0.215 : -0.19, 0.985, 0.01); }
         this.worn.set(id, m);
-        this.body.add(m);
+        this.spine!.add(m);
         m.visible = true;
       }
       this.fit(m, id);

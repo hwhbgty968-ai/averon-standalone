@@ -89,7 +89,7 @@ export class JailWorld {
   slot: Slot = 'roll';
   blood: Blood;
   on: (n: JailNews, a?: Agent) => void = () => {};
-  onHurt: (dmg: number, by: string) => void = () => {};
+  onHurt: (dmg: number, by: string, yaw?: number) => void = () => {};
   onFloor: (move: Move, yaw: number) => void = () => {};
   private seenOut = 0;
   private nagged = '';
@@ -466,7 +466,7 @@ export class JailWorld {
             b.done = true;
             const q = FORCE[b.move];
             if (d < q.reach) {
-              if (f === 'you') { const full = q.dmg * (a.kind === 'guard' ? 0.62 : 0.5); playSfx('punch'); this.myHurt = { move: p.blocking ? 'jab' : b.move, t: 0, side: Math.random() < 0.5 ? 1 : -1 }; if (!p.blocking && b.move !== 'jab') this.blood.spray(p.x, 1.5, p.z, a.yaw, 0.2); this.onHurt(p.blocking ? full * 0.2 : full, a.name); if (!p.blocking && b.move !== 'jab' && Math.random() < (b.move === 'cross' ? 0.06 : 0.24)) this.onFloor(b.move, a.yaw); }
+              if (f === 'you') { const full = q.dmg * (a.kind === 'guard' ? 0.62 : 0.5); playSfx('punch'); this.myHurt = { move: p.blocking ? 'jab' : b.move, t: 0, side: Math.random() < 0.5 ? 1 : -1 }; if (!p.blocking && b.move !== 'jab') this.blood.spray(p.x, 1.5, p.z, a.yaw, 0.2); this.onHurt(p.blocking ? full * 0.2 : full, a.name, a.yaw); if (!p.blocking && b.move !== 'jab' && Math.random() < (b.move === 'cross' ? 0.06 : 0.24)) this.onFloor(b.move, a.yaw); }
               else this.land(f as Agent, q.dmg * 0.8, q.push, a.yaw, b.move, a);
             }
           }

@@ -109,6 +109,8 @@ export interface HeistHost {
   free: () => boolean;
   wallAt: (o: THREE.Vector3, d: THREE.Vector3, max: number) => number;
   shake: (v: number) => void;
+  /** Something hit you, going this way. */
+  felt?: (yaw: number, force: number) => void;
   /** Falling, properly. */
   bodies?: Bodies;
 }
@@ -689,6 +691,7 @@ export class HeistWorld {
     if (e.type === 'shot') {
       const f = e.from, from = new THREE.Vector3(o.x + f.x + Math.sin(f.yaw) * 0.6, 1.42, o.z + f.z + Math.cos(f.yaw) * 0.6);
       this.fx.shot(from, new THREE.Vector3(o.x + e.tx, 1.1 + Math.random() * 0.5, o.z + e.tz), !e.hit);
+      if (e.hit) this.host.felt?.(f.yaw, 1);
       playSfx('shot');
     } else if (e.type === 'loot') {
       const l = c.loot[e.loot.id];

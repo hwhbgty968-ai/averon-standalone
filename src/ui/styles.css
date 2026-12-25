@@ -417,6 +417,11 @@ html, body {
 
 .hurt-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 5; opacity: 0; transition: opacity 0.35s ease;
   background: radial-gradient(ellipse at center, rgba(0,0,0,0) 42%, rgba(190,10,20,0.55) 100%); }
+.sting { position: fixed; left: 50%; top: 50%; width: min(58vh, 74vw); aspect-ratio: 1; translate: -50% -50%; pointer-events: none; z-index: 5; border-radius: 50%;
+  background: radial-gradient(closest-side, transparent 88%, rgba(235,40,40,0.95) 89.5%, rgba(235,40,40,0.95) 98%, transparent 100%);
+  -webkit-mask: conic-gradient(from -26deg, transparent 0, #000 16deg 36deg, transparent 52deg); mask: conic-gradient(from -26deg, transparent 0, #000 16deg 36deg, transparent 52deg);
+  animation: sting 1.2s ease-out forwards; }
+@keyframes sting { 0% { opacity: 0; scale: 1.08; } 8% { opacity: 1; scale: 1; } 55% { opacity: 0.85; } 100% { opacity: 0; } }
 .hurt-overlay.low { animation: hurtpulse 1.6s ease-in-out infinite; }
 @keyframes hurtpulse { 0%,100% { filter: brightness(0.8); } 50% { filter: brightness(1.35); } }
 

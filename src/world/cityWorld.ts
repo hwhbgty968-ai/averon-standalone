@@ -249,6 +249,8 @@ const SHARP_KEY = 'averon_sharp_';
 
 teachSeasons();
 const TINT = new THREE.Color();
+/** People face one way and cameras the other. */
+const TURN = new THREE.Quaternion(0, 1, 0, 0);
 export class CityWorld {
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
@@ -496,7 +498,7 @@ export class CityWorld {
     this.playerRA = av.rightArm;
     this.playerLL = av.leftLeg;
     this.playerRL = av.rightLeg;
-    this.guns.attach(av.group);
+    this.guns.attach(av.group, av.body);
     this.playerGroup.position.copy(this.playerPos);
     this.scene.add(this.playerGroup);
 
@@ -2594,6 +2596,15 @@ export class CityWorld {
   }
   /** One that was meant for you. */
   private whizz(x: number, z: number): void { playAt('whiz', 1, -this.panOf(x, z)); this.fright = Math.min(1, this.fright + 0.3); this.addShake(0.02); }
+  /** Hit, in first person: it knocks your view aside. The number is where it came from, clockwise from straight ahead. */
+  public onSting: (from: number) => void = () => {};
+  private flinch = { x: 0, z: 0 };
+  private sting(yaw: number, force: number): void {
+    if (!this.throughEyes || this.sprawl) return;
+    const from = this.camYaw - yaw, k = Math.min(1.4, force) * (this.guns.aiming ? 0.6 : 1);
+    this.flinch.x = Math.cos(from) * 0.045 * k; this.flinch.z = Math.sin(from) * 0.075 * k;
+    this.onSting(from);
+  }
   /** Everything you feel rather than see: pulse, breath, ears and eyes. */
   private senses(dt: number): void {
     const hp = this.myHealth, d = this.dying, out = !this.stage && !this.intro;
@@ -2646,7 +2657,7 @@ export class CityWorld {
         return at;
       },
       struck: (x, z, v) => this.ranInto(x, z, v),
-      felt: (blow) => { this.felt = { blow, at: this.simTime }; },
+      felt: (blow) => { this.felt = { blow, at: this.simTime }; this.sting(blow.yaw, blow.force); },
       nearMiss: (x, z) => this.whizz(x, z),
       floor: (move, yaw) => this.flatten(move, yaw),
       slapped: (side) => { if (Math.random() < 0.85) this.crime.blood.hand(this.me, side); this.addShake(0.09); this.onSlap(); },
@@ -2781,7 +2792,7 @@ export class CityWorld {
       key: (c) => this.keys.has(c),
       free: () => !this.frozen && !this.cine && !this.intro,
       wallAt: (o, d, max) => this.clearView(o, o.x + d.x * max, o.y + d.y * max, o.z + d.z * max, 0, 0.05) * max,
-      shake: (v) => this.addShake(v),
+      shake: (v) => this.addShake(v), felt: (yaw, force) => this.sting(yaw, force),
       bodies: this.bodies,
     });
   }
@@ -2805,7 +2816,7 @@ export class CityWorld {
         this.playerPos.set(p.x, 0.02, p.z);
         this.playerYaw = p.yaw;
         this.camYaw = p.yaw + Math.PI;
-        this.camPitch = 0.42;
+        this.camPitch = this.view.eyes ? 0.04 : 0.42;
         this.snapCam = true;
         inside();
       },
@@ -2844,7 +2855,7 @@ export class CityWorld {
         this.playerPos.set(p.x, 0.02, p.z);
         this.playerYaw = p.yaw;
         this.camYaw = p.yaw + Math.PI;
-        this.camPitch = 0.42;
+        this.camPitch = this.view.eyes ? 0.04 : 0.42;
         this.snapCam = true;
         inside();
       },
@@ -3558,6 +3569,7 @@ export class CityWorld {
     if (kick && !this.interiorId && !this.crime.passer(1.4)) window.setTimeout(() => this.bootCar(), 190);
     if (jail?.heat === 'held') { this.stamina = Math.max(0, this.stamina - 0.05); jail.struggle(shrugOff(this.crime.strength)); return; }
     const yaw = this.heist.live ? this.heist.punch(this.playerYaw) : jail ? jail.punch(kick) : this.crime.punch(kick);
+    if (this.guns.gun && !kick) this.guns.bash();
     if (yaw === null) return;
     this.playerYaw = yaw;
     this.stamina = Math.max(0, this.stamina - 0.045);
@@ -4316,7 +4328,7 @@ export class CityWorld {
     this.playerVelY = 0;
     this.playerYaw = 0;
     this.camYaw = Math.PI;
-    this.camPitch = 0.28;
+    this.camPitch = this.view.eyes ? 0.04 : 0.28;
     setIndoors(true);
     stopMusic();
     if (d.music) startMusic(d.music);
@@ -4329,8 +4341,8 @@ export class CityWorld {
     this.lights.snap();
     this.playerPos.copy(out);
     this.playerVelY = 0;
-    this.camYaw = yawCam;
-    this.camPitch = 0.22;
+    this.camYaw = yawCam + (this.view.eyes ? Math.PI : 0); // from behind you, the camera needs the street to stand in; your own eyes want to see it
+    this.camPitch = this.view.eyes ? 0.04 : 0.22;
     setIndoors(false);
     stopMusic();
   }
@@ -4393,11 +4405,14 @@ export class CityWorld {
     this.playerGroup.visible = false;
     const e = this.camera.position.set(this.playerPos.x, this.playerPos.y + (this.heist.crouch ? 1.15 : 1.62), this.playerPos.z), p = this.camPitch;
     this.camera.lookAt(e.x - Math.sin(this.camYaw) * Math.cos(p) * 16, e.y - Math.sin(p) * 16, e.z - Math.cos(this.camYaw) * Math.cos(p) * 16);
+    const f = this.flinch, ebb = 1 - this.ease(0.13);
+    if (Math.abs(f.x) + Math.abs(f.z) > 1e-4) { this.camera.rotateX(f.x); this.camera.rotateZ(f.z); f.x *= ebb; f.z *= ebb; }
+    const see = this.camera.quaternion.clone(); // hands and gun go with your head, so the sights stay true
     if (this.shake > 0.001) { this.camera.rotateX((Math.random() - 0.5) * this.shake * 0.05); this.camera.rotateY((Math.random() - 0.5) * this.shake * 0.05); this.shake *= 1 - this.ease(0.14); }
     const gun = this.guns.model;
     if (!gun || !this.holding || this.hideMe) return;
     const g = this.playerGroup;
-    g.rotation.set(p, this.camYaw + Math.PI, 0, 'YXZ');
+    g.rotation.order = 'YXZ'; g.quaternion.copy(see).multiply(TURN);
     g.position.copy(e).sub(EYES.clone().applyQuaternion(g.quaternion));
     g.visible = true;
     this.hands.show(g, gun, this.camera);
@@ -4652,7 +4667,7 @@ export class CityWorld {
     const o = d.origin;
     this.jail = new JailWorld(this.jailHost(d));
     this.jail.on = (n, a) => this.onJail(n, a);
-    this.jail.onHurt = (dmg, by) => this.crime.onHurt(dmg, by);
+    this.jail.onHurt = (dmg, by, yaw) => { if (yaw !== undefined) this.sting(yaw, 0.8); this.crime.onHurt(dmg, by); };
     this.jail.onFloor = (move, yaw) => this.flatten(move, yaw);
   }
   private jailHost(d: InteriorDef): JailHost {
@@ -6004,6 +6019,7 @@ export class CityWorld {
   /** Off your feet, at this speed, because of that. `like` is what it looks like when it cannot be worked out live. */
   private flop(blow: Blow, vx: number, vy: number, vz: number, stay: number, like: Fall, lean = 0): void {
     this.boarding.drop(); this.loose.letFall(this.me); this.guns.ready = 0;
+    this.playerGroup.updateWorldMatrix(true, true); this.guns.cling(this.me);
     this.playerGroup.position.copy(this.playerPos); this.playerGroup.rotation.set(lean, this.playerYaw, 0, 'YXZ');
     const doll = this.playerBody && this.playerHead ? this.bodies.drop(this.me, blow, vx, vy, vz, true) : null;
     if (!doll) fell(this.me, like);

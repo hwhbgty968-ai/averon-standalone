@@ -123,6 +123,15 @@ export class AppUI {
     }, 650);
   }
 
+  /** Which way that came from: a red arc on that side of the view. */
+  public sting(from: number): void {
+    const el = document.createElement('div');
+    el.className = 'sting';
+    el.style.rotate = `${from}rad`;
+    document.body.appendChild(el);
+    window.setTimeout(() => el.remove(), 1300);
+  }
+
   private updateHurtBase(): void {
     const h = this.store.life.health;
     this.hurtEl.classList.toggle('low', h < 25);
