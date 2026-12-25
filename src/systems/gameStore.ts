@@ -811,6 +811,7 @@ export class GameStore {
     const c = this.crime;
     if (c.dirty <= 0) return 0;
     const clean = Math.round(c.dirty * (1 - Math.max(0.06, fenceCut(c.rep) - discount)));
+    if (c.dirty >= 4000) this.under.seenBy('wash', Math.min(3, c.dirty / 8000));
     c.fenced += c.dirty;
     c.dirty = 0;
     this.state.cash = roundCent(this.state.cash + clean);
@@ -845,7 +846,7 @@ export class GameStore {
     c.escapes++;
     c.rep += 1;
     c.bestStars = Math.max(c.bestStars, stars);
-    this.under.meetContact();
+    if (stars >= 3) this.under.seenBy('stars');
     if (this.life.fledStop) this.escapeChase();
     this.save();
   }
@@ -1296,9 +1297,11 @@ export class GameStore {
     this.emit();
   }
   /** Silas takes the photo himself. */
+  /** Tully knows somebody with a printing press. */
+  public get nameCost(): number { return (this.crime.deep?.houses.market ?? 0) >= 25 ? Math.round(NEW_NAME / 2) : NEW_NAME; }
   public newName(): boolean {
     const l = this.law;
-    if (!l.fugitive || !this.payDirty(NEW_NAME)) return false;
+    if (!l.fugitive || !this.payDirty(this.nameCost)) return false;
     l.fugitive = false;
     l.owed = l.count = 0;
     delete l.row;
@@ -2517,7 +2520,7 @@ const tell = (): void => { this.toast('Knocked out', `You woke up at the clinic.
     if (hot.ghost) s.ghosts++;
     c.rep += gain;
     c.jobs++;
-    this.under.meetContact();
+    this.under.seenBy('heist');
     this.life.mood = clamp(this.life.mood + 12);
     this.pushNews('Crime', hot.ghost ? `${def.name} opens to find empty shelves` : `Armed crew robs ${def.name}`, hot.ghost ? 'No alarm, no broken lock, no witnesses. Detectives say they have never seen anything like it.' : 'Police are asking for anybody who saw the getaway car to come forward.');
     const had = c.dirty;

@@ -36,6 +36,8 @@ export class ShadyUI {
   private bye(label = 'Leave.'): Choice { return { label, pick: () => this.ui.showScene(null) }; }
   private say(speaker: string, text: string, choices: Choice[], html = ''): void { this.ui.showScene({ speaker, text, choices, html }); }
 
+  /** What they will give you for whatever you are carrying by the case. */
+  offers: (id: string) => Choice[] = () => [];
   /** A real conversation, if they have one in them. */
   chat: (id: string, also?: () => Choice[]) => void = () => {};
 
@@ -64,13 +66,13 @@ export class ShadyUI {
   private word(id: string): string {
     const c = this.store.crime, w = this.store.under.word, v = trustOf(w, id);
     const k = this.rate(id), today = `Today: ${moodOf(this.self(id), this.store.life.day ?? 0).word}. ${k > 1 ? `Prices are up ${Math.round((k - 1) * 100)}%.` : k < 1 ? `Prices are down ${Math.round((1 - k) * 100)}%.` : 'Usual prices.'}`;
-    return `<div class="un-mood">${today}</div><div class="un-mood">${standing(v)}</div>${c.contact ? '' : `<div class="street-word"><i style="width:${Math.max(3, Math.min(100, (v / 45) * 100))}%"></i></div><div class="un-mood">${w.vouched.length} of ${NEED} people have spoken up for you</div>`}`;
+    return `<div class="un-mood">${today}</div><div class="un-mood">${standing(v)}</div>${c.contact ? '' : `<div class="street-word"><i style="width:${Math.max(3, Math.min(100, (v / 45) * 100))}%"></i></div><div class="un-mood">${w.vouched.length} of ${NEED} people have put in a word for you, wherever it is that words go</div>`}`;
   }
   private dealer(p: ShadyPerson, text: string): void {
     const st = this.store;
     // Grey does no business with people nobody has sent
     if (p.id === 'grey' && !st.crime.contact && !sent(st.under.word) && !st.under.word.vouched.includes('grey')) {
-      this.say('Grey', 'Who sent you? Nobody? Then nobody is who I sell to. There is a kid called Mouse by the park, and a nervous one in Tanner Passage. If one of them will say your name out loud, come back.', [this.linger('grey'), this.bye('Fair enough.')], this.word('grey'));
+      this.say('Grey', 'Who sent you? Nobody? Then nobody is who I sell to. There is a kid called Mouse by the park, and a nervous one in Tanner Passage. If one of them will say your name out loud, come back.', [...this.offers('grey'), this.linger('grey'), this.bye('Fair enough.')], this.word('grey'));
       return;
     }
     const buy = (id: StuffId): Choice => ({ label: `${STUFF[id].name}, ${money(Math.round(STUFF[id].price * this.rate(p.id)))}. ${STUFF[id].blurb}`, pick: () => {
@@ -80,6 +82,7 @@ export class ShadyUI {
       this.world.crime.risk(0.22);
     } });
     this.say(p.name, text, [
+      ...this.offers(p.id),
       buy('ember'), buy('drift'),
       { label: 'I need work.', pick: () => {
         if (!st.startDrop(p.id)) return this.ui.showScene(null);
@@ -156,6 +159,7 @@ export class ShadyUI {
   private plates(text: string): void {
     const look = this.world.crime.trail;
     this.say('Lou the Plate', text, [
+      ...this.offers('lou'),
       { label: `New plates for my car (${money(PLATE_PRICE)})`, pick: () => {
         const name = this.world.replate(false);
         if (!name) return this.plates('What car? I see no car. Park it on this street and we can talk.');

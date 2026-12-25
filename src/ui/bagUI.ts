@@ -30,11 +30,13 @@ export class BagUI {
     const i = this.world.getInteriorInfo();
     if (i?.kind === 'home') return 'At home';
     if (i?.kind === 'underworld') return 'Behind Silas\'s counter';
+    if (i?.kind === 'downside') return 'Under Tully\'s stool';
+    if (i?.kind === 'ninth') return 'In a drawer with no name on it';
     return !i && this.world.byOwnCar() ? 'In the boot of your GT' : null;
   }
   private get shop(): ItemDef['from'][number] | null {
     const k = this.world.getInteriorInfo()?.kind;
-    return k === 'store' ? 'store' : k === 'clinic' ? 'clinic' : k === 'underworld' ? 'silas' : null;
+    return k === 'store' ? 'store' : k === 'clinic' ? 'clinic' : k === 'underworld' || k === 'downside' ? 'silas' : null;
   }
 
   render(body: HTMLElement): void {

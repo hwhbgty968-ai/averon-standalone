@@ -4,11 +4,11 @@ import { Solids } from './solids';
 import type { InteriorDef, InteriorNpc, InteriorSpot, Person } from './interiors';
 import type { Uniform } from './humans';
 
-type Mk = (idx: number, wear?: Uniform) => Person;
+export type Mk = (idx: number, wear?: Uniform) => Person;
 type Box = { minX: number; maxX: number; minZ: number; maxZ: number };
 
 /** A big room built out of welded pieces, so a whole hall costs a handful of draw calls. */
-class Hall {
+export class Hall {
   readonly group = new THREE.Group();
   readonly k = new Kit();
   /** What the camera cannot see through, and what you cannot walk through. */
@@ -470,6 +470,12 @@ export function buildUndercroft(id: string, name: string, o: THREE.Vector3, mk: 
     h.light(side ? ex - s * 1.4 : ex, 3, side ? ez : ez - s * 1.4, RED, 2.6, 5);
     h.spot(`gate_${k}`, k === 'steel' ? 'Leave by the steel door' : `The way to ${NAME[k].toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())}`, x, z, 2.2);
   }
+
+  // --- The long stair, down to the rest of it
+  h.box(3.3, 3.5, 0.3, 17, 1.75, 22.78, '#0d0b0b'); for (const s of [-1, 1]) h.box(0.5, 3.9, 0.7, 17 + s * 1.9, 1.95, 22.6, STONE, true); h.box(4.3, 0.5, 0.74, 17, 4.15, 22.6, STONE);
+  for (let i = 0; i < 4; i++) h.box(3.3, 0.05, 0.3, 17, 0.045 + i * 0.05, 21.35 + i * 0.33, i % 2 ? '#5f574f' : '#6b625a');
+  h.box(3.4, 0.62, 0.16, 17, 4.78, 22.88, '#241a18'); h.text(['THE LONG STAIR'], 3.2, 0.5, 17, 4.78, 22.78, Math.PI, '#ffcf8a', '#241a18', 120); h.shine(0.24, 0.24, 0.1, 17, 3.62, 22.58, RED); h.light(17, 3, 20.8, '#ff9a5a', 9, 9);
+  h.spot('ds_down', 'The long stair, down', 17, 20.6, 2.1);
 
   // --- People who live and work here
   h.person('silas', 'Silas', 'Arms', 'uw_arms', -17, -20.2, 0, 44, 'idle', ['Everything here works. I checked.', 'Armour first. Heroes run out of blood.']);

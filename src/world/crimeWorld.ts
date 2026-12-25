@@ -70,8 +70,8 @@ export interface CrimeHost {
 }
 export interface CrimeReport { kind: CrimeKind; witnesses: number; cop: boolean; gun: boolean; car: boolean }
 
-type Role = 'civ' | 'thug' | 'cop' | 'hostage' | 'crew' | 'ally';
-type Mood = 'slap' | 'lead' | 'flee' | 'fight' | 'down' | 'follow' | 'idle' | 'gone' | 'held' | 'talk' | 'stroll' | 'cross' | 'home';
+type Role = 'civ' | 'thug' | 'cop' | 'hostage' | 'crew' | 'ally' | 'agent';
+type Mood = 'slap' | 'lead' | 'flee' | 'fight' | 'down' | 'follow' | 'idle' | 'gone' | 'held' | 'talk' | 'stroll' | 'cross' | 'home' | 'walk' | 'shadow';
 
 export interface Fighter {
   h: Human;
@@ -98,6 +98,8 @@ export interface Fighter {
   /** Has your wallet: how much was in it. Catching a thief is not a crime. */
   loot: number;
   home: number; // index of the police car they came from
+  /** Metres a second, when they are on their way somewhere. */
+  pace?: number;
   /** The punch they are throwing: seconds in, and whether it has arrived. */
   /** On the floor, but getting straight back up, in this mood. */
   soon?: 'fight' | 'flee';
@@ -147,14 +149,34 @@ interface CopCar {
   wander: Pt | null;
 }
 
-interface Step {
-  kind: 'goto' | 'drive' | 'steal' | 'fight' | 'free' | 'lose';
+export interface Step {
+  /** `wait` only ends when `next` is called; `watch` is keeping an eye on a place; `tail` is keeping an eye on a person. */
+  kind: 'goto' | 'drive' | 'steal' | 'fight' | 'free' | 'lose' | 'wait' | 'watch' | 'tail';
   x: number;
   z: number;
   label: string;
   onDone?: () => void;
+  /** Called once, when this step comes up. */
+  onStart?: () => void;
+  /** Seconds of watching, or of holding on. */
+  sec?: number;
+  /** Too close, and too far, for `watch` and `tail`. */
+  near?: number;
+  far?: number;
+  who?: Fighter | null;
+  hint?: string;
+  /** No line on the map: they have to work it out. */
+  quiet?: boolean;
 }
-export interface Mission { id: ContractId; title: string; steps: Step[]; i: number; time: number; hold: number }
+export interface Mission {
+  id: string; title: string; steps: Step[]; i: number; time: number; hold: number;
+  /** Any police attention at all ends it, with this as the reason. */
+  clean?: string;
+  /** Said when the clock runs out. */
+  late?: string;
+  /** Seconds you have been too close, or too far. */
+  risk?: number;
+}
 export interface MissionHud { title: string; label: string; dist: number; dx: number; dz: number; time: number; hold: number; hint: string }
 
 const THUG_MAD = ['I have been looking forward to this ALL DAY.', 'You picked the wrong street, and the wrong me.', 'Hold my jacket. HOLD MY JACKET.'];
@@ -162,6 +184,8 @@ const THUG_DRY = ['Nothing personal. It is by the hour.', 'You could always just
 const THUG_SHY = ['We could talk about this? No? All right.', 'Please do not hit my nose. I have a thing on Saturday.', 'I only came to make up the numbers.'];
 const BOLT = ['No. No, thank you. I resign.', 'They do not pay me enough for this!', 'Tell them I died. Tell them it was brave.', 'I have a bus!'];
 const COP: Uniform = { jacket: '#1b2a4a', pants: '#151c2c', hat: '#111827', stripe: '#c8d2e0' };
+const SUIT: Uniform = { jacket: '#17181c', pants: '#121317' };
+const AGENT_SAYS = ['Stay where you are.', 'There is no one to call.', 'You are not under arrest. It is worse than that.', 'Hands. Slowly.', 'We only want a conversation.'];
 const wrap = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
 const HIP = new THREE.Vector3();
 
@@ -208,10 +232,13 @@ export class CrimeWorld {
   onBusted: (stars: number) => void = () => {};
   onEscaped: () => void = () => {};
   onLoot: (cash: number, what: string) => void = () => {};
-  onMission: (id: ContractId, ok: boolean, why: string) => void = () => {};
+  onMission: (id: string, ok: boolean, why: string) => void = () => {};
 
   /** A light-fingered stranger brushed past you. Returns what they got. */
   onPickpocket: () => number = () => 0;
+  /** Somebody in a dark suit has hold of you, or has gone down. */
+  onTaken: () => void = () => {};
+  onAgentDown: () => void = () => {};
   onCaughtThief: (n: number) => void = () => {};
   onThiefGone: (n: number) => void = () => {};
   private thief: Fighter | null = null;
@@ -254,13 +281,13 @@ export class CrimeWorld {
   private shotCd = 0;
   private guardT = 0;
 
-  constructor(private host: CrimeHost) {
+  constructor(readonly host: CrimeHost) {
     this.fx = new ShotFx(host.scene);
     this.blood = new Blood((x, z) => host.ground(x, z));
     host.scene.add(this.blood.root);
   }
 
-  private arm(f: Fighter): Fighter {
+  arm(f: Fighter): Fighter {
     f.armed = true;
     if (!f.gun) {
       f.gun = buildGun('sidewinder');
@@ -313,6 +340,7 @@ export class CrimeWorld {
     this.hit(best, dmg * falloff(bt - minT, range) * (part === 'head' ? 1.9 : limb ? 0.72 : 1), yaw, 2.4, null, 'shot', part, mortal, Math.min(2.4, dmg / 26)); // aim high
     if (best.hp > 0) return;
     if (best.role === 'cop') this.commit('shot_officer', true); // vest takes it: they are hurt, not dead
+    else if (best.role === 'agent') return; // nobody will ever report it
     else {
       this.commit(best.role === 'civ' ? 'murder' : 'gang_kill', false, this.host.quiet() ? 20 : 60);
     }
@@ -358,7 +386,7 @@ export class CrimeWorld {
   private stepAlly(f: Fighter, dt: number): { want: number; speed: number } | null {
     let foe: Fighter | null = null;
     let bd = 26;
-    for (const q of this.fighters) if (q.mood === 'fight' && (q.role === 'thug' || q.role === 'civ')) { const d = Math.hypot(q.x - f.x, q.z - f.z); if (d < bd) { bd = d; foe = q; } }
+    for (const q of this.fighters) if (q.mood === 'fight' && (q.role === 'thug' || q.role === 'civ' || q.role === 'agent')) { const d = Math.hypot(q.x - f.x, q.z - f.z); if (d < bd) { bd = d; foe = q; } }
     if (!foe) return null;
     const want = Math.atan2(foe.x - f.x, foe.z - f.z);
     f.atk -= dt;
@@ -445,7 +473,7 @@ export class CrimeWorld {
     let f = wear ? undefined : this.pool.find((q) => q.role === role && (role !== 'civ' || q.idx === idx));
     if (f) this.pool.splice(this.pool.indexOf(f), 1);
     else {
-      const uni = wear ?? (role === 'cop' ? COP : role === 'thug' ? { jacket: ['#26262b', '#3b1f1f', '#20302a'][idx % 3], pants: '#1b1d22' } : undefined);
+      const uni = wear ?? (role === 'cop' ? COP : role === 'agent' ? SUIT : role === 'thug' ? { jacket: ['#26262b', '#3b1f1f', '#20302a'][idx % 3], pants: '#1b1d22' } : undefined);
       const h = buildHuman(idx, false, uni);
       this.host.scene.add(h.group);
       f = { h, role, mood, x, z, yaw: 0, hp, t: 0, swing: 0, stagger: 0, atk: 0, phase: Math.random() * 6, vx: 0, vz: 0, grab: 0, tase: 0, home: -1, armed: false, dead: false, gun: null, loot: 0, blow: null, hurt: null, full: hp, up: 0, cover: 0 };
@@ -733,6 +761,7 @@ export class CrimeWorld {
     if (f.loot > 0 && f.hp <= 14) { const n = f.loot; f.loot = 0; f.hp = 0; this.thief = null; this.onCaughtThief(n); }
     if (f.hp <= 0) {
       if (f.role === 'thug' && f.mood !== 'down') { const q = this.fighters.find((o) => o !== f && this.breaks(o) && (o.nerve ?? 60) < 34 && Math.hypot(o.x - f.x, o.z - f.z) < 12); if (q) this.bolt(q); }
+      if (f.role === 'agent' && f.mood !== 'down') this.onAgentDown();
       if (f.mood !== 'down') {
         const p = this.host.player(), v = how === 'car' && !move ? Math.abs(p.speed) : 0;
         this.sink(f, { by: move ? 'blow' : how, part: move ? (move === 'kick' || move === 'shove' ? 'body' : 'head') : part, yaw, force: move ? (move === 'upper' || move === 'hook' ? 1.35 : 1) : force, dead: mortal, facing: f.yaw }, move ?? how);
@@ -862,12 +891,12 @@ export class CrimeWorld {
       if (f.bleed && f.t > 0.9 && (!f.doll || f.doll.down > 0.3)) { const size = f.bleed; f.bleed = 0; const at = f.doll ? f.doll.spot(f.doll.way.wound === undefined ? 1 : 0, HIP) : HIP.set(f.x, 0, f.z); this.blood.pool(at.x, at.z, this.host.ground(at.x, at.z), size); }
       if (f.dead) { const old = this.fighters.length > 16 && f === this.fighters.find((q) => q.dead && q.t > 12); if (f.t > 90 && d > 22 || f.t > 240 || old) return this.drop(f); } // the street does not fill up
       else if (f.t > (f.soon ? 2.1 : f.role === 'cop' ? 11 : 16) && (!f.doll || f.doll.settled || f.doll.t > 24)) {
-        if (f.soon || f.role === 'civ' || f.role === 'cop') {
+        if (f.soon || f.role === 'civ' || f.role === 'cop' || f.role === 'agent') {
           if (f.doll) { // from wherever they have ended up, and whichever way round
             const q = f.doll; q.hips(HIP); f.x = HIP.x; f.z = HIP.z; f.yaw = q.heading();
             g.position.set(f.x, this.host.ground(f.x, f.z), f.z); g.rotation.set(0, f.yaw, 0); q.write();
             f.lying = restPose(f.h); f.doll = null; this.host.bodies.release(f.h); f.up = 1e-4;
-          } else if (!f.up) { const q = restAt(f.h, f.x, f.z, f.yaw); f.x = q.x; f.z = q.z; } if ((f.up += dt / 1.9) >= 1) { f.up = 0; f.mood = f.soon ?? (f.role === 'cop' ? 'fight' : 'flee'); if (!f.soon) f.hp = 30; f.soon = undefined; f.t = 0; f.lying = null; } }
+          } else if (!f.up) { const q = restAt(f.h, f.x, f.z, f.yaw); f.x = q.x; f.z = q.z; } if ((f.up += dt / 1.9) >= 1) { f.up = 0; f.mood = f.soon ?? (f.role === 'cop' || f.role === 'agent' ? 'fight' : 'flee'); if (!f.soon) f.hp = 30; f.soon = undefined; f.t = 0; f.lying = null; } }
         else if (d > 40) return this.drop(f);
       }
     } else {
@@ -876,6 +905,19 @@ export class CrimeWorld {
       else if (f.stagger > 0) speed = 0;
       else if (f.mood === 'talk') { want = Math.atan2(dx, dz); if (d > 6) { f.mood = 'stroll'; f.t = 0; } }
       else if (f.mood === 'lead' && f.goal) { const q = this.stepLead(f, dt, d); want = q.want; speed = q.speed; }
+      else if (f.mood === 'walk') { // somewhere to be, and not looking round much
+        const n = f.goal?.path[0];
+        if (!n) { if (f.goal && !f.goal.there) { f.goal.there = true; f.goal.done(); } speed = 0; }
+        else if (Math.hypot(n.x - f.x, n.z - f.z) < 0.6) f.goal!.path.shift();
+        else { want = Math.atan2(n.x - f.x, n.z - f.z); speed = f.pace ?? 1.7; }
+      }
+      else if (f.mood === 'shadow') { // always the same distance behind you, always looking at something else
+        const gap = 15;
+        want = Math.atan2(dx, dz);
+        speed = p.driving || p.indoors !== 'none' ? 0 : d > gap + 3 ? Math.min(6.2, 1.4 + (d - gap) * 0.35) : 0;
+        if (d < gap - 3 && d > 5) want += Math.PI * 0.55;
+        if (d > 95) return this.drop(f);
+      }
       else if (f.mood === 'slap') { // two steps, one hand
         want = Math.atan2(dx, dz); speed = d > 1.15 && !f.blow ? 3.4 : 0;
         if (p.driving || p.indoors !== 'none' || f.t > 6) { f.mood = 'stroll'; f.t = 0; }
@@ -902,14 +944,22 @@ export class CrimeWorld {
       } else if (f.mood === 'fight') {
         want = Math.atan2(dx, dz);
         if (f.role === 'thug' && !f.said && d < 9) { f.said = true; if (Math.random() < 0.6) { const l = (f.nerve ?? 50) < 42 ? THUG_SHY : (f.temper ?? 50) > 60 ? THUG_MAD : THUG_DRY; this.host.say('Gang member', l[Math.floor(Math.random() * l.length)]); } }
-        const top = f.role === 'cop' ? 7.4 : 5.2;
+        if (f.role === 'agent' && !f.said && d < 14) { f.said = true; if (Math.random() < 0.55) this.host.say('An agent', AGENT_SAYS[Math.floor(Math.random() * AGENT_SAYS.length)]); }
+        const top = f.role === 'cop' ? 7.4 : f.role === 'agent' ? 6.7 : 5.2;
         if (f.role === 'thug' && d > (f.armed ? 90 : 34)) speed = 0;
         else if (f.role === 'civ' && d > 30) { f.mood = 'flee'; f.t = 0; }
-        else if (f.role !== 'cop' && !f.armed && !this.attackers.has(f)) { // waiting their turn: orbit at arm's length plus a step
+        else if (f.role !== 'cop' && f.role !== 'agent' && !f.armed && !this.attackers.has(f)) { // waiting their turn: orbit at arm's length plus a step
           speed = d > 3.6 ? top : 1.3;
           if (d <= 3.6) want += d < 2.6 ? Math.PI : (Math.sin(f.phase * 0.01 + f.hp) > 0 ? 1.4 : -1.4);
         } else speed = d > 1.25 ? top : 0;
-        if (f.armed && f.role === 'thug' && d < 30) { // keep a distance and shoot
+        if (f.role === 'agent') { // they would rather have you than hurt you, but they are not sentimental about it
+          const shy = f.armed && d > 5 && d < 26 && !p.driving;
+          f.atk -= dt;
+          if (shy && f.atk <= 0 && this.host.lineClear(f.x, f.z, p.x, p.z, 1.3)) { f.atk = 1.9 + Math.random() * 1.5; this.shootAt(f, d, 6, 'an agent'); }
+          if (p.indoors !== 'none') { f.grab = 0; speed = 0; }
+          else if (d < (p.driving ? 3.1 : 1.7) && Math.abs(p.speed) < 3) f.grab += dt; else f.grab = Math.max(0, f.grab - dt * 1.4);
+          if (f.grab > (p.driving ? 2.2 : 1.9)) { f.grab = 0; return this.onTaken(); }
+        } else if (f.armed && f.role === 'thug' && d < 30) { // keep a distance and shoot
           speed = d > 15 ? top : d < 6 ? 3 : 0;
           if (d < 6) want += Math.PI;
           f.atk -= dt;
@@ -924,7 +974,7 @@ export class CrimeWorld {
           speed = Math.hypot(lx, lz) > 2 ? 2.6 : 0;
           f.grab = 0;
         } else if (f.role === 'cop') this.copHands(f, d, dt);
-        else if (!p.driving && !f.armed && d < 1.6 && this.attackers.has(f)) {
+        else if (!p.driving && f.role !== 'agent' && !f.armed && d < 1.6 && this.attackers.has(f)) {
           f.atk -= dt;
           if (f.atk <= 0) {
             f.atk = (1.15 + Math.random() * 0.9) * (1.3 - (f.temper ?? 50) / 170);
@@ -996,14 +1046,14 @@ export class CrimeWorld {
     if (f.mood === 'down') { g.rotation.x = 0; if (f.up > 0) { if (f.lying) upFrom(f.h, f.up, f.lying); else getUp(f.h, f.up); } else fall(f.h, f.t, Math.floor(f.full + f.phase)); return; }
     if (f.lame && speed > 0.2) limp(f.h, f.phase, f.bad ?? 1);
     if (f.gun?.visible) fist(f.h.leftArm, 0.8);
-    if (f.armed && (f.role === 'thug' ? f.mood === 'fight' : f.swing > 0 || f.atk < 0.9)) aimPose(f.h, f.swing * 3);
+    if (f.armed && (f.role === 'thug' || f.role === 'agent' ? f.mood === 'fight' && f.grab < 0.05 : f.swing > 0 || f.atk < 0.9)) aimPose(f.h, f.swing * 3);
     else if (f.blow) strike(f.h, f.blow.move, f.blow.t / (MOVE_SEC[f.blow.move] * 1.35), f.phase, f.blow.flip);
     else if (f.mood === 'fight' && f.role !== 'cop' && d < 3.4) { const legs = [f.h.leftLeg, f.h.rightLeg].map((l) => [l.rotation.x, (l.userData.lower as THREE.Object3D).rotation.x]); guard(f.h, this.time + f.full); if (speed > 0.4) [f.h.leftLeg, f.h.rightLeg].forEach((l, i) => { l.rotation.x = legs[i][0]; (l.userData.lower as THREE.Object3D).rotation.x = legs[i][1]; }); }
     if ((f.cover = Math.max(0, f.cover - dt)) > 0 && !f.blow) guard(f.h, this.time, true);
     if (f.row && f.mood === 'cross' && !f.blow) rant(f.h, f.t, f.row.phone > 0, d < 7);
     if (f.hurt) reel(f.h, f.hurt.move, f.hurt.t / 0.5, f.hurt.side);
     if (f.mood === 'held') { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = 0.55; }
-    if (f.role === 'cop' && f.grab > 0.05) { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = -1.35; }
+    if ((f.role === 'cop' || f.role === 'agent') && f.grab > 0.05) { f.h.leftArm.rotation.x = f.h.rightArm.rotation.x = -1.35; }
   }
 
   /** Somebody with something to say to you: they come over, they say it, and then it depends who they are. */
@@ -1089,7 +1139,7 @@ export class CrimeWorld {
     this.carPool.push(c);
   }
 
-  private hiddenSpot(p: Pt, dist: number): Pt | null {
+  hiddenSpot(p: Pt, dist: number): Pt | null {
     const cam = this.host.camera();
     const me = this.host.player();
     if (me.driving && Math.abs(me.speed) > 14 && !this.wanted.searching && Math.random() < 0.6) { // cut you off from up ahead
@@ -1395,9 +1445,28 @@ export class CrimeWorld {
     return null;
   }
 
+  /** A piece of work that somebody has asked you for in person. */
+  run(id: string, title: string, steps: Step[], o: { time?: number; clean?: string; late?: string } = {}): boolean {
+    if (this.mission) return false;
+    this.mission = { id, title, steps, i: 0, time: o.time ?? 0, hold: 0, clean: o.clean, late: o.late, risk: 0 };
+    this.mark();
+    steps[0]?.onStart?.();
+    return true;
+  }
+  /** Whatever this step was waiting for has happened. */
+  next(): void { if (this.mission) this.advance(); }
+  /** More time, or less. */
+  allow(sec: number): void { if (this.mission) this.mission.time = sec; }
+  /** They set off, at their own speed, and do not wait for you. */
+  walk(f: Fighter, path: Pt[], done: () => void, pace = 1.7): void {
+    const all: Pt[] = []; let a: Pt = f;
+    for (const b of path) { const leg = this.host.route?.(a.x, a.z, b.x, b.z) ?? []; all.push(...(leg.length ? leg : [b])); a = b; }
+    f.goal = { path: all, done, there: false, nag: 9 }; f.pace = pace; f.mood = 'walk'; f.t = 0;
+  }
+
   private mark(): void {
     const s = this.mission?.steps[this.mission.i];
-    this.host.marker(s && s.kind !== 'lose' ? { x: s.x, z: s.z, label: s.label } : null);
+    this.host.marker(s && s.kind !== 'lose' && !s.quiet ? { x: s.x, z: s.z, label: s.label } : null);
   }
 
   fail(why: string): void {
@@ -1405,7 +1474,7 @@ export class CrimeWorld {
     if (!m) return;
     this.mission = null;
     this.host.marker(null);
-    for (const f of [...this.fighters]) if (f.role !== 'cop' && f.role !== 'civ' && f.role !== 'ally') this.drop(f);
+    for (const f of [...this.fighters]) if (f.role !== 'cop' && f.role !== 'civ' && f.role !== 'ally' && f.role !== 'agent') this.drop(f);
     this.onMission(m.id, false, why);
   }
 
@@ -1414,14 +1483,15 @@ export class CrimeWorld {
     const s = m.steps[m.i];
     m.i++;
     m.hold = 0;
+    m.risk = 0;
     s.onDone?.();
-    if (!this.mission) return;
+    if (this.mission !== m) return;
     if (m.i >= m.steps.length) {
       this.mission = null;
       this.host.marker(null);
       for (const f of [...this.fighters]) if (f.role === 'crew' || f.role === 'hostage') { f.mood = 'flee'; f.t = 8; f.h.group.visible = true; }
       this.onMission(m.id, true, '');
-    } else this.mark();
+    } else { this.mark(); m.steps[m.i].onStart?.(); }
   }
 
   private stepMission(dt: number): void {
@@ -1429,9 +1499,11 @@ export class CrimeWorld {
     if (!m) return;
     if (m.time > 0) {
       m.time -= dt;
-      if (m.time <= 0) return this.fail('Too slow. The buyer walked.');
+      if (m.time <= 0) return this.fail(m.late ?? 'Too slow. The buyer walked.');
     }
+    if (m.clean && this.wanted.stars > 0) return this.fail(m.clean);
     const s = m.steps[m.i];
+    if (s.kind === 'tail') return this.stepTail(m, s, dt);
     const p = this.host.player();
     const d = Math.hypot(s.x - p.x, s.z - p.z);
     const out = p.indoors === 'none';
@@ -1443,10 +1515,29 @@ export class CrimeWorld {
     } else if (s.kind === 'steal' && p.inCar === 'target') this.advance();
     else if (s.kind === 'lose' && this.wanted.stars === 0 && !this.reports.length) this.advance();
     else if (s.kind === 'fight' && !this.fighters.some((f) => f.role === 'thug' && f.mood !== 'down')) this.advance();
+    else if (s.kind === 'watch') { // near enough to see, far enough not to be seen
+      const near = s.near ?? 9, far = s.far ?? 30;
+      if (out && d < near) { m.risk = (m.risk ?? 0) + dt; if (m.risk > 4) return this.fail('You got too close, and somebody looked straight at you.'); }
+      else m.risk = Math.max(0, (m.risk ?? 0) - dt * 0.5);
+      if (out && d >= near && d <= far && Math.abs(p.speed) < 1.5) m.hold += dt / (s.sec ?? 40); else if (d > far * 1.6) m.hold = Math.max(0, m.hold - dt / 60);
+      if (m.hold >= 1) this.advance();
+    }
     else if (s.kind === 'free') {
       m.hold = d < 3 && !p.driving && this.host.key('KeyF') ? m.hold + dt / 2.2 : Math.max(0, m.hold - dt);
       if (m.hold >= 1) this.advance();
     }
+  }
+
+  /** Following somebody who may or may not know it. */
+  private stepTail(m: Mission, s: Step, dt: number): void {
+    const f = s.who, p = this.host.player();
+    if (!f || f.mood === 'gone' || f.mood === 'down' || f.mood === 'flee') return this.fail('They know. There is no point following somebody who is running.');
+    s.x = f.x; s.z = f.z;
+    this.mark();
+    const d = Math.hypot(f.x - p.x, f.z - p.z), near = s.near ?? 7, far = s.far ?? 55, facing = Math.cos(f.yaw - Math.atan2(p.x - f.x, p.z - f.z)) > 0.3;
+    const bad = d < near || (p.driving && d < 18 && Math.abs(p.speed) < 6) || (facing && d < near * 2);
+    m.risk = Math.max(0, (m.risk ?? 0) + (d > far ? dt * 0.16 : bad ? dt * 0.34 : -dt * 0.22));
+    if (m.risk >= 1) this.fail(d > far ? 'You lost them.' : 'They turned round and looked at you for a long moment. That is the end of that.');
   }
 
   hud(): MissionHud | null {
@@ -1456,15 +1547,18 @@ export class CrimeWorld {
     const p = this.host.player();
     const dx = s.x - p.x, dz = s.z - p.z;
     const left = this.fighters.filter((f) => f.role === 'thug' && f.mood !== 'down').length;
-    const hint = s.kind === 'fight' ? `${left} guard${left === 1 ? '' : 's'} left` : s.kind === 'drive' ? (p.driving ? 'Pull up and slow down' : 'You need a car') : s.kind === 'lose' ? 'Stay out of sight' : s.kind === 'steal' ? 'Press E at the car' : '';
+    const hint = s.kind === 'fight' ? `${left} guard${left === 1 ? '' : 's'} left` : s.kind === 'drive' ? (p.driving ? 'Pull up and slow down' : 'You need a car') : s.kind === 'lose' ? 'Stay out of sight' : s.kind === 'steal' ? 'Press E at the car' : s.kind === 'watch' ? (Math.hypot(dx, dz) < (s.near ?? 9) ? 'Too close. Back off' : Math.hypot(dx, dz) > (s.far ?? 30) ? 'Get to where you can see it' : 'Stay still and keep watching')
+      : s.kind === 'tail' ? ((m.risk ?? 0) > 0.55 ? (Math.hypot(dx, dz) > (s.near ?? 7) * 2.2 ? 'You are losing them' : 'Drop back. They are wondering about you') : 'Follow, and do not be seen') : s.hint ?? '';
     return { title: m.title, label: s.label, dist: s.kind === 'lose' ? 0 : Math.hypot(dx, dz), dx, dz, time: m.time, hold: m.hold, hint };
   }
 
+  /** Somebody has told you what to look for. */
+  wary = false;
   public people(): THREE.Object3D[] { return this.fighters.map((f) => f.h.group); }
 
-  blips(): { x: number; z: number; kind: 'cop' | 'thug' }[] {
-    const out: { x: number; z: number; kind: 'cop' | 'thug' }[] = this.cars.map((c) => ({ x: c.x, z: c.z, kind: 'cop' }));
-    for (const f of this.fighters) if (f.mood !== 'down' && (f.role === 'cop' || (f.role === 'thug'))) out.push({ x: f.x, z: f.z, kind: f.role });
+  blips(): { x: number; z: number; kind: 'cop' | 'thug' | 'agent' }[] {
+    const out: { x: number; z: number; kind: 'cop' | 'thug' | 'agent' }[] = this.cars.map((c) => ({ x: c.x, z: c.z, kind: 'cop' }));
+    for (const f of this.fighters) if (f.mood !== 'down' && (f.role === 'cop' || f.role === 'thug' || (f.role === 'agent' && (f.mood === 'fight' || this.wary)))) out.push({ x: f.x, z: f.z, kind: f.role });
     return out;
   }
 

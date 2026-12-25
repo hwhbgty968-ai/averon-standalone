@@ -2,6 +2,9 @@
 import { newWord, type Word } from './street';
 import { newCase, type CaseFile } from './justice';
 import type { Member, Op } from './ops';
+import type { Thread } from './saga';
+import type { AgencySave } from './agency';
+import type { DeepSave } from './deep';
 import { CITY_CELLS, CORE, LINES, WORLD_BOUNDS, type ArchId, type Cell } from './cityPlan';
 
 export type CrimeKind = 'brandish' | 'deal' | 'plane' | 'assault' | 'knockout' | 'mugging' | 'shoplift' | 'theft' | 'carjack' | 'robbery' | 'hit_officer' | 'hit_ped' | 'ram_police' | 'fled_stop' | 'tip' | 'gunfire' | 'murder' | 'gang_kill' | 'shot_officer' | 'warrant';
@@ -270,7 +273,7 @@ export interface CrimeSave {
   gone: Record<string, number>; // rival id -> times removed
   case: CaseFile;
   custody?: boolean;
-  /** Two people on corners have vouched for you. Until then the menus say nothing about any of this. */
+  /** Somebody from below trusts you. Until then the menus say nothing about any of this. */
   contact: boolean;
   word?: Word;
   /** Who has told you something they should not have. */
@@ -294,6 +297,10 @@ export interface CrimeSave {
   /** Which strangers are looking for work this week. */
   face: number;
   seq: number;
+  /** The old man with the canvas bag, the people who do not exist, and the streets under the streets. */
+  wick?: Thread;
+  agency?: AgencySave;
+  deep?: DeepSave;
 }
 
 // ---------- The Undercroft: how you get in, and what is sold there ----------

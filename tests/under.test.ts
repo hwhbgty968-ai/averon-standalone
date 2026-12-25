@@ -7,7 +7,7 @@ import { GameStore } from '../src/systems/gameStore';
 import { OPS, TROUBLE, opRate, tickOps, type Op } from '../src/systems/ops';
 import { GREYWATER, landHeight } from '../src/systems/outlands';
 import { DAY, MAX_DAYS, TIMETABLE, canRiot, chance, courtTime, holdFor, minds, newPrison, shrugOff, zoneAt, period, punchMult, tickPrison, untilNext } from '../src/systems/prison';
-import { EARN, INFLUENCE, KNOCK, TALES, TIERS, WAYS, tier } from '../src/systems/society';
+import { INFLUENCE, KNOCK, TALES, TIERS, WAYS, tier } from '../src/systems/society';
 
 const fresh = (): GameStore => { const s = new GameStore(); s.resetSave(); s.state.cash = 5000; return s; };
 const blocks = CITY_CELLS;
@@ -24,10 +24,6 @@ describe('Conversations', () => {
       expect(bondOf(bad, q.id).v, q.id).toBeLessThan(bondOf(good, q.id).v);
       if (q.earned.length) { expect(earn(good, q.id), q.id).not.toBeNull(); expect(earn(bad, q.id), q.id).toBeNull(); }
     }
-  });
-  it('there are enough people who whisper to earn an invitation without going to prison', () => {
-    const outside = SOULS.filter((q) => !['hale', 'tomasz', 'bishop', 'fenn'].includes(q.id) && q.earned.some((e) => e.gives === 'whisper'));
-    expect(outside.length).toBeGreaterThanOrEqual(EARN.whispers);
   });
 });
 

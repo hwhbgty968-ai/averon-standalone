@@ -18,6 +18,10 @@ import { falloff, type ItemId } from '../systems/inventory';
 import type { GunId } from '../systems/crime';
 import { undercroftDoor } from '../systems/crime';
 import { WAYS, wayOf } from '../systems/society';
+import { buildDownside, STAIR } from './downside';
+import { buildNinth } from './ninth';
+import { Hunters } from './hunters';
+import { Folk, PLATE } from './folk';
 import { BLACK, buildBlackmere, BELOW, GATES, WINGS, buildPrison, buildUndercroft } from './halls';
 import { type JailHost, JailWorld, type Agent, type JailNews } from './jail';
 import { Blackmere } from './blackmere';
@@ -143,7 +147,7 @@ interface Leafing { big?: boolean; x: number; y: number; z: number; yaw: number;
 interface DoorWay extends Leafing { after?: () => Leafing | null }
 
 export interface WorldPrompt {
-  id: 'skip' | 'jail' | 'pothole' | 'road_crew' | 'heist' | 'heist_door' | 'court' | 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft' | 'metro' | 'cityhall' | 'boat' | 'port_talk' | 'port_spot' | 'port_fish' | 'story' | 'shady' | 'plane' | 'stray' | 'far_talk' | 'front' | 'bus';
+  id: 'skip' | 'jail' | 'pothole' | 'road_crew' | 'heist' | 'heist_door' | 'court' | 'car' | 'stocks' | 'businesses' | 'relationships' | 'venue' | 'talk' | 'spot' | 'homes' | 'undercroft' | 'metro' | 'cityhall' | 'boat' | 'port_talk' | 'port_spot' | 'port_fish' | 'story' | 'shady' | 'plane' | 'stray' | 'far_talk' | 'front' | 'bus' | 'saga';
   label: string;
   venueId?: string;
   target?: string;
@@ -2408,8 +2412,8 @@ export class CityWorld {
   }
 
   /** Somebody left a car running for you. */
-  public leaveGetaway(x: number, z: number): void {
-    this.setTaken(this.makeTaken({ x, z, ry: 0 }, { kind: 'sedan', color: '#2f3b46', livery: 'plain' }, 'the getaway car'));
+  public leaveGetaway(x: number, z: number, color = '#2f3b46', name = 'the getaway car', ry = 0): void {
+    this.setTaken(this.makeTaken({ x, z, ry }, { kind: 'sedan', color, livery: 'plain' }, name));
   }
 
   private useVehicle(v: Vehicle): void {
@@ -2604,7 +2608,7 @@ export class CityWorld {
           ride: this.isDriving ? `car${this.cur.id}` : this.port?.mode === 'helm' ? 'boat' : this.air?.flying ? 'plane' : 'foot',
           rideName: this.isDriving ? this.cur.look : this.port?.mode === 'helm' ? 'boat' : this.air?.flying ? 'light aircraft' : 'on foot',
           inCar: this.isDriving ? (this.cur.target ? 'target' : this.cur.own ? 'own' : 'taken') : '',
-          indoors: this.interiorId ? (this.interiorId.startsWith('home:') || this.interiorId === 'underworld' ? 'home' : 'indoors') : this.air?.up && this.playerPos.y > 25 ? 'indoors' : 'none', // up there, nobody can lay a hand on you
+          indoors: this.interiorId ? (this.interiorId.startsWith('home:') || ['underworld', 'downside', 'ninth'].includes(this.interiorId) ? 'home' : 'indoors') : this.air?.up && this.playerPos.y > 25 ? 'indoors' : 'none', // up there, nobody can lay a hand on you
         };
       },
       camera: () => { this.camera.getWorldDirection(look); return { x: this.camera.position.x, z: this.camera.position.z, dx: look.x, dz: look.z }; },
@@ -2671,6 +2675,11 @@ export class CityWorld {
         for (const w of this.walkers) if (!w.away) test(w.pos.x, w.pos.z);
         return best;
       },
+    });
+    const ch = this.crime.host;
+    this.hunters = new Hunters({
+      crime: this.crime, scene: this.scene, player: ch.player, camera: ch.camera, blocked: ch.blocked, lineClear: ch.lineClear, ground: ch.ground,
+      car: () => { const g = this.createSculptedCar('#0b0c0f', false, false); (g.userData.car as CarRig).driver.visible = true; g.visible = false; return g; },
     });
     this.beat = new Beat({
       scene: this.scene,
@@ -3201,6 +3210,8 @@ export class CityWorld {
     this.lights.sources.push({ pos: new THREE.Vector3(at.x, 2.6, at.z + 1.8), color: new THREE.Color('#ff3048'), intensity: 16, distance: 11, decay: 1.5, night: true });
   }
   private undercroftLamp!: THREE.MeshBasicMaterial;
+  public hunters!: Hunters;
+  public folk!: Folk;
 
   /** Go down by one of the doors. You arrive at the matching gate on the other side. */
   public beginEnterUndercroft(way = 'steel'): void {
@@ -3223,6 +3234,56 @@ export class CityWorld {
     this.playerYaw = side ? (side * Math.PI) / 2 : 0;
     this.camYaw = this.playerYaw + Math.PI;
     this.placeCameraBehind();
+  }
+  /** The long stair: the Undercroft is only the front room. */
+  public goDeeper(): void {
+    if (this.cine) return;
+    if (!this.venueInfo.has('downside')) this.venueInfo.set('downside', { kind: 'downside', name: 'Downside', accent: '#ffb347', cx: 0, outPos: new THREE.Vector3(wayOf('steel').x, 0.32, wayOf('steel').z + 2) });
+    this.startCine({ title: 'FURTHER DOWN', dur0: 0.9, dur1: 1.3, mid: () => {
+      const o = this.getInterior('downside')!.origin;
+      this.activateInterior('downside', new THREE.Vector3(o.x + STAIR[0], 0.05, o.z + STAIR[1] + 3.4)); this.interiorVenueId = 'downside';
+      this.playerYaw = 0; this.camYaw = Math.PI; this.placeCameraBehind();
+    } });
+  }
+  /** And up it again. */
+  public climb(): void {
+    if (this.cine) return;
+    this.startCine({ title: 'UP', dur0: 0.8, dur1: 1, mid: () => {
+      if (!this.venueInfo.has('underworld')) this.beginBelow();
+      const o = this.getInterior('underworld')!.origin;
+      this.activateInterior('underworld', new THREE.Vector3(o.x + 17, 0.02, o.z + 18.6)); this.interiorVenueId = 'underworld';
+      this.playerYaw = Math.PI; this.camYaw = 0; this.placeCameraBehind();
+    } });
+  }
+  /** Out of somewhere underground, to somewhere that is not. */
+  public surfaceAt(x: number, z: number, title: string, then?: () => void): void {
+    if (this.cine) return;
+    this.startCine({ title, dur0: 1.1, dur1: 1.2, mid: () => {
+      this.leaveInterior(new THREE.Vector3(x, this.solids.floorAt(x, z, 0.6) ?? 0.32, z), 0);
+      this.snapCam = true; this.placeCameraBehind(); then?.();
+    } });
+  }
+  /** A lift with eight buttons. */
+  public beginEnterNinth(): void {
+    if (this.cine || this.isDriving) return;
+    if (!this.venueInfo.has('ninth')) this.venueInfo.set('ninth', { kind: 'ninth', name: 'The ninth floor', accent: '#7dffb0', cx: PLATE.x, outPos: new THREE.Vector3(PLATE.x, 0.32, PLATE.z + 2) });
+    this.playerPos.z = Math.max(this.playerPos.z, PLATE.z + 0.9);
+    this.startCine({
+      walkTo: new THREE.Vector3(PLATE.x, this.playerPos.y, PLATE.z + 0.95), camPos: new THREE.Vector3(PLATE.x - 2.6, 2.2, PLATE.z + 5.4), camLook: new THREE.Vector3(PLATE.x, 1.8, PLATE.z - 0.6),
+      postDir: new THREE.Vector3(0, 0, 1), title: 'NINTH FLOOR',
+      mid: () => {
+        const o = this.getInterior('ninth')!.origin;
+        this.activateInterior('ninth', new THREE.Vector3(o.x, 0.02, o.z - 25.6)); this.interiorVenueId = 'ninth';
+        this.playerYaw = 0; this.camYaw = Math.PI; this.placeCameraBehind();
+      },
+    });
+  }
+  /** What has been built down there, and who has moved in. */
+  public dressRoom(id: 'downside' | 'ninth', built: string[], gone: string[]): void {
+    const d = this.interiors.get(id);
+    if (!d) return;
+    for (const [k, l] of Object.entries(d.extras ?? {})) for (const o of l) o.visible = built.includes(k);
+    for (const n of d.npcs) { n.away = gone.includes(n.id); n.person.group.visible = !n.away; }
   }
   /** Leave by any gate you have found the other end of. */
   public leaveBy(way: string): void {
@@ -3249,7 +3310,7 @@ export class CityWorld {
     this.port.ashore();
     this.air.abandon();
     this.stageBack = this.interiorId ? this.outside.clone().setY(0.32) : (this.isDriving ? this.heroCarPos : this.playerPos).clone().setY(0.32);
-    if (kind === 'interview' || kind === 'court') this.crime.reset('You were arrested');
+    if (kind === 'interview' || kind === 'court') this.crime.reset(title === 'SOMEWHERE ELSE' ? 'They have you.' : 'You were arrested');
     if (this.isDriving) this.haltCar(true);
     this.guns.equip(null);
     this.unlockPointer();
@@ -3357,7 +3418,7 @@ export class CityWorld {
   }
 
   /** Leave the set: walk free outside the police station. */
-  public endStage(free: boolean, then?: () => void, title = 'FREE TO GO'): void {
+  public endStage(free: boolean, then?: () => void, title = 'FREE TO GO', to?: THREE.Vector3): void {
     this.callWitness(null);
     const back = this.stage?.kind === 'debate' || this.stage?.kind === 'boardroom' ? this.stageBack : null;
     this.stage = null;
@@ -3367,7 +3428,7 @@ export class CityWorld {
     this.startCine({
       title: back ? '' : title, dur0: 1.2, dur1: 1.0,
       mid: () => {
-        this.leaveInterior(back ?? new THREE.Vector3(info?.cx ?? 35, 0.32, 27.0), Math.PI);
+        this.leaveInterior(to ?? back ?? new THREE.Vector3(info?.cx ?? 35, 0.32, 27.0), Math.PI);
         this.placeCameraBehind();
         then?.();
       },
@@ -3955,9 +4016,9 @@ export class CityWorld {
     if (!info) return null;
     const sub = info.kind === 'pub' ? 'PINTS · COCKTAILS' : info.kind === 'jail' ? 'PROTECT & SERVE' : info.kind === 'debate' ? 'THE GREAT DEBATE' : info.kind === 'cityhall' ? 'OF THE PEOPLE' : 'WELCOME';
     const tex = createSignTexture(info.name.toUpperCase(), sub, '#0f172a', '#ffffff', info.accent);
-    if (info.kind === 'prison' || info.kind === 'underworld') {
-      const at = new THREE.Vector3(info.kind === 'prison' ? 4200 : 4400, 0, 0), mk: Parameters<typeof buildPrison>[3] = (i, wear) => (wear ? buildHuman(i, false, wear) : this.createPedestrian(i));
-      d = venueId === 'blackmere' ? buildBlackmere(venueId, info.name, at.setX(4700), mk) : info.kind === 'prison' ? buildPrison(venueId, info.name, at, mk) : buildUndercroft(venueId, info.name, at, mk);
+    if (['prison', 'underworld', 'downside', 'ninth'].includes(info.kind)) {
+      const at = new THREE.Vector3(info.kind === 'prison' ? 4200 : info.kind === 'downside' ? 3600 : info.kind === 'ninth' ? 3860 : 4400, 0, 0), mk: Parameters<typeof buildPrison>[3] = (i, wear) => (wear ? buildHuman(i, false, wear) : this.createPedestrian(i));
+      d = info.kind === 'downside' ? buildDownside(venueId, info.name, at, mk) : info.kind === 'ninth' ? buildNinth(venueId, info.name, at, mk) : venueId === 'blackmere' ? buildBlackmere(venueId, info.name, at.setX(4700), mk) : info.kind === 'prison' ? buildPrison(venueId, info.name, at, mk) : buildUndercroft(venueId, info.name, at, mk);
     } else d = buildInterior(venueId, info.kind, info.name, info.accent, this.roomSpot(), (i, wear) => (wear ? buildHuman(i, false, wear) : this.createPedestrian(i)), tex, info.level ?? 0, info.tier ?? '');
     this.scene.add(d.group);
     {
@@ -4722,6 +4783,7 @@ export class CityWorld {
     const d = this.interiorId ? this.interiors.get(this.interiorId) : null;
     if (!d) return;
     refreshInteriorBadges(d, this.activeStoryNpc);
+    d.tick?.(Math.min(dt, 0.05), this.simTime, this.hourNow);
     if (d.id === 'blackmere') this.black?.update(Math.min(dt, 0.05), { cell: this.blackBox === 'hall' || this.blackBox === 'rowHall' || !this.jailed, row: this.blackBox === 'rowHall' });
     if (d.id === 'greywater') this.jail?.update(Math.min(dt, 0.05), this.jailSlot, this.wingNow === 'cell' || !!this.cine || !this.jailed, this.wingNow === 'max');
     for (const n of d.npcs) {
@@ -4807,6 +4869,7 @@ export class CityWorld {
     let best: WorldPrompt | null = null;
     let bestScore = 1e9;
     for (const n of d.npcs) {
+      if (n.away) continue;
       const dist = Math.hypot(
         this.playerPos.x - (d.origin.x + n.person.group.position.x),
         this.playerPos.z - (d.origin.z + n.person.group.position.z)
@@ -5414,6 +5477,11 @@ export class CityWorld {
       scene: this.scene, solids: this.solids, clear: (x, z, q) => this.street.clearSpots(x, z, q), groundAt: (x, z) => this.solids.floorAt(x, z, 0.6) ?? 0.17,
       lamp: (x, y, z, hex, power, range) => { this.lights.sources.push({ pos: new THREE.Vector3(x, y, z), color: new THREE.Color(hex), intensity: power, distance: range, decay: 1.5, night: true }); },
     });
+    this.folk = new Folk({
+      scene: this.scene, solids: this.solids, clear: (x, z, q) => this.street.clearSpots(x, z, q), ground: (x, z) => this.solids.floorAt(x, z, 0.6) ?? 0.17,
+      lamp: (x, y, z, hex, power, range) => { this.lights.sources.push({ pos: new THREE.Vector3(x, y, z), color: new THREE.Color(hex), intensity: power, distance: range, decay: 1.5, night: true }); },
+      human: (i, wear) => buildHuman(i, false, wear),
+    });
     this.services = new CityServices(this.scene, this.street, this.colliders, this.lights.sources);
     this.setupHeists();
     const fronts = [...this.services.statics, ...this.heist.statics];
@@ -5617,6 +5685,10 @@ export class CityWorld {
       if (b) return { id: 'boat', label: b };
       const f = this.air.mine?.f;
       if (this.air.flying) return f && f.ground && f.v < 2 ? { id: 'plane', label: 'Press E — Climb out' } : null;
+    }
+    {
+      const q = this.folk.near(this.playerPos.x, this.playerPos.z);
+      if (q) return { id: 'saga', label: `Press E — ${q.label}`, target: q.id };
     }
     {
       const who = this.crime.wanted.stars ? null : this.shady.person(this.playerPos.x, this.playerPos.z);
@@ -6301,7 +6373,9 @@ export class CityWorld {
     return ox || oz ? { x: ox, z: oz } : null;
   }
 
+  private hourNow = 12;
   public update(dt: number, clockTime: number): void {
+    this.hourNow = clockTime;
     this.stepDying(Math.min(0.05, dt));
     const clampedDt = Math.min(0.05, dt) * this.tempo;
     this.frameDt = Math.max(0.001, clampedDt);
@@ -6329,7 +6403,8 @@ export class CityWorld {
     this.traffic.obstacle.z = this.focusZ;
     if (this.scenes.busy) this.frozen = true;
     this.scenes.update(clampedDt); this.outWith?.();
-    if (!this.cine && !this.frozen && !this.intro) { this.crime.update(clampedDt); this.beat?.update(clampedDt, !this.interiorId && !this.jailed && this.port.mode === 'ashore' && !this.air.flying); }
+    if (!this.cine && !this.frozen && !this.intro) { this.crime.update(clampedDt); this.hunters.update(clampedDt); this.beat?.update(clampedDt, !this.interiorId && !this.jailed && this.port.mode === 'ashore' && !this.air.flying); }
+    this.folk.update(clampedDt, this.playerPos.x, this.playerPos.z, !this.interiorId);
     this.shady.update(clampedDt, this.camera.position, this.playerPos.x, this.playerPos.z, ((clockTime % 24) + 24) % 24, WORLD_FX.uNight.value, this.crime.wanted.stars > 0);
     this.port.update(clampedDt, this.camera.position, this.playerPos.x, this.playerPos.z, WORLD_FX.uNight.value, this.weatherLevel, this.frozen || this.impLocked || !!this.cine);
     this.out.update(clampedDt, this.camera.position, this.focusX, this.focusZ, WORLD_FX.uNight.value, (h, sw) => this.applyGait(h.leftArm, h.rightArm, h.leftLeg, h.rightLeg, sw));

@@ -7,11 +7,14 @@ fakeCanvas();
 const { buildInterior } = await import('../src/world/interiors');
 const { BLACK, WINGS, buildBlackmere, buildPrison, buildUndercroft } = await import('../src/world/halls');
 
+const { buildDownside } = await import('../src/world/downside');
+const { buildNinth } = await import('../src/world/ninth');
+
 const O = new THREE.Vector3(2000, 0, 0);
 const mk = (): Person => ({ group: new THREE.Group(), leftArm: new THREE.Object3D(), rightArm: new THREE.Object3D(), leftLeg: new THREE.Object3D(), rightLeg: new THREE.Object3D() });
 const KINDS = ['pub', 'restaurant', 'fastfood', 'store', 'clinic', 'hotel', 'cityhall', 'debate', 'interview', 'boardroom', 'court', 'jail'];
 const rooms: [string, () => InteriorDef][] = [
-  ['Blackmere', () => buildBlackmere('b', 'b', O, mk)], ['Greywater', () => buildPrison('g', 'g', O, mk)], ['the Undercroft', () => buildUndercroft('u', 'u', O, mk)],
+  ['Blackmere', () => buildBlackmere('b', 'b', O, mk)], ['Greywater', () => buildPrison('g', 'g', O, mk)], ['the Undercroft', () => buildUndercroft('u', 'u', O, mk)], ['Downside', () => buildDownside('d', 'd', O, mk)], ['the ninth floor', () => buildNinth('n', 'n', O, mk)],
   ...KINDS.map((k): [string, () => InteriorDef] => [k, () => buildInterior(k, k, k, '#38bdf8', O, mk, new THREE.Texture())]),
   ...['Shelter', 'Estate'].flatMap((t) => [0, 1, 2, 3].map((l): [string, () => InteriorDef] => [`a home (${t}, level ${l})`, () => buildInterior('h', 'home', 'h', '#38bdf8', O, mk, null, l, t)])),
 ];

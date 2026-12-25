@@ -1,13 +1,7 @@
 // The people under the city: how they find you, where their doors are, and what they can do.
 
-import { undercroftDoor, type CrimeSave } from './crime';
+import { undercroftDoor } from './crime';
 import { METRO } from './services';
-
-/** What they need to have heard about you. Nobody in the game ever lists these. */
-export const EARN = { jobs: 5, stars: 3, fenced: 8_000, rep: 45, whispers: 3 };
-/** Everything is in place: they would open the door if you knocked. */
-export const ready = (c: CrimeSave): boolean =>
-  c.jobs >= EARN.jobs && c.bestStars >= EARN.stars && c.fenced >= EARN.fenced && c.rep >= EARN.rep && c.whispers.length >= EARN.whispers;
 
 const steel = undercroftDoor();
 export interface Way { id: string; name: string; x: number; z: number; look: 'none' | 'hut' | 'grate' | 'pump'; found: string }
@@ -85,8 +79,7 @@ export const KNOCK = {
   answers: [
     { label: 'I have money.', ok: false, reply: '"So does everyone who should not come in." The slot shuts, quite gently.' },
     { label: 'Who is it for?', ok: true, reply: 'A long breath. Bolts begin to move, more of them than you would think a door could hold. "For whoever the city shut out," says the voice. "Wipe your feet."' },
-    { label: 'I was invited.', ok: false, reply: '"You were given a spoon," says the voice. "It is not the same. Come back when you have thought about it."' },
+    { label: 'I was invited.', ok: false, reply: '"He told us about you," says the voice. "It is not the same as being invited. Come back when you have thought about it."' },
     { label: 'Open up, or I will break it down.', ok: false, reply: 'You hear somebody laugh, and then somebody else, and then what must be forty people. The slot shuts.' },
   ],
 };
-export const SPOON = 'There is something in your coat that was not there this morning. A soup spoon, old and very clean. Somebody has scratched a few words along the handle: "Harbour side. Red lamp. We have heard enough."';

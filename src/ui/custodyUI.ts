@@ -30,7 +30,14 @@ export class CustodyUI {
   get doors(): boolean { const b = this.law.bail; return !!b && b.due <= DOORS; }
 
   // ---------- The panel ----------
+  /** Whoever else is interested in you. */
+  brief: () => string = () => '';
   render(body: HTMLElement): void {
+    this.page(body);
+    const t = this.brief();
+    if (t) { const e = document.createElement('div'); e.className = 'card'; e.innerHTML = t; body.append(e); }
+  }
+  private page(body: HTMLElement): void {
     const st = this.store, l = this.law, b = l.bail, c = st.crime.case;
     const root = document.createElement('div');
     root.className = 'law';

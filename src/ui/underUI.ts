@@ -4,13 +4,12 @@ import { feeling, soul } from '../systems/bonds';
 import { blockOf, plain } from '../systems/company';
 import { DISTRICT_NAME, type District } from '../systems/cityPlan';
 import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, RIVALS, fenceCut, payFor, rankFor } from '../systems/crime';
-import { NEW_NAME } from '../systems/custody';
 import type { GameStore } from '../systems/gameStore';
 import { evidence } from '../systems/justice';
 import { OPS, OP_LEVELS, PERKS, TROUBLE, memberWage, opDef, upgradeOp, type Op } from '../systems/ops';
 import { GREYWATER } from '../systems/outlands';
 import { CONDUCT, DAY, NIGHT, RIOT_NAME, SCARES, behave, canRiot, daysLeft, inDays, period, toMax, untilNext, type Bout, type Way } from '../systems/prison';
-import { INFLUENCE, KNOCK, POT, SPOON, TIERS, WAYS } from '../systems/society';
+import { INFLUENCE, KNOCK, POT, TIERS, WAYS } from '../systems/society';
 import type { CityWorld } from '../world/cityWorld';
 import type { Agent, JailNews } from '../world/jail';
 import type { Front } from '../world/hideaways';
@@ -25,7 +24,7 @@ import { lifeOf } from '../systems/chat';
 import type { Fighter } from '../world/crimeWorld';
 import { feastOn, seasonOf } from '../systems/seasons';
 
-export type UnderTab = 'jobs' | 'heists' | 'ops' | 'crew' | 'fence' | 'arms' | 'hire' | 'below';
+export type UnderTab = 'down' | 'jobs' | 'heists' | 'ops' | 'crew' | 'fence' | 'arms' | 'hire' | 'below';
 export interface UnderHost {
   showScene: (n: SceneNode | null) => void;
   busy: () => boolean;
@@ -94,7 +93,7 @@ export class UnderUI {
     world.crime.onRing = (f) => st.toast(f.row?.why === 'crash' ? 'They rang the police' : 'Someone rang the police', f.row?.why === 'crash' ? 'You did not settle it, so somebody else will.' : `${f.name ?? 'They'} described you very well.`, 'warning');
     this.table = new CardTable((n) => ui.showScene(n), st, this.people, (n) => { const p = st.under.prison; p.name = Math.max(0, Math.min(100, p.name + n)); });
     world.onJail = (n, a) => this.inTrouble(n, a);
-    world.below = { ways: () => st.crime.ways, inside: () => st.crime.inside, knock: () => st.under.ready && st.crime.invited && !st.crime.rest.knock };
+    world.below = { ways: () => st.crime.ways, inside: () => st.crime.inside, knock: () => st.under.ready && !st.crime.rest.knock };
     world.frontLabel = (key) => {
       const o = key.startsWith('op:') ? st.under.op(key.slice(3)) : null;
       if (o) return `Press E — ${o.name}${o.trouble ? ' (somebody is waiting)' : o.safe >= 1 ? ` (${usd(o.safe)} in the safe)` : ''}`;
@@ -211,10 +210,15 @@ export class UnderUI {
     this.pulled = t; if (t) this.pull.innerHTML = t; this.pull.classList.toggle('on', !!t);
   }
   private pulled = '';
+  /** Other people's business: the old man, the streets below, the office with no sign. */
+  more: ((kind: string, target: string) => boolean)[] = [];
+  /** The page about the streets below the streets. */
+  down: (row: (h: string, b?: [string, () => void, string?, boolean?][]) => HTMLElement, t: (a: string, b: string, k?: string) => string) => void = () => {};
   knows(id: string): boolean { return !!soul(id) || this.wake.works(id); }
 
   /** Everything the prompt can point at that belongs here. */
   interact(kind: string, target = ''): boolean {
+    if (this.more.some((f) => f(kind, target))) return true;
     if (kind === 'undercroft') { this.door(target); return true; }
     if (kind === 'front') { this.front(target); return true; }
     if (kind === 'bus') { playSfx('door'); this.world.teleportPlayer(35, 24); this.st.toast('The Greywater bus', 'Nobody on it looks at anybody. It stops outside the police station, which feels pointed.', 'info'); return true; }
@@ -421,6 +425,7 @@ export class UnderUI {
   /** Things in rooms that are ours. Returns false for anything else. */
   spot(id: string): boolean {
     const st = this.st, u = st.under;
+    if (this.more.some((f) => f('spot', id))) return true;
     if (id.startsWith('gate_')) {
       const w = id.slice(5);
       if (!st.crime.ways.includes(w)) u.findWay(w);
@@ -577,12 +582,6 @@ export class UnderUI {
     this.world.hide.sync(this.fronts());
     document.body.classList.toggle('in-jail', inside);
     if (inside) this.jailSecond(); else this.jail.style.display = 'none';
-    if (!inside && u.ready && !c.invited && !this.ui.busy() && !this.world.isBusy() && !this.world.crime.wanted.stars && !this.world.getMinimapState().driving && !this.world.getInteriorInfo()) {
-      c.invited = true;
-      st.save();
-      playSfx('bell');
-      this.say('In your pocket', SPOON, [this.bye('Put it back.')]);
-    }
     if (this.ui.showing === 'Underworld') {
       for (const o of c.ops) {
         const el = document.querySelector<HTMLElement>(`[data-op="${o.id}"]`);
@@ -631,7 +630,7 @@ export class UnderUI {
   }
 
   render(body: HTMLElement): void {
-    const st = this.st, c = st.crime, u = st.under, cr = this.world.crime, inside = this.world.getInteriorInfo()?.kind === 'underworld';
+    const st = this.st, c = st.crime, u = st.under, cr = this.world.crime, inside = ['underworld', 'downside'].includes(this.world.getInteriorInfo()?.kind ?? '');
     this.drawn = this.sig();
     const row = (html: string, btns: [string, () => void, string?, boolean?][] = []): HTMLElement => {
       const d = document.createElement('div');
@@ -644,6 +643,7 @@ export class UnderUI {
     const t = (a: string, b: string, k = ''): string => `<div class="uw-t">${a}</div><div class="uw-b">${b}</div>${k ? `<div class="uw-k">${k}</div>` : ''}`;
     if (!c.contact) { row(t('Nothing here', 'You would know if there was.')); return; }
     const tabs: [UnderTab, string][] = inside ? [['jobs', 'Vesper: work'], ['heists', 'Heists'], ['below', 'The Long Table'], ['arms', 'Silas: guns'], ['hire', 'Kane: hired help'], ['fence', 'Marlow: fence']] : [['jobs', 'Work'], ['heists', 'Heists'], ['ops', 'Operations'], ['crew', 'Your crew'], ['fence', 'Fence'], ...(c.inside ? [['below', 'The Undercroft'] as [UnderTab, string]] : [])];
+    if (c.deep?.seen) tabs.splice(1, 0, ['down', 'Downside']);
     if (!tabs.some(([k]) => k === this.tab)) this.tab = 'jobs';
     const nav = document.createElement('div');
     nav.className = 'uw-nav';
@@ -653,7 +653,8 @@ export class UnderUI {
     row(`<div style="font-size:15px;font-weight:800">${rankFor(c.rep)}</div><div class="uw-b">${c.rep} respect · ${c.jobs} jobs · ${c.escapes} escapes · ${c.busts} arrests · <span style="color:#ffd27a">${usd(c.dirty)} dirty</span></div>${ev > 0 ? `<div class="uw-k">Police file: ${ev}% of what they need. Lie low and it cools.</div>` : ''}`);
     if (c.debt) row(t('You owe the Varelas', `${usd(c.debt.sum)}, within ${clock(c.debt.left)}. After that they add to it, and send people.`), [['Pay them', () => u.payDebt(), 'danger']]);
 
-    if (this.tab === 'heists') this.ui.heist?.board(body);
+    if (this.tab === 'down') this.down(row, t);
+    else if (this.tab === 'heists') this.ui.heist?.board(body);
     else if (this.tab === 'jobs') {
       if (cr.mission) row(t(`On a job: ${cr.mission.title}`, ''), [['Walk away', () => cr.fail('You walked away.'), 'danger']]);
       for (const k of CONTRACTS) {
@@ -674,7 +675,7 @@ export class UnderUI {
     } else if (this.tab === 'arms') {
       for (const g of GUNS) { const n = c.guns[g.id]; row(t(g.name + (n !== undefined ? ` · ${n} spare rounds` : ''), g.blurb), [[n !== undefined ? `${g.pack} rounds ($${g.ammoPrice})` : `Buy (${usd(g.price)})`, () => st.buyGun(g.id), '', n !== undefined && n >= g.pack * 5]]); }
       row(t('Body armour', `Soaks most of each hit until it wears out. Yours: ${Math.round(c.armour)}%`), [[`Fit it ($${ARMOUR_PRICE})`, () => st.buyArmour(), '', c.armour >= 100]]);
-      if (st.law.fugitive) row(t('A new name', 'Papers, a haircut and a different date of birth. Police stop looking for you.'), [[`Buy (${usd(NEW_NAME)})`, () => { st.newName(); }, 'gold']]);
+      if (st.law.fugitive) row(t('A new name', 'Papers, a haircut and a different date of birth. Police stop looking for you.'), [[`Buy (${usd(st.nameCost)})`, () => { st.newName(); }, 'gold']]);
       row(t('Fittings and supplies', 'Suppressors, sights, long magazines, plates, masks and things for other people\'s doors.'), [['Open inventory', () => this.ui.open('Bag')]]);
       row(t('Clean my guns', 'New barrels. Wipes the ballistics evidence from your file.'), [[`Clean ($${CLEAN_PRICE})`, () => st.cleanGuns(), '', !c.case.proof.ballistics]]);
     } else if (this.tab === 'hire') {

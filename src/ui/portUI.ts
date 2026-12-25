@@ -120,6 +120,8 @@ export class PortUI {
   }
 
   // ---------- Journal ----------
+  /** Things that are going on, which nobody has explained. */
+  threads: () => { title: string; text: string; go?: { x: number; z: number; label: string } }[] = () => [];
   renderJournal(body: HTMLElement): void {
     const s = this.store.story, step = currentStep(s);
     this.nav(body, [['story', 'Your story'], ['people', `People (${storiesHeard(s)}/${Object.keys(BIOS).length * 3})`]], this.page, (k) => { this.page = k; });
@@ -133,6 +135,7 @@ export class PortUI {
     if (pastKnown(s)) this.card(body, t(PAST.name, PAST.text, `<span style="color:#8fe0b0">${PAST.perk}</span>`));
     else this.card(body, t('You', PAST.before));
     if (step) this.card(body, t(`Chapter ${step.chapter + 1}: ${CHAPTERS[step.chapter]}`, `<b>${step.goal}.</b> ${step.hint}`), [['Set GPS', () => this.go(step.at.x, step.at.z, step.goal), false, 'btn gold']]);
+    for (const q of this.threads()) this.card(body, t(q.title, q.text), q.go ? [['Show me where', () => this.go(q.go!.x, q.go!.z, q.go!.label), false, 'btn gold']] : []);
     if (s.ending) this.card(body, t('What you decided', ENDING_TEXT[s.ending]));
     const done = STEPS.slice(0, s.step).filter((q) => q.recap);
     if (done.length) this.card(body, `<div class="uw-t">So far</div>${done.map((q) => `<p class="tale">${q.recap}</p>`).join('')}`);

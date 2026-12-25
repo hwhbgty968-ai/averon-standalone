@@ -490,9 +490,11 @@ describe('AVERON city life: venues & consequences', () => {
     expect(s.crime.contact).toBeFalsy();
     expect(s.under.ready).toBe(false);
     expect(s.getPlaces().some((p) => /undercroft/i.test(p.name + p.id))).toBe(false);
-    Object.assign(s.crime, { jobs: 5, bestStars: 3, fenced: 8000, rep: 45, whispers: ['a', 'b'] });
-    expect(s.under.ready).toBe(false); // money and nerve are not enough: people have to talk to you
-    s.crime.whispers.push('c');
+    Object.assign(s.crime, { jobs: 40, bestStars: 5, fenced: 90_000, rep: 150, whispers: ['a', 'b', 'c', 'd'] });
+    s.crimeEscaped(5);
+    expect(s.under.ready).toBe(false); // money and nerve do not open it: only the old man can
+    expect(s.crime.contact).toBeFalsy();
+    s.under.trusted();
     expect(s.under.ready).toBe(true);
     s.under.welcome();
     expect(s.crime.inside).toBe(true);

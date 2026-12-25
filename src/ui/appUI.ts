@@ -6,6 +6,7 @@ import type { CompanyUI } from './companyUI';
 import type { CivicUI } from './civicUI';
 import type { PortUI } from './portUI';
 import type { ShadyUI } from './shadyUI';
+import type { AgencyUI } from './agencyUI';
 import type { FlyUI } from './flyUI';
 import type { HeistUI } from './heistUI';
 import type { BagUI } from './bagUI';
@@ -39,7 +40,7 @@ import { DISTRICT_COLOR } from '../systems/cityPlan';
 import { HOME_UPGRADES, homeEntrance } from '../systems/places';
 import { BUOYS, COVE, GULL, QUAY, WRECK } from '../systems/port';
 
-type PanelTab = 'Phone' | 'GPS' | 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'City' | 'Metro' | 'Underworld' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | 'Dialogue' | 'Port' | 'Journal' | 'Bag' | 'Law' | null;
+type PanelTab = 'Phone' | 'GPS' | 'Stocks' | 'Businesses' | 'Employees' | 'Careers' | 'City' | 'Metro' | 'Underworld' | 'Agency' | 'BankHousing' | 'Relationships' | 'Save' | 'Venue' | 'Dialogue' | 'Port' | 'Journal' | 'Bag' | 'Law' | null;
 
 export class AppUI {
   private root: HTMLElement;
@@ -238,6 +239,7 @@ export class AppUI {
       { id: 'Bag', label: 'Inventory (I)' },
       { id: 'Law', label: 'The law (L)' },
       { id: 'Underworld', label: 'Underworld' },
+      { id: 'Agency', label: 'GSA' },
       { id: 'Port', label: 'Port' },
       { id: 'Journal', label: 'Journal (J)' },
       { id: 'BankHousing', label: 'Bank & Homes' },
@@ -666,12 +668,12 @@ export class AppUI {
         ctx.fill();
       }
       const flash = Math.floor(performance.now() / 250) % 2 === 0;
-      for (const b of this.world.crime.blips()) {
+      for (const b of [...this.world.crime.blips(), ...(this.world.hunters.on || this.world.crime.wary ? this.world.hunters.places().map((q) => ({ ...q, kind: 'agent' as const })) : [])]) {
         const bx = Math.max(4, Math.min(140, toX(b.x)));
         const by = Math.max(4, Math.min(140, toY(b.z)));
-        ctx.fillStyle = b.kind === 'thug' ? '#ff5a4a' : flash ? '#ff3344' : '#4f86ff';
+        ctx.fillStyle = b.kind === 'agent' ? '#f4f6fa' : b.kind === 'thug' ? '#ff5a4a' : flash ? '#ff3344' : '#4f86ff';
         ctx.beginPath();
-        ctx.arc(bx, by, b.kind === 'thug' ? 2.6 : 3.4, 0, Math.PI * 2);
+        ctx.arc(bx, by, b.kind !== 'cop' ? 2.6 : 3.4, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -770,6 +772,7 @@ export class AppUI {
   public port: PortUI | null = null;
   public shady: ShadyUI | null = null;
   under: UnderUI | null = null;
+  agency: AgencyUI | null = null;
   public fly: FlyUI | null = null;
   heist: HeistUI | null = null;
   bag: BagUI | null = null;
@@ -873,6 +876,8 @@ export class AppUI {
     // Never wipe/rebuild open modals on 1-second economy ticks (stops dropdown snap-shut & scroll reset glitches!)
     const uw = this.dockBtns.get('Underworld');
     if (uw) uw.style.display = this.store.crime.contact ? '' : 'none'; // nobody has told you about it yet
+    const gs = this.dockBtns.get('Agency');
+    if (gs) gs.style.display = this.store.crime.agency?.inside ? '' : 'none';
     if (reason === 'tick') return;
     if (reason === 'market') {
       if (this.activePanel === 'Stocks' && document.activeElement?.id !== 'asx-budget-input') {
@@ -918,6 +923,7 @@ export class AppUI {
       Bag: 'What you carry',
       Law: 'You and the law',
       Underworld: 'The Underworld',
+      Agency: 'The Global Secret Agency',
       BankHousing: 'AVERON Bank & Real Estate',
       Relationships: 'AVERON Citizens & Relationships',
       Save: 'Save Profile & Backup',
@@ -949,6 +955,7 @@ export class AppUI {
     else if (this.activePanel === 'City') this.civic?.render(body);
     else if (this.activePanel === 'Metro') this.civic?.renderMetro(body);
     else if (this.activePanel === 'Underworld') this.under?.render(body);
+    else if (this.activePanel === 'Agency') this.agency?.render(body);
     else if (this.activePanel === 'Bag') this.bag?.render(body);
     else if (this.activePanel === 'Law') this.custody?.render(body);
     else if (this.activePanel === 'Port') this.port?.render(body);

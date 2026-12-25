@@ -9,7 +9,7 @@ import { GameStore } from './systems/gameStore';
 import { settleSave } from './systems/cloudSave';
 import { CityWorld } from './world/cityWorld';
 import { AppUI } from './ui/appUI';
-import { type CrimeKind } from './systems/crime';
+import { type ContractId, type CrimeKind } from './systems/crime';
 import { isSerious, placeCrime, recordCrime, type Charge } from './systems/justice';
 import { JusticeFlow } from './ui/justiceFlow';
 import { Shell } from './ui/shell';
@@ -18,6 +18,11 @@ import { CompanyUI } from './ui/companyUI';
 import { PortUI } from './ui/portUI';
 import { ShadyUI } from './ui/shadyUI';
 import { UnderUI } from './ui/underUI';
+import { Gigs } from './ui/gigs';
+import { SagaUI } from './ui/sagaUI';
+import { DeepUI } from './ui/deepUI';
+import { AgencyUI } from './ui/agencyUI';
+import { cases, has, seize } from './systems/deep';
 import { FlyUI } from './ui/flyUI';
 import { HeistUI } from './ui/heistUI';
 import { BagUI } from './ui/bagUI';
@@ -74,12 +79,22 @@ const under = new UnderUI(ui, store, world, ui.hud);
 ui.under = under;
 shady.chat = (id, also) => under.talk(id, also);
 shady.gossip = (id) => { const p = SHADY.find((q) => q.id === id)!; under.people.open(being(staffSeed(`street_${id}`)), p.name, { staff: true, does: (a) => { if (a === 'fight') { crime.commit('assault', false); crime.ambush(); } else world.shady.scatter(id); } }); };
+const gigs = new Gigs(store, world);
+const saga = new SagaUI(ui, store, world, gigs);
+const deep = new DeepUI(ui, store, world, gigs);
+const agency = new AgencyUI(ui, store, world, gigs, ui.hud);
+ui.agency = agency;
+under.more = [(k, t) => saga.interact(k, t), (k, t) => deep.interact(k, t), (k, t) => agency.interact(k, t)];
+under.down = (row, t) => deep.render(row, t);
+shady.offers = (id) => deep.offers(id);
+port.threads = () => saga.cards();
 const flying = new FlyUI(ui, store, world, ui.hud);
 ui.fly = flying;
 const heist = new HeistUI(ui, store, world, ui.hud);
 ui.heist = heist;
 const custody = new CustodyUI(ui, store, world, court);
 ui.custody = custody;
+custody.brief = () => agency.brief();
 heist.cells = custody;
 world.onCharged = (reason, stars) => court.appearance(reason, stars);
 world.courtSits = () => custody.doors && !court.active;
@@ -116,6 +131,8 @@ world.onHole = (h, kmh, burst, own) => store.hitHole(h, kmh, burst, own);
 const CHARGE: Partial<Record<CrimeKind, Charge>> = { murder: 'murder', gang_kill: 'gang_kill', shot_officer: 'shot_officer', robbery: 'robbery', carjack: 'carjack', theft: 'theft', assault: 'assault', knockout: 'assault', mugging: 'assault', hit_ped: 'assault', hit_officer: 'assault', fled_stop: 'evading', ram_police: 'evading' };
 crime.onCrime = (r) => {
   const c = CHARGE[r.kind];
+  // Some people hear about things whether anybody was looking or not
+  if (r.kind === 'murder') store.under.seenBy('murder'); else if (r.kind === 'gang_kill') store.under.seenBy('gang'); else if (r.kind === 'shot_officer') store.under.seenBy('officer');
   if (r.kind === 'robbery') r.witnesses = Math.max(1, r.witnesses); // the staff saw your face
   if (!c || (!r.cop && !r.witnesses && !r.gun)) return; // nobody knows it was you
   // A mask hides who it was, though not from an officer who catches you. Gloves leave nothing on the door handle
@@ -129,6 +146,7 @@ crime.onBusted = (stars) => {
   if (store.life.jailSec && store.life.jailSec > 0) return;
   heist.caught();
   topStars = 0;
+  { const n = store.crime.deep ? cases(store.crime.deep) : 0; if (n) { seize(store.crime.deep!); deep.lost(n); } }
   // What you are arrested for is settled now, not when you reach the car
   const file = structuredClone(store.crime.case), grave = isSerious(file) || !!store.law.bail || store.law.fugitive;
   world.cuff(() => {
@@ -140,14 +158,17 @@ crime.onEscaped = () => {
   store.crimeEscaped(topStars);
   topStars = 0;
 };
-crime.onHurt = (dmg) => {
+crime.onAgentDown = () => store.under.seenBy('agent');
+crime.onHurt = (dmg, by) => {
   ui.flashHurt(Math.min(0.7, 0.15 + dmg * 0.05));
   world.addShake(0.03 + dmg * 0.012);
   const police = crime.wanted.stars > 0;
   const inside = world.isJailed();
-  if (store.takeHit(dmg, police || inside)) {
+  const grey = by === 'an agent' && !inside;
+  if (store.takeHit(dmg, police || inside || grey)) {
     if (inside) return world.jailKnock();
     ui.showScene(null);
+    if (grey) return world.goDown(() => { topStars = 0; agency.taken(); }); // you wake up somewhere else
     if (police) return world.goDown(() => crime.bust()); // officers get to you first
     topStars = 0;
     world.sendToClinic();
@@ -155,7 +176,8 @@ crime.onHurt = (dmg) => {
 };
 crime.onLoot = (cash, what) => store.addDirty(cash, what);
 crime.onMission = (id, ok, why) => {
-  if (ok) store.contractDone(id);
+  if (gigs.over(id, ok, why)) return;
+  if (ok) store.contractDone(id as ContractId);
   else store.toast('Job failed', why, 'error');
 };
 world.onRob = () => store.addDirty(180 + Math.floor(Math.random() * 420), 'Till emptied');
@@ -370,7 +392,8 @@ function animate(now: number): void {
         pendingCivic = null;
       }
       if (store.civics.phase !== seasonShown) world.services.setSeason((seasonShown = store.civics.phase) as 'term' | 'campaign' | 'vote');
-      crime.wanted.vigor = MANHUNT[store.civics.policy.police] * (store.under.blind ? 0.5 : 1);
+      crime.wanted.vigor = MANHUNT[store.civics.policy.police] * store.under.vigor;
+      crime.wary = has(store.crime.deep, 'gsa');
       store.life.fuel = world.ownFuel;
     }
     if ((store.life.jailSec ?? 0) <= 0 && !court.active && !store.crime.custody) {
@@ -471,6 +494,9 @@ function animate(now: number): void {
   port.tick(dt);
   shady.tick(dt);
   under.tick(dt);
+  saga.tick(dt);
+  deep.tick(dt);
+  agency.tick(dt);
   flying.tick(dt);
   heist.tick(dt);
   touchPad.tick();

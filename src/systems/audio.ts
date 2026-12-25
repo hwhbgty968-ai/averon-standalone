@@ -1,5 +1,6 @@
 // Synthesized sound (no audio files). Safe in non-browser environments (tests).
 export type Sfx =
+  | 'ring'
   | 'alarm' | 'beep' | 'drill' | 'glass' | 'pin'
   | 'punch'
   | 'whoosh'
@@ -234,6 +235,9 @@ export function playSfx(name: Sfx): void {
       break;
     case 'clatter':
       for (const [t, f] of [[0, 1900], [0.09, 1500], [0.16, 2300], [0.24, 1700]]) { tone(c, f, t, 0.05, 'triangle', 0.09); noise(c, t, 0.03, 0.16, 3600, 900); }
+      break;
+    case 'ring': // an old telephone, twice
+      for (const at of [0, 0.62]) for (let i = 0; i < 9; i++) { tone(c, i % 2 ? 1320 : 1110, at + i * 0.045, 0.06, 'triangle', 0.17); tone(c, i % 2 ? 2640 : 2230, at + i * 0.045, 0.05, 'sine', 0.06); }
       break;
     case 'bell':
       tone(c, 1568, 0, 0.7, 'sine', 0.2);

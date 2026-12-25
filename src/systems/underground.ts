@@ -12,7 +12,10 @@ import { giveMomentum } from './civics';
 import { VOUCHES, deed, isCorner, known, newWord, vouch, type Deed, type Word } from './street';
 import { pocket } from './inside';
 import { chance, courtTime, finishGym, finishWork, inDays, newPrison, tickPrison, toMax, DAY, type Bout, type JailEvent, type PrisonSave, type Way, hours } from './prison';
-import { DEBT, DEBT_SEC, INFLUENCE, POT, POT_REST, TALES, TIERS, WAYS, nextTale, ready, tier, type InfluenceId, type Tale } from './society';
+import { DEBT, DEBT_SEC, INFLUENCE, POT, POT_REST, TALES, TIERS, WAYS, nextTale, tier, type InfluenceId, type Tale } from './society';
+import { FIRST_REST, HINTS, newThread, type Thread } from './saga';
+import { newAgency, notice, type AgencySave, type Cover, type Notice } from './agency';
+import { has, newDeep, tickDeep, type DeepSave, type Spy } from './deep';
 import { played } from './stories';
 
 const usd = (n: number): string => `$${Math.round(n).toLocaleString('en-US')}`;
@@ -30,6 +33,15 @@ export class Underground {
   get prison(): PrisonSave { return (this.s.life.prison ??= newPrison()); }
   get strength(): number { return this.s.life.strength ?? 0; }
   private done(): void { this.s.save(); this.s.emit(); }
+  /** The old man with the canvas bag. */
+  get wick(): Thread { return (this.c.wick ??= newThread(FIRST_REST.wick)); }
+  get agency(): AgencySave { return (this.c.agency ??= newAgency()); }
+  get deep(): DeepSave { return (this.c.deep ??= newDeep()); }
+  /** What stands between you and people who write things on cards. */
+  get cover(): Cover { return { spy: has(this.c.deep, 'gsa'), press: has(this.c.deep, 'herald') || this.agency.assets.includes('press') }; }
+  onNotice: (up: number, what: Notice) => void = () => {};
+  /** Something you did that an office with no sign will hear about. */
+  seenBy(what: Notice, k = 1): void { const up = notice(this.agency, what, this.cover, k); this.onNotice(up, what); }
 
   // ---------------------------------------------------------------- People
 
@@ -77,15 +89,22 @@ export class Underground {
   private vouched(id: string, quiet = false): void {
     if (this.c.contact) return;
     if (isCorner(id)) this.vouchLine = VOUCHES[id];
-    if (known(this.word)) { this.meetContact(quiet && !isCorner(id)); return; }
+    if (known(this.word)) { this.tipped(); return; }
     if (!quiet || isCorner(id)) this.s.toast('Somebody vouched for you', 'One name is a rumour. Two is a reference. Someone else out there would have to say the same.', 'success');
   }
 
-  /** The other side of the city notices you. Until then nothing in the menus mentions it. */
-  meetContact(quiet = false): void {
-    if (this.c.contact) return;
-    this.c.contact = true;
-    if (!quiet) this.s.toast('A phone that is not yours', 'It is ringing in your pocket. "Two people answered for you," says a voice. "Nobody gets two. I have work, if you have nerve." There is a new entry in your menu.', 'success');
+  /** Two people have answered for you. That does not open anything: it tells you where to stand. */
+  private tipped(): void {
+    const t = this.wick;
+    if (t.met) return;
+    t.rest = Math.min(t.rest, 20); t.hints = HINTS.wick.length;
+    this.s.toast('A note under your door', '"Two people answered for you. That is a start. There is an old man who robs the bank on Cedar Clock Square, in bank hours. Be useful to him."', 'success');
+    this.done();
+  }
+  /** Somebody who lives down there has decided about you. The menus stop pretending. */
+  trusted(): void {
+    const c = this.c;
+    c.contact = c.invited = true;
     this.done();
   }
 
@@ -176,11 +195,12 @@ export class Underground {
 
   // ---------------------------------------------------------------- Below
 
-  get ready(): boolean { return !this.c.inside && ready(this.c); }
+  /** Whether anybody would answer if you knocked. Only one person can arrange that. */
+  get ready(): boolean { return !this.c.inside && this.c.invited; }
   /** The first knock. Answering wrong only costs you some pride and a minute. */
   welcome(): void {
     const c = this.c;
-    c.inside = true;
+    c.inside = c.contact = c.invited = true;
     if (!c.ways.includes('steel')) c.ways.push('steel');
     this.addStanding(6 + (played(this.s.story, 'vesper') ? 10 : 0));
     this.done();
@@ -247,7 +267,11 @@ export class Underground {
     this.done();
   }
   /** How much extra custom the people below are sending. */
-  get custom(): number { return (this.c.on.custom ? 1.3 : 1) * (this.tier >= 4 ? 1.08 : 1); }
+  get custom(): number { return (this.c.on.custom ? 1.3 : 1) * (this.tier >= 4 ? 1.08 : 1) * (has(this.c.deep, 'hall') ? 1.06 : 1) * (this.c.agency?.assets.includes('bank') ? 1.05 : 1); }
+  /** How long the police go on looking, next to how long they would like to. */
+  get vigor(): number { return (this.blind ? 0.5 : 1) * (has(this.c.deep, 'control') ? 0.67 : 1) * (this.c.agency?.on.lights ? 0.5 : 1) * (this.c.agency?.assets.includes('police') ? 0.8 : 1); }
+  /** Anybody of yours who has just been found out. */
+  onBurnt: (s: Spy) => void = () => {};
   get blind(): boolean { return (this.c.on.blind ?? 0) > 0; }
 
   // ---------------------------------------------------------------- Once a second
@@ -265,13 +289,20 @@ export class Underground {
       c.debt.sum = Math.round(c.debt.sum * 1.25);
       s.toast('The Varelas', `You are late. It is ${usd(c.debt.sum)} now, and they have sent somebody to say so.`, 'error');
     } else if (c.debt?.left === 120) s.toast('The Varelas', `Two minutes left to pay ${usd(c.debt.sum)}. They would hate for you to forget.`, 'warning');
+    if (c.deep) {
+      const burnt = tickDeep(c.deep);
+      if (burnt) { this.seenBy('spy'); this.onBurnt(burnt); s.save(); s.emit(); }
+      // A page goes missing every few minutes
+      if (has(c.deep, 'court') && this.now % 45 === 0) { const p = c.case.proof as Record<string, number>, k = Object.keys(p).find((q) => p[q] > 0); if (k && (p[k] = Math.max(0, p[k] - 0.1)) < 0.05) delete p[k]; }
+    }
     if (!c.ops.length && !c.crew.length) return collect;
     const ev = s.getMetrics().businessEvals;
-    const r = tickOps(c.ops, { crew: c.crew, cover: Math.min(0.95, (this.tier >= 2 ? 0.25 : 0) + (this.blind ? 1 : 0)), peace: !!c.on.peace, warned: this.tier >= 3, wash: (b) => (ev[b]?.grossRevenuePerSec ?? 0) * 0.6, rnd: Math.random });
+    const r = tickOps(c.ops, { crew: c.crew, cover: Math.min(0.95, (this.tier >= 2 ? 0.25 : 0) + (this.blind ? 1 : 0) + (has(c.deep, 'hall') ? 0.15 : 0)), peace: !!c.on.peace, warned: this.tier >= 3 || !!c.agency?.assets.includes('below'), wash: (b) => (ev[b]?.grossRevenuePerSec ?? 0) * 0.6, rnd: Math.random });
     if (r.washed) s.state.cash = Math.round((s.state.cash + r.washed) * 100) / 100;
     for (const e of r.events) {
       if (e.type === 'raid') {
         s.toast(`Raid: ${e.op.name}`, e.warned ? 'Somebody rang ten minutes before. They found an empty room and a warm kettle.' : `Police took ${usd(e.lost)} from the safe.${e.caught ? ` ${e.caught.name} was arrested, and has said nothing.` : ''}`, e.warned ? 'warning' : 'error');
+        if (!e.warned) this.seenBy('raid');
         if (!e.warned) s.pushNews('Crime', 'Police raid city address', 'Officers carried out boxes for an hour. Neighbours say they never noticed a thing.');
       } else if (e.type === 'trouble') { s.toast(`${e.op.name}: ${TROUBLE[e.op.trouble!.kind].title.toLowerCase()}`, 'It will not wait long. Open Underworld, then Operations.', 'warning'); }
       else if (e.type === 'hit') s.toast(e.op.name, `Nobody answered, so they helped themselves. ${usd(e.lost)} is gone.`, 'error');
@@ -368,6 +399,7 @@ export class Underground {
       if (p.row) law.row = p.row;
       const where = p.black ? 'Blackmere' : 'Greywater';
       delete l.prison;
+      this.seenBy('breakout');
       c.rep += w === 'below' ? 6 : 12;
       if (w === 'cartel') c.debt = { sum: DEBT + Math.round(c.rep * 60), left: DEBT_SEC };
       if (w === 'below') { c.favour = Math.max(0, c.favour - 20); if (!c.inside) this.welcome(); }

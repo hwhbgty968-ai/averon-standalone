@@ -13,6 +13,8 @@ export interface Person {
 }
 
 export interface InteriorNpc {
+  /** Not here today. */
+  away?: boolean;
   id: string;
   name: string;
   role: string;
@@ -57,6 +59,10 @@ export interface InteriorDef {
   music: 'pub' | 'calm' | null;
   /** People with a part to play (jurors). */
   cast: Person[];
+  /** Whatever moves in here without being told to. */
+  tick?: (dt: number, t: number, hour: number) => void;
+  /** Things that are only there once somebody has paid for them. */
+  extras?: Record<string, THREE.Object3D[]>;
 }
 
 type MkPerson = (idx: number, wear?: Uniform) => Person;
