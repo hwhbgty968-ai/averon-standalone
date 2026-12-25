@@ -1,22 +1,23 @@
 import { DAY, courtTime, holdFor } from '../systems/prison';
 import { playSfx } from '../systems/audio';
 import type { GameStore } from '../systems/gameStore';
-import { answer, chargeList, evidence, isKilling, isSerious, newInterview, sentence, verdictOf, type Interview } from '../systems/justice';
+import { answer, arguable, chargeList, dropFight, evidence, isKilling, isSerious, newInterview, sentence, soften, verdictOf, type Interview } from '../systems/justice';
+import { claim, claimWord, plain, proven, provoked, type First } from '../systems/defence';
 import { bondFee, openHearing, rule, type Hearing, type Ruling } from '../systems/custody';
 import {
   ALLIES, ASIDES, CLOSED, GET_UP, LAWYERS, LAWYER_IDS, MERCY, OPENED, SAID_VOWS, STAY_DOWN,
-  advises, allyName, cross, keeps, lastWord, lawyerOf, plan, pleaFor, pleadBail, ready, rise, speak, take, theoryFor, voiced,
+  advises, allyName, cross, droppable, keeps, lastWord, lawyerOf, plan, pleaFor, pleadBail, ready, rise, selfDefence, speak, STOPPED, take, theoryFor, voiced,
   type Ally, type Lawyer, type LawyerId,
 } from '../systems/lawyer';
 import { ROW_DAYS, newRow, worst } from '../systems/inside';
-import { an } from '../systems/people';
+import { an, being } from '../systems/people';
 import {
-  STRIKES, adjourn, angleOf, candidates, credit, faces, fill, grill, grilling, mend, monthsWord, nameOf, noteKind, openDocket, pointsWrong,
-  questions, reopen, retrial, say, seat, testify, theirStrike, trapOf, upset, votes, who,
+  STRIKES, adjourn, angleOf, candidates, credit, faces, fightQuestions, fill, grill, grilling, mend, monthsWord, nameOf, noteKind, openDocket, plead, pointsWrong,
+  questions, reopen, replyFight, retrial, say, seat, testify, theirStrike, trapOf, upset, votes, weigh, who,
   type Docket, type Grilling, type Point, type Question, type Witness,
 } from '../systems/trial';
 import {
-  ASKED, CRACKS, DIRECTIONS, EVENTS, FAMILY, FEARS, HEARD, HOLDS, JURORS, KIND_WORD, MENDS, NOTES, OBJECTIONS, OPENINGS, POINTS, REMARKS, SLIPS, VOW_BACK, WRONG,
+  ASKED, FIGHT_ASKED, FIGHT_HEARD, LESSER, LET_OFF, NOT_THROWN, SELF_DIRECTION, STARTED, THROWN_OUT, CRACKS, DIRECTIONS, EVENTS, FAMILY, FEARS, HEARD, HOLDS, JURORS, KIND_WORD, MENDS, NOTES, OBJECTIONS, OPENINGS, POINTS, REMARKS, SLIPS, VOW_BACK, WRONG,
 } from '../systems/trialLines';
 import type { CityWorld } from '../world/cityWorld';
 
@@ -51,6 +52,84 @@ export class JusticeFlow {
   }
   private on(speaker: string, text: string, then: () => void, html = '', label = 'Continue'): void { this.say(speaker, text, [{ label, pick: then }], html); }
   private tag(t: string): string { return `<div class="jm-tag">${t}</div>`; }
+
+  // ---------- Who started it ----------
+  /** The fight, if self-defence would answer the worst thing on the sheet. */
+  private get fight() { return arguable(this.file) ? this.file.fight! : null; }
+  private get arrests(): number { return this.store.life.arrests ?? 0; }
+  /** Everything for you and against you, in one list. */
+  private scales(max = 12): string {
+    const f = this.fight;
+    if (!f) return '';
+    const l = weigh(f, this.arrests), k = claim(f, { arrests: this.arrests });
+    return `<div class="scales"><b>${claimWord(k)}</b><ul>${l.slice(0, max).map((q) => `<li class="${q.by > 0 ? 'for' : 'against'}">${q.text}</li>`).join('')}</ul></div>`;
+  }
+  /** Okafor has one question that comes before all the others. */
+  private began(then: () => void): void {
+    const f = this.fight;
+    if (!f) return then();
+    this.world.stageShot('detective');
+    const tell = (t: First | 'silent') => (): void => {
+      f.told = t;
+      const sure = proven(f), k = claim(f, { arrests: this.arrests }), honest = t === f.first || (t !== 'you' && f.first !== 'you'), who = f.seen[0] !== undefined ? being(f.seen[0]).name : 'a person who lives across the road';
+      const go = (tag: string, list: readonly string[], shot: 'detective' | 'you' = 'detective'): void => { this.world.stageShot(shot); this.on(DET, this.line(`began.${tag}`, list).replace('{who}', who).replace('{n}', f.saw === 1 ? 'somebody' : f.saw ? `${f.saw} people` : f.cop ? 'one of my own officers' : 'a camera'), then, `${this.scales()}${this.meter()}`); };
+      if (t === 'silent') return go('quiet', STARTED.quiet, 'you');
+      const list = fightQuestions(f, this.mem), more = (n = 0): void => this.aboutFight(list, n);
+      then = () => more();
+      if (t === 'you') { answer(this.iv, this.file, 'any', 'truth'); return go('honest', STARTED.honest); }
+      if (!honest && sure) { this.iv.caught++; this.iv.trust = Math.max(0, this.iv.trust - 14); this.iv.evidence = Math.min(100, this.iv.evidence + 5); return go('caught', STARTED.caught); }
+      this.iv.trust = Math.min(100, this.iv.trust + (honest ? 8 : 0));
+      if (honest && plain(f, k)) {
+        return this.dropped(DET, this.line('began.dropped', STARTED.dropped).replace('{who}', who), then);
+      }
+      go(sure ? 'backed' : 'alone', sure ? STARTED.backed : STARTED.alone);
+    };
+    this.say(DET, STARTED.ask, [
+      { label: `"${STARTED.them}"`, pick: tell('them') },
+      { label: `"${STARTED.near}"`, pick: tell('near') },
+      { label: `"${STARTED.you}" (Own up)`, pick: tell('you') },
+      { label: STARTED.silent, pick: tell('silent') },
+    ], `${this.tag(proven(f) ? 'Somebody, or something, saw how it began. He knows what they said.' : 'Nobody saw how it began. He only has you to ask.')}${this.meter()}`);
+  }
+  /** You were there, and you have said so. From now on it is all about what sort of fight it was. */
+  private aboutFight(list: number[], n: number): void {
+    const f = this.fight, q = FIGHT_ASKED[list[n]];
+    if (!f || !q) return this.plea();
+    this.world.stageShot('detective');
+    const on = (straight: boolean) => (): void => {
+      const r = replyFight(this.iv, f, list[n], straight);
+      this.world.stageShot(r === 'caught' ? 'detective' : 'you');
+      this.on(DET, r === 'caught' || r === 'believed' ? this.line(`heard.${r}`, HEARD[r]) : this.line(`fheard.${r}`, FIGHT_HEARD[r]), () => this.aboutFight(list, n + 1), this.meter());
+    };
+    this.say(DET, q.ask, [
+      { label: `"${q.straight}" (The truth)`, pick: on(true) },
+      { label: `"${q.dodge}" (Not the truth)`, pick: on(false) },
+      { label: 'Say nothing.', pick: () => this.on(DET, this.line('heard.silent', HEARD.silent), () => this.aboutFight(list, n + 1), this.meter()) },
+      { label: 'I want a lawyer. Now.', pick: () => this.callLawyer() },
+    ], `${this.tag(`About the fight: ${n + 1} of ${list.length}`)}${this.meter()}`);
+  }
+  /** They started it, people saw, and nobody wants to stand up in a court and say otherwise. */
+  private dropped(speaker: string, text: string, then: () => void): void {
+    dropFight(this.file);
+    this.world.stageShot('wide');
+    const rest = Object.keys(this.file.charges).length > 0;
+    this.iv.evidence = Math.min(this.iv.evidence, evidence(this.file));
+    this.store.toast('Self-defence', rest ? 'The fight has been dropped. The rest of it has not.' : 'No charges. They hit you first, and people said so.', 'success');
+    this.on(speaker, text, () => (rest ? then() : this.free(true)), '', rest ? 'And the rest?' : 'Walk out.');
+  }
+  /** On a small charge there is no detective. You say it to the judge, and the judge says yes or no. */
+  private itWasThem(): void {
+    const f = this.fight!;
+    f.told ??= f.first === 'you' ? 'them' : f.first;
+    this.world.stageShot('judge');
+    if (droppable(this.file, this.arrests)) {
+      playSfx('gavel');
+      dropFight(this.file);
+      if (!Object.keys(this.file.charges).length) return this.on(JUDGE, this.line('thrown', THROWN_OUT), () => this.free(true), '', 'Walk out.');
+      return this.on(JUDGE, `"That part of it is dismissed. They hit you first, and people saw. It leaves ${chargeList(this.file).toLowerCase()}, and nobody made you do that."`, () => this.plead(), '');
+    }
+    this.on(JUDGE, this.line('notthrown', NOT_THROWN), () => (this.d.by ? this.hearing() : this.hire(() => this.hearing())), this.scales());
+  }
 
   // ---------- Being asked in ----------
   /** Detectives have a file on you. Go in now, or make them come and get you. */
@@ -103,8 +182,9 @@ export class JusticeFlow {
     this.world.stageShot('judge');
     this.say(JUDGE, `"Next. ${chargeList(this.file)}." Some pages are turned. "It is nine in the morning and there are eleven people waiting behind you, so I will ask you once. How do you plead?"`, [
       { label: `Guilty. (${n} day${n === 1 ? '' : 's'} in Greywater, and it is over)`, pick: () => this.settle(1) },
-      { label: 'Not guilty. I would like a lawyer.', pick: () => this.hire(() => this.hearing()) },
-    ], this.tag(`Lose, and it is ${more} days. Win, and you go home.`));
+      ...(this.fight ? [{ label: 'Not guilty. It was self-defence.', pick: () => this.itWasThem() }] : []),
+      { label: 'Not guilty. I would like a lawyer.', pick: () => this.hire(() => (droppable(this.file, this.arrests) ? this.itWasThem() : this.hearing())) },
+    ], `${this.tag(`Lose, and it is ${more} days. Win, and you go home.`)}${this.scales()}`);
   }
   /** One telephone call. */
   private hire(then: () => void, first = true): void {
@@ -150,7 +230,7 @@ export class JusticeFlow {
       this.plan = questions(this.file, this.mem);
       this.say(DET, `Interview room two, recording. You are here about: ${chargeList(this.file) || 'recent events'}. You can answer, you can say nothing, or you can ask for a lawyer. What you say will be read out in court.`, [
         { label: 'I want a lawyer. The questions stop here.', pick: () => this.callLawyer() },
-        { label: 'Let us get this over with.', pick: () => this.ask(0) },
+        { label: 'Let us get this over with.', pick: () => this.began(() => this.ask(0)) },
       ], this.meter());
     });
   }
@@ -160,7 +240,12 @@ export class JusticeFlow {
   }
 
   private callLawyer(): void {
-    this.hire(() => this.on(LAWYERS[this.pickedBy!].name, '"My client has nothing more to say," the detective is told. "You can put it to a jury."', () => this.plea(), this.meter()));
+    this.hire(() => {
+      const f = this.fight, l = LAWYERS[this.pickedBy!], them = !!f && f.first !== 'you';
+      if (f) f.told ??= them ? f.first : 'silent'; // your lawyer says it for you
+      if (droppable(this.file, this.arrests)) return this.dropped(l.name, this.aside('stopped', STOPPED, l).replace('{who}', f!.seen[0] !== undefined ? being(f!.seen[0]).name : 'a person who lives across the road'), () => this.plea());
+      this.on(l.name, `"My client ${them ? 'was attacked, and hit back, and' : ''} has nothing more to say," the detective is told. "You can put it to a jury."`.replace('  ', ' '), () => this.plea(), `${this.scales()}${this.meter()}`);
+    });
   }
 
   private ask(i: number): void {
@@ -187,7 +272,7 @@ export class JusticeFlow {
     if (!this.pickedBy) return this.hire(() => this.plea());
     this.world.stageShot('wide');
     const deal = sentence(this.file, this.iv.trust, true), l = LAWYERS[this.pickedBy], weak = this.iv.evidence < 60;
-    this.say(l.name, `The prosecutor has made an offer. Plead guilty today and it is ${term(courtTime(deal.sec))} and a ${usd(deal.fine)} fine. Or I ask for bail, and we wait for a trial, and I do my job. ${weak ? 'I have seen worse files than this one. I would fight it.' : 'I will be honest: they have got a lot. But I have won with less.'}`, [
+    this.say(l.name, `The prosecutor has made an offer. Plead guilty today and it is ${term(courtTime(deal.sec))} and a ${usd(deal.fine)} fine. Or I ask for bail, and we wait for a trial, and I do my job. ${selfDefence(this.file, this.arrests) ? 'They started it, and I am going to say so to twelve people until they are tired of hearing it. I would fight it.' : weak ? 'I have seen worse files than this one. I would fight it.' : 'I will be honest: they have got a lot. But I have won with less.'}`, [
       { label: 'Fight it. I will see you in court.', pick: () => {
         const d = this.store.law.docket = openDocket(this.file, this.iv, this.mem);
         take(d, this.pickedBy!);
@@ -333,6 +418,8 @@ export class JusticeFlow {
     this.fast = false;
     delete d.wait;
     ready(d, this.file, this.mem);
+    const f = d.minor && !d.theory ? selfDefence(this.file, this.arrests) : null;
+    if (f) plead(d, f, this.arrests);
     this.store.save();
     playSfx('gavel');
     this.world.stageShot('judge');
@@ -394,7 +481,7 @@ export class JusticeFlow {
     const d = this.d;
     this.shot('prosecutor');
     this.watch(PROS, this.line('opening', OPENINGS), () => {
-      const t = theoryFor(d);
+      const t = theoryFor(d, selfDefence(this.file, this.arrests), this.arrests);
       d.step = 'call';
       this.shot('you');
       this.watch(this.by.name, this.aside(`opened.${t}`, OPENED[t]), () => this.next(), this.looks());
@@ -473,12 +560,12 @@ export class JusticeFlow {
     this.world.stageShot('you');
     const good = advises(d);
     this.say(l.name, good ? voiced(GET_UP, l) : this.aside('stay', STAY_DOWN), [
-      { label: `Do what ${l.name} says. ${good ? 'Go up there.' : 'Stay where I am.'}`, pick: () => { if (good) return this.stand(grilling(d, this.mem), 0); d.step = 'close'; this.next(); } },
-      good ? { label: 'No. I will stay where I am.', pick: () => { d.step = 'close'; this.next(); } } : { label: 'I want to speak for myself.', danger: true, pick: () => this.stand(grilling(d, this.mem), 0) },
+      { label: `Do what ${l.name} says. ${good ? 'Go up there.' : 'Stay where I am.'}`, pick: () => { if (good) return this.stand(grilling(d, this.mem, Math.random, this.fight ?? undefined), 0); d.step = 'close'; this.next(); } },
+      good ? { label: 'No. I will stay where I am.', pick: () => { d.step = 'close'; this.next(); } } : { label: 'I want to speak for myself.', danger: true, pick: () => this.stand(grilling(d, this.mem, Math.random, this.fight ?? undefined), 0) },
     ], this.looks());
   }
   private mine(a: Ally): void {
-    const d = this.d, l = this.by, def = ALLIES[a.id], name = allyName(a), r = speak(d, a), all = d.mine ?? [];
+    const d = this.d, l = this.by, def = ALLIES[a.id], name = allyName(a), r = speak(d, a, Math.random, this.fight), all = d.mine ?? [];
     this.store.save();
     this.box({ seed: a.seed, kind: def.pose });
     if (!this.fast) this.world.witnessPose(r.ok ? 'calm' : 'upset');
@@ -512,7 +599,7 @@ export class JusticeFlow {
   }
   private directions(): void {
     this.shot('judge');
-    this.watch(JUDGE, this.line('direct', DIRECTIONS), () => {
+    this.watch(JUDGE, this.d.theory === 'defence' ? SELF_DIRECTION : this.line('direct', DIRECTIONS), () => {
       const d = this.d, k = noteKind(d), by = [...d.list].sort((a, b) => b.hits - a.hits), about = by[k === 'good' ? 0 : by.length - 1];
       this.fast = false;
       this.world.callWitness(null);
@@ -528,7 +615,7 @@ export class JusticeFlow {
       this.world.stageShot('judge');
       playSfx('gavel');
       return v[0] ? this.on(JUDGE, `"I have listened to all of that, and I am sure. Guilty." The judge is already reaching for the next file. "${this.days(0)} days in Greywater."`, () => this.settle(0), '', 'Go with the officers.')
-        : this.on(JUDGE, this.line('letoff', ['"I think you probably did it," says the judge, "and probably is not good enough. Not guilty. Go home."', '"There are more holes in this than there is case. Not guilty. Who is next?"', '"I would not hang a coat on that evidence. You are free to go. Mind the step."']), () => this.free(true), '', 'Walk out.');
+        : this.on(JUDGE, d.theory === 'defence' ? this.line('letoff.self', LET_OFF) : this.line('letoff', ['"I think you probably did it," says the judge, "and probably is not good enough. Not guilty. Go home."', '"There are more holes in this than there is case. Not guilty. Who is next?"', '"I would not hang a coat on that evidence. You are free to go. Mind the step."']), () => this.free(true), '', 'Walk out.');
     }
     this.world.stageShot('jury');
     let n = 0;
@@ -545,6 +632,7 @@ export class JusticeFlow {
       const r = verdictOf(v), g = v.filter(Boolean).length;
       playSfx('gavel');
       this.world.stageShot('judge');
+      if (r === 'guilty' && d.theory === 'defence' && this.fight && provoked(this.fight) && soften(this.file)) return this.on('The foreman', LESSER, () => this.sentencing(), row());
       if (r === 'guilty') return this.on(JUDGE, `Guilty, by ${g} votes to ${12 - g}. Somebody behind you breathes out for the first time in ${monthsWord(d.months)}.`, () => this.sentencing(), row());
       if (r === 'acquitted') return this.on(JUDGE, `Not guilty, by ${12 - g} votes to ${g}. After ${monthsWord(d.months)}, you are free to go. I would rather not see you in this room again.`, () => this.free(true), row(), 'Walk out.');
       if (d.tries < 2 && Math.random() < 0.7) return this.on(JUDGE, `${g} guilty, ${12 - g} not guilty. They have been in there for four days and they are no longer speaking to each other. "I am dismissing this jury. The prosecution wants another try, and I am going to let them have it."`, () => { for (let i = 0; i < 12; i++) this.world.jurorVote(i, false); retrial(d, this.file, this.mem); d.sit = 0; this.wait(); }, row(), 'All of it? Again?');
@@ -558,7 +646,7 @@ export class JusticeFlow {
     const plead = (): void => {
       const m = MERCY[pleaFor(d, Object.keys(this.store.state.businesses).length)];
       this.world.stageShot('you');
-      this.on(this.by.name, voiced(m.says, this.by), () => this.number(m.k * (d.theory === 'reason' ? 0.82 : 1)), '', 'Wait for the number.');
+      this.on(this.by.name, voiced(m.says, this.by), () => this.number(m.k * (d.theory === 'reason' ? 0.82 : d.theory === 'defence' && this.fight && provoked(this.fight) ? 0.75 : 1)), '', 'Wait for the number.');
     };
     if (!killing) return plead();
     this.world.stageShot('gallery');

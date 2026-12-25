@@ -10,6 +10,7 @@ import { FUEL, METRO, cityHallDoor } from './services';
 import { COOL, heistDef, newHeistSave, type HeistId, type HeistSave, type HotGoods, type NoteId } from './heist';
 import { dayAt, due as dueNow, find as findAlly, lawyerOf, ALLIES, type Wait } from './lawyer';
 import { PROOFS, coolCase, evidence, newCase, recordCrime, sentence, type Interview } from './justice';
+import { tried, type Accused } from './defence';
 import { CONTACTS, has, isNo, isYes, matchHome, matchUpgradeLevel, wantsBuy, wantsInsuranceTalk, wantsList, wantsRent, wantsRepair, wantsUpgrade, greeting } from './phone';
 import { CITY_CELLS, DISTRICT_NAME } from './cityPlan';
 import { HOME_SITES, HOME_UPGRADES, STATIC_PLACES, findPlaceByText, homeDoor, type Place } from './places';
@@ -1012,6 +1013,32 @@ export class GameStore {
     this.emit();
   }
 
+  /** Somebody who went for you has been arrested, because somebody else saw it and rang. */
+  public nabbed(a: { name: string; seed?: number; gang: boolean; hurt: number; saw: number; by: string }): void {
+    const l = (this.law.theirs ??= []);
+    l.push({ name: a.name, seed: a.seed, gang: a.gang, hurt: a.hurt, saw: a.saw, due: 100 + Math.random() * 60 });
+    if (l.length > 4) l.shift();
+    const f = this.crime.case.fight;
+    if (f && (f.seed !== undefined ? f.seed === a.seed : f.gang && a.gang)) f.nabbed = true;
+    const who = a.name[0].toUpperCase() + a.name.slice(1);
+    this.toast('Arrested, and it is not you', `${who} is going to the police station. ${a.by || 'Somebody'} saw who started it, and said so.`, 'success');
+    this.save();
+    this.emit();
+  }
+  /** Their case comes up. You get told how it went. */
+  private theirDay(): void {
+    const l = this.law.theirs;
+    if (!l?.length) return;
+    for (const a of [...l] as Accused[]) {
+      if ((a.due -= 1) > 0) continue;
+      l.splice(l.indexOf(a), 1);
+      const r = tried(a), who = a.name[0].toUpperCase() + a.name.slice(1);
+      if (r.guilty) { this.state.cash += r.pay; this.toast('Guilty of attacking you', `${who} was found guilty this morning. ${a.saw > 1 ? 'The witnesses all turned up.' : 'The witness turned up.'} The court has awarded you $${r.pay.toLocaleString()}.`, 'success'); }
+      else this.toast('They got off', `${who} was let go. The witness could not be sure. Be careful for a while.`, 'warning');
+      this.emit();
+    }
+  }
+
   /** Once a second while you are free. */
   public tickCrime(): { summons: boolean; ambush: boolean } {
     const c = this.crime;
@@ -1032,6 +1059,7 @@ export class GameStore {
         ambush = true;
       }
     }
+    this.theirDay();
     return { summons: !this.law.bail && !this.law.docket && coolCase(c.case, 1) === 'summons', ambush }; // nothing goes cold with a date in court
   }
 
@@ -1379,6 +1407,7 @@ export class GameStore {
   /** Walked out of court. Cleared wipes the file; a hung jury leaves most of it on the detectives' desk. */
   public release(cleared: boolean): void {
     const c = this.crime;
+    const heard = !!this.law.docket && !this.law.docket.minor;
     this.endRemand(true);
     this.endBail();
     delete this.law.docket;
@@ -1388,7 +1417,8 @@ export class GameStore {
       for (const k of Object.keys(c.case.proof) as (keyof typeof c.case.proof)[]) c.case.proof[k] = (c.case.proof[k] ?? 0) * 0.65;
       c.case.probe = 240;
     }
-    this.pushNews('Courts', cleared ? 'Not guilty verdict stuns city' : 'Hung jury in AVERON trial', cleared ? 'Cheers and boos outside the court as the defendant walked free.' : 'Prosecutors say the investigation continues.');
+    if (cleared && !heard) this.pushNews('Courts', 'No case to answer', 'Somebody who was arrested after a fight was sent home the same morning. The other one had started it.');
+    else this.pushNews('Courts', cleared ? 'Not guilty verdict stuns city' : 'Hung jury in AVERON trial', cleared ? 'Cheers and boos outside the court as the defendant walked free.' : 'Prosecutors say the investigation continues.');
     this.save();
     this.emit();
   }

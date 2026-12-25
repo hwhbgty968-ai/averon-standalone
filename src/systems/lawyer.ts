@@ -1,9 +1,10 @@
 // The person who does the work: who defends you, what they do between one date and the next, who they find, and how they play it on the day.
 // Rules and their words. The prosecution's side of it is in trial.ts and trialLines.ts.
 import { ANSWERS, promise, type Hearing, type Promise_, type Worry } from './custody';
-import { isKilling, type CaseFile } from './justice';
+import { claim, plain, type Fight } from './defence';
+import { arguable, isKilling, type CaseFile } from './justice';
 import { being } from './people';
-import { ask, closing, monthsOf, object, pick, press, pressOdds, setTheory, trap, type Crack, type Docket, type Leg, type Point, type Witness } from './trial';
+import { ask, bruises, closing, monthsOf, object, past, pick, plead, press, pressOdds, sawStart, setTheory, trap, type Crack, type Docket, type Leg, type Point, type Witness } from './trial';
 import { OBJECTIONS, type Closing2, type Kind, type Objection, type Theory } from './trialLines';
 
 type Rnd = () => number;
@@ -26,7 +27,14 @@ export function take(d: Docket, id: LawyerId): void {
 }
 
 // ---------- People on your side ----------
-export type AllyKind = 'alibi' | 'sight' | 'friend' | 'worker' | 'memory' | 'walls' | 'doctor' | 'excop' | 'bus' | 'camera';
+/** The fight it came out of, if saying "they started it" is worth saying out loud. */
+export const selfDefence = (c: CaseFile, arrests = 0): Fight | null => (arguable(c) && claim(c.fight!, { arrests }) >= 28 ? c.fight! : null);
+/** So plain that a good lawyer can have it stopped with one sheet of paper. */
+export const droppable = (c: CaseFile, arrests = 0): boolean => arguable(c) && plain(c.fight!, claim(c.fight!, { arrests }));
+/** No use to somebody who says that they were there, and had to. */
+const ELSEWHERE: AllyKind[] = ['alibi', 'sight', 'memory', 'walls', 'bus', 'camera'];
+
+export type AllyKind = 'start' | 'nurse' | 'before' | 'alibi' | 'sight' | 'friend' | 'worker' | 'memory' | 'walls' | 'doctor' | 'excop' | 'bus' | 'camera';
 interface AllyDef {
   /** What the jury is told they are. */
   role: string; power: number; pose: Kind;
@@ -38,6 +46,34 @@ interface AllyDef {
   good: [q: string, a: string][]; bad: [q: string, a: string][];
 }
 export const ALLIES: Record<AllyKind, AllyDef> = {
+  start: {
+    role: 'somebody who saw how it began', power: 11, pose: 'eye', when: (c) => { const f = selfDefence(c); return !!f && f.saw > 0 && f.first !== 'you'; },
+    found: [`I have found somebody who was there before it started. The police only asked them how it finished.`, `There is a person who saw who swung first. They have been telling everybody at work, and now they are going to tell twelve strangers.`],
+    says: [
+      [[`Who started it?`, `"The other one did. They walked across the road to do it. You do not cross a road by accident."`], [`And what did my client do?`, `"Looked surprised. And then looked busy."`]],
+      [[`When did you begin to watch?`, `"When the shouting started. So, before anybody had hit anybody."`], [`And who hit first?`, `The witness points at the photograph of the other one. "That one. I said so to the officer. He wrote down that I was wearing a hat."`]],
+    ],
+    good: [[`It was very quick, was it not? You could be mistaken.`, `"It was quick," says the witness. "It was not complicated."`], [`Have you ever met the defendant?`, `"No. I have seen them being hit. I would not call that meeting."`]],
+    bad: [[`You had a drink in your hand, did you not?`, `"It was somebody else's drink," says the witness. It is not the help that it was meant to be.`], [`Which hand did they swing with?`, `The witness tries one hand, and then the other. "It was one of these," they say.`]],
+  },
+  nurse: {
+    role: 'nurse', power: 7, pose: 'eye', when: (c) => (selfDefence(c)?.took ?? 0) >= 9,
+    found: [`The nurse who cleaned you up has kept the photographs. They are not nice to look at. That is what they are for.`],
+    says: [
+      [[`What did you see when my client came in?`, `"Bruises up both arms. Here, and here. You get those from holding them up in front of your face."`], [`Is that what somebody looks like who started it?`, `"It is what somebody looks like who wanted it to stop."`]],
+    ],
+    good: [[`People get bruises from hitting things, too, do they not?`, `"On their hands," says the nurse. "Not on the back of their arms. Would you like me to show you?"`]],
+    bad: [[`Did the defendant tell you how it happened?`, `"They told me that they had walked into a door," says the nurse. "People do say that." The prosecutor lets it hang there.`]],
+  },
+  before: {
+    role: 'somebody the other one went for last year', power: 6, pose: 'eye', when: (c) => { const f = selfDefence(c); return !!f && (f.gang || f.hot || !!f.nabbed); },
+    found: [`You are not the first. I have found the one before you. They have waited a long time for somebody to ring.`],
+    says: [
+      [[`How do you know the other person in this fight?`, `"I do not. I was waiting for a bus. That was all I had done."`], [`What happened?`, `"I still get the bus from a different stop," says the witness. Nobody in the jury is writing.`]],
+    ],
+    good: [[`So you have a reason to want them to look bad?`, `"They do not need my help," says the witness.`]],
+    bad: [[`Did you report it?`, `"No," says the witness. "Not to anybody. Not until this month." The prosecutor says thank you, and means it.`]],
+  },
   alibi: {
     role: 'waiter', power: 9, pose: 'eye', when: (_c, d) => !d.iv.confessed,
     found: [`I have found a waiter who says you were in his restaurant that night. He remembers the tip.`, `There is a man at the bowling alley who says he hired you some shoes at about the right time. He will swear to it.`],
@@ -135,15 +171,16 @@ export const ALLIES: Record<AllyKind, AllyDef> = {
 };
 
 export interface Ally { id: AllyKind; seed: number; /** Which of the things they say. */ i: number; done?: boolean; ok?: boolean }
-const usable = (d: Docket, c: CaseFile): AllyKind[] => (Object.keys(ALLIES) as AllyKind[]).filter((k) => (ALLIES[k].when?.(c, d) ?? true) && !(d.mine ?? []).some((a) => a.id === k));
+const usable = (d: Docket, c: CaseFile): AllyKind[] => (Object.keys(ALLIES) as AllyKind[]).filter((k) => (ALLIES[k].when?.(c, d) ?? true) && !(ELSEWHERE.includes(k) && selfDefence(c)) && !(d.mine ?? []).some((a) => a.id === k));
 /** Somebody turns up who is prepared to stand in that box for you. A better lawyer finds a better somebody. */
 export function find(d: Docket, c: CaseFile, mem: string[], rnd: Rnd = Math.random): Ally | null {
   const l = lawyerOf(d), can = usable(d, c);
   if (!can.length || (d.mine ?? []).length >= (d.minor ? 1 : l.finds)) return null;
   const fresh = can.filter((k) => !mem.includes(`ally:${k}`)), pool = (fresh.length > 1 ? fresh : can).sort((a, b) => ALLIES[b].power - ALLIES[a].power);
-  const id = pool[Math.min(pool.length - 1, Math.floor(rnd() * pool.length * (1.25 - l.skill * 0.6)))];
+  const id = can.includes('start') && rnd() < 0.45 + l.skill * 0.5 ? 'start' : pool[Math.min(pool.length - 1, Math.floor(rnd() * pool.length * (1.25 - l.skill * 0.6)))];
   mem.push(`ally:${id}`);
-  const a: Ally = { id, seed: 10_000 + Math.floor(rnd() * 180_000), i: pick(mem, `ally.${id}`, ALLIES[id].says, rnd) };
+  const saw = id === 'start' ? c.fight!.seen.find((n) => !d.list.some((w) => w.seed === n)) : undefined;
+  const a: Ally = { id, seed: saw ?? 10_000 + Math.floor(rnd() * 180_000), i: pick(mem, `ally.${id}`, ALLIES[id].says, rnd) };
   (d.mine ??= []).push(a);
   return a;
 }
@@ -151,10 +188,11 @@ export const allyName = (a: Ally): string => being(a.seed).name;
 /** Nobody walks into court with nobody, unless there was nobody to find. */
 export function ready(d: Docket, c: CaseFile, mem: string[], rnd: Rnd = Math.random): void { while (!d.minor && (d.mine ?? []).length < lawyerOf(d).finds && find(d, c, mem, rnd)); }
 /** In the box for you: your lawyer first, and then the prosecutor has a go. */
-export function speak(d: Docket, a: Ally, rnd: Rnd = Math.random): { ok: boolean; line: [string, string] } {
+export function speak(d: Docket, a: Ally, rnd: Rnd = Math.random, f?: Fight | null): { ok: boolean; line: [string, string] } {
   const def = ALLIES[a.id], ok = rnd() < 0.42 + lawyerOf(d).skill * 0.46, l = ok ? def.good : def.bad;
   a.done = true; a.ok = ok;
-  d.guilt += ok ? -def.power * 0.5 : def.power * 0.35; // juries know who called them
+  if (ok && f && a.id === 'start') sawStart(d, f); else if (ok && f && a.id === 'nurse') bruises(d, f); else if (ok && f && a.id === 'before') past(d, f);
+  else d.guilt += ok ? -def.power * 0.5 : def.power * 0.35; // juries know who called them
   d.trust = clamp(d.trust + (ok ? 4 : -4));
   return { ok, line: l[Math.floor(rnd() * l.length) % l.length] };
 }
@@ -220,10 +258,13 @@ export function pleadBail(d: Docket, h: Hearing, rnd: Rnd = Math.random): Turn[]
 // ---------- On the day ----------
 /** Keep them, or send them home. A good lawyer can read a face; a tired one is guessing. */
 export const keeps = (d: Docket, lean: number, left: number, rnd: Rnd = Math.random): boolean => !left || (rnd() < 0.5 + lawyerOf(d).skill * 0.5 ? lean >= 0 : rnd() < 0.6);
-export function theoryFor(d: Docket): Theory {
+/** The prosecution has had all this time to get ready as well. */
+const READY = 15;
+export function theoryFor(d: Docket, f: Fight | null = null, arrests = 0): Theory {
+  d.guilt += READY;
+  if (f) { plead(d, f, arrests); return 'defence'; }
   const t: Theory = d.iv.confessed ? 'reason' : d.iv.evidence > 78 ? 'reason' : d.iv.evidence < 55 && !(d.mine ?? []).some((a) => a.id === 'sight' || a.id === 'alibi' || a.id === 'bus') ? 'doubt' : 'other';
   setTheory(d, t);
-  d.guilt += 5; // the prosecution has had all this time to get ready as well
   return t;
 }
 /** Up, or not. The odd one gets through, and now and then somebody objects to nothing at all. */
@@ -250,18 +291,20 @@ export function cross(d: Docket, w: Witness, rnd: Rnd = Math.random): Cross {
 /** Whether they want you up there. Usually, no. */
 export const advises = (d: Docket): boolean => d.trust >= 66 && !d.iv.caught && !d.iv.confessed;
 export function lastWord(d: Docket): { k: Closing2; ok: boolean } {
-  const hits = d.list.reduce((n, w) => n + w.hits, 0), k: Closing2 = d.theory === 'reason' && d.iv.confessed ? 'sorry' : hits >= 5 ? 'gaps' : d.trust >= 58 && !d.iv.confessed ? 'innocent' : d.trust >= 55 ? 'heart' : 'gaps';
+  const hits = d.list.reduce((n, w) => n + w.hits, 0), k: Closing2 = d.theory === 'defence' ? ((d.claim ?? 0) >= 25 ? 'fear' : hits >= 5 ? 'gaps' : 'heart') : d.theory === 'reason' && d.iv.confessed ? 'sorry' : hits >= 5 ? 'gaps' : d.trust >= 58 && !d.iv.confessed ? 'innocent' : d.trust >= 55 ? 'heart' : 'gaps';
   return { k, ok: closing(d, k) };
 }
 export const pleaFor = (d: Docket, firms: number): keyof typeof MERCY => (lawyerOf(d).skill > 0.6 && d.trust >= 50 ? 'sorry' : firms ? 'work' : 'hard');
 
 // ---------- What it sounds like ----------
 export const OPENED: Record<Theory, string[]> = {
+  defence: [`"They will tell you what my client did," says {law}. "I am going to ask every one of them about the ten seconds before that. Listen for the ten seconds."`, `"My client did not go looking for this," says {law}. "It came across the road, and it was swinging. The question is what you would have done. You have all day to answer it. My client had one second."`],
   other: [`"Somebody did this," says {law}. "It was not the person in that chair. Watch the witnesses, and ask yourselves what they could really see."`, `{Law} walks all the way along the jury before saying anything. "You are going to hear from people who are sure. I would like you to notice how many of them are right."`],
   doubt: [`"I do not have to tell you who did it," says {law}. "I do not have to tell you anything. They have to prove it, and I do not think that they can."`, `{Law} holds up the prosecution's file, and then lets go of it. It lands. "It is heavy," says {law}. "That is not the same thing as being true."`],
   reason: [`"We will not waste your time by pretending," says {law}. "Something terrible happened. But it was not the thing on that piece of paper, and the difference matters."`],
 };
 export const CLOSED: Record<Closing2, [well: string, badly: string]> = {
+  fear: [`"It is noisy, and somebody you have never met is coming at you," says {law}. "You have got one second. What would you have done?" Nobody answers, because nobody is supposed to. You can hear all twelve of them thinking about it.`, `"What would you have done?" asks {law}. You can see one or two of them deciding that they would have done something else.`],
   gaps: [`{Law} takes them through it: every "maybe", every "about", every drawer that was not locked. It takes an hour. Two of the jury have stopped writing, and are just nodding.`, `{Law} goes through the holes, one by one. There are not as many of them as there were in the car on the way here.`],
   heart: [`{Law} puts the notes down, and just talks to them. You can see which of them look back at you. It is more than you thought.`, `{Law} puts the notes down, and just talks to them. One of them looks at the clock.`],
   innocent: [`"My client did not do this," says {law}, and does not say much else, and does not have to. It is very quiet.`, `"My client did not do this," says {law}. Somebody in the front row breathes out through their nose.`],
@@ -272,6 +315,8 @@ export const MERCY: Record<'sorry' | 'work' | 'hard', { k: number; says: string 
   work: { k: 0.88, says: `{Law} hands up forty letters from people who work for you. One of them is in crayon. The judge reads that one twice.` },
   hard: { k: 0.9, says: `{Law} tells the judge about the life that you came from. You had not planned for anybody to know most of it. The stenographer stops typing for a moment, and then has to catch up.` },
 };
+/** At the police station, when it is as plain as that. */
+export const STOPPED = [`{Law} puts one sheet of paper on the table, and turns it round. "This is {who}, who saw all of it. They hit my client. My client stopped them. Would you like to read it out in front of a judge, or shall I?" The detective reads it, and shuts the file.`, `"Before you start," says {law}, "I have been on the phone to {who}, who you have also been on the phone to." It goes quiet. "So we both know who hit first. We are going home."`];
 export const ASIDES = {
   won: [`{Law} sits down and writes one word on a pad, and turns it so that you can see. It says "Good".`, `{Law} does not smile. {Law} straightens a pen. You are starting to learn what that means.`, `"Better than I hoped," says {law}, without moving their lips.`, `{Law} sits down, very slowly, so that everybody has time to notice.`],
   some: [`"Some of that landed," says {law} quietly. "Not all of it."`, `{Law} sits back down and crosses out half a page.`, `"I have had worse mornings," says {law}.`],

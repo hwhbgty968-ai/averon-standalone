@@ -22,7 +22,10 @@ export interface BailSave {
   motion: boolean;
   leaned: boolean;
 }
+import type { Accused } from './defence';
 export interface LawSave {
+  /** People arrested for attacking you, waiting for their own day in court. */
+  theirs?: Accused[];
   bail: BailSave | null;
   missed: number;
   escapes: number;

@@ -1,5 +1,7 @@
 // Evidence, questioning and jury trials. Pure rules: the same inputs always give the same odds.
 
+import type { Fight } from './defence';
+
 export type Charge = 'murder' | 'gang_kill' | 'conspiracy' | 'shot_officer' | 'robbery' | 'carjack' | 'assault' | 'theft' | 'evading' | 'escape' | 'drink';
 export const CHARGES: Record<Charge, { label: string; weight: number; sec: number; fine: number }> = {
   murder: { label: 'Murder', weight: 10, sec: 110, fine: 5000 },
@@ -31,6 +33,8 @@ export interface CaseFile {
   /** Where and when the worst of it happened, and which of the people standing there will say so in court. */
   at?: { place: string; hour: number; wet: boolean; w: number };
   seen?: number[];
+  /** The fight that the worst of it came out of, if it came out of one. */
+  fight?: Fight;
 }
 export const newCase = (): CaseFile => ({ charges: {}, proof: {}, probe: 0 });
 
@@ -61,6 +65,38 @@ export function placeCrime(c: CaseFile, charge: Charge, at: { place: string; hou
   c.seen = [...new Set(c.seen)].slice(0, 4);
 }
 
+/** Who you were fighting when you did it. The one that matters is the one with the worst charge on it. */
+export function placeFight(c: CaseFile, charge: Charge, f?: Fight): void {
+  const w = CHARGES[charge].weight, had = c.fight;
+  if (!f) { if (had && w >= had.w) had.others++; return; }
+  if (had && had.id !== f.id) {
+    if (w < had.w) { had.others++; return; }
+    f.others = Math.max(f.others, had.others + 1);
+  }
+  f.charge = !f.charge || w >= f.w ? charge : f.charge;
+  f.w = Math.max(f.w, w);
+  c.fight = f;
+}
+/** Can self-defence answer the worst thing on the sheet? */
+export const arguable = (c: CaseFile): boolean => !!c.fight?.charge && (Object.keys(c.charges) as Charge[]).every((k) => CHARGES[k].weight <= c.fight!.w);
+/** The part of it that was a fight goes away. Whatever else you did does not. */
+export function dropFight(c: CaseFile): void {
+  const k = c.fight?.charge;
+  if (!k) return;
+  const n = (c.charges[k] ?? 0) - (c.fight!.others ? 1 : 4);
+  if (n > 0) c.charges[k] = n; else delete c.charges[k];
+  if (k !== 'assault' && !c.fight!.others) delete c.charges.assault;
+  for (const p of Object.keys(c.proof) as Proof[]) c.proof[p] = (c.proof[p] ?? 0) * 0.5;
+  delete c.fight;
+}
+/** They started it, and you went much too far: the jury can call it the lesser thing. */
+export function soften(c: CaseFile): boolean {
+  if (!c.charges.murder) return false;
+  c.charges.gang_kill = Math.min(4, (c.charges.gang_kill ?? 0) + 1);
+  if (--c.charges.murder <= 0) delete c.charges.murder;
+  return true;
+}
+
 /** Trails go cold while you stay free: a little every second. */
 export function coolCase(c: CaseFile, dt: number): 'none' | 'summons' {
   for (const k of Object.keys(c.proof) as Proof[]) {
@@ -74,7 +110,7 @@ export function coolCase(c: CaseFile, dt: number): 'none' | 'summons' {
       if (evidence(c) >= 18) return 'summons';
     }
   }
-  if (evidence(c) < 4 && c.probe <= 0) { c.charges = {}; c.proof = {}; delete c.at; delete c.seen; } // cold case
+  if (evidence(c) < 4 && c.probe <= 0) { c.charges = {}; c.proof = {}; delete c.at; delete c.seen; delete c.fight; } // cold case
   return 'none';
 }
 

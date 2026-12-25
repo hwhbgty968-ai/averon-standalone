@@ -3,6 +3,8 @@ import { GameStore } from '../src/systems/gameStore';
 import type { CityWorld } from '../src/world/cityWorld';
 import { JusticeFlow, type SceneNode } from '../src/ui/justiceFlow';
 import { LAWYERS, type LawyerId } from '../src/systems/lawyer';
+import { newFight, type Fight } from '../src/systems/defence';
+import { placeFight, type Charge } from '../src/systems/justice';
 
 // The whole of it, played by clicking buttons: a courtroom with nobody in it but the words.
 type Pick = (n: SceneNode) => number;
@@ -233,5 +235,56 @@ describe('a day in court, and all the other days', () => {
     const same = [...a].filter((t) => b.has(t));
     expect(a.size).toBeGreaterThan(9);
     expect(same.length / a.size).toBeLessThan(0.45);
+  });
+
+  // ---------- When they started it ----------
+  const brawl = (r: Room, charge: Charge, o: Partial<Fight> = {}): void => {
+    if (charge === 'murder') murder(r, 0.8); else Object.assign(r.s.crime.case, { charges: { [charge]: 1 }, proof: { witness: 0.7 }, at: { place: 'Eastside Docklands', hour: 23, wet: false, w: 4 }, seen: [14, 77] });
+    placeFight(r.s.crime.case, charge, newFight({ who: 'Sam Reed', seed: 40, first: 'them', saw: 3, seen: [14, 77], took: 14, gave: 20, ...(charge === 'murder' ? { end: 'dead' as const } : {}), ...o }));
+  };
+  it('a lawyer gets it stopped at the police station when it is plain who started it', () => {
+    const r = room();
+    brawl(r, 'murder');
+    r.c.arrest();
+    r.run(fight('reyes'));
+    expect(r.scene()).toBeNull();
+    expect(r.where).not.toContain('BAIL HEARING');
+    expect(r.where).toContain('FREE TO GO');
+    expect(r.s.crime.case.charges.murder).toBeUndefined();
+  });
+  it('and in front of a judge, whether you say it or they do', () => {
+    for (const how of [/self-defence/, /like a lawyer/]) {
+      const r = room();
+      brawl(r, 'assault');
+      r.c.appearance('fight', 1);
+      r.run((n) => find(n, how, /Mr\. Pell\. /));
+      expect(r.scene()).toBeNull();
+      expect(r.s.life.jailSec ?? 0).toBe(0);
+      expect(r.where).toContain('FREE TO GO');
+    }
+  });
+  it('is argued by the lawyer when it is not so plain, and never with a witness who says you were somewhere else', () => {
+    let start = 0, won = 0, plainWon = 0;
+    for (let i = 0; i < 60; i++) {
+      const r = room();
+      brawl(r, 'murder', { first: 'near', gang: true, yours: 'gun', saw: 2 });
+      r.c.arrest();
+      let mine: string[] = [], theory: string | undefined;
+      const p = skip('crane');
+      through(r, (n) => { const d = r.s.law.docket; if (d) { mine = (d.mine ?? []).map((a) => a.id); theory = d.theory ?? theory; } return p(n); });
+      expect(r.scene(), r.scene()?.text).toBeNull();
+      if (theory === 'defence') for (const k of ['alibi', 'sight', 'bus', 'camera', 'walls', 'memory']) expect(mine).not.toContain(k);
+      if (!(r.s.life.jailSec ?? 0)) won++;
+      let found = false;
+      const q = room();
+      brawl(q, 'murder', { first: 'near', gang: true, foes: 3, saw: 2, back: true, took: 30, after: 1 });
+      q.c.arrest();
+      through(q, (n) => { const d = q.s.law.docket; if (d?.theory) expect(d.theory).toBe('defence'); if ((d?.mine ?? []).some((a) => a.id === 'start')) found = true; return p(n); });
+      if (!(q.s.life.jailSec ?? 0)) plainWon++;
+      if (found) start++;
+    }
+    expect(start).toBeGreaterThan(30);
+    expect(plainWon, `${won} ${plainWon}`).toBeGreaterThan(won);
+    expect(plainWon).toBeGreaterThan(30);
   });
 });

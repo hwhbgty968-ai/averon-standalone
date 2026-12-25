@@ -5,9 +5,10 @@ import {
 } from '../systems/custody';
 import type { GameStore } from '../systems/gameStore';
 import { newPlan, type HeistSim, type Plan } from '../systems/heist';
-import { PROOFS, chargeList, evidence, type Proof } from '../systems/justice';
+import { PROOFS, arguable, chargeList, evidence, type Proof } from '../systems/justice';
+import { claim, claimWord } from '../systems/defence';
 import { GREYWATER } from '../systems/outlands';
-import { angleOf, fill, monthsWord, nameOf } from '../systems/trial';
+import { angleOf, fill, monthsWord, nameOf, weigh } from '../systems/trial';
 import { ALLIES, LAWYERS, LAWYER_IDS, allyName, lawyerOf, take } from '../systems/lawyer';
 import { KIND_WORD } from '../systems/trialLines';
 import { courtTime, inDays } from '../systems/prison';
@@ -52,6 +53,9 @@ export class CustodyUI {
     const strength = (): void => {
       const e = Math.round(b ? b.iv.evidence : evidence(c));
       make('law-case', `<h4>${chargeList(c)}</h4><div class="law-bar"><i><b class="${e > 60 ? 'bad' : e > 38 ? 'mid' : ''}" style="width:${e}%"></b></i><span>${e > 60 ? 'Strong case' : e > 38 ? 'Could go either way' : 'Thin case'}</span></div><p>${(Object.keys(c.proof) as Proof[]).map((p) => PROOFS[p].label).join(', ') || 'No evidence on file'}</p>`);
+      if (!arguable(c)) return;
+      const n = st.life.arrests ?? 0;
+      make('scales', `<b>Who started it: ${claimWord(claim(c.fight!, { arrests: n })).toLowerCase()}</b><ul>${weigh(c.fight!, n).map((q) => `<li class="${q.by > 0 ? 'for' : 'against'}">${q.text}</li>`).join('')}</ul>`);
     };
 
     /** Your lawyer, what they have been doing, and everybody who is going to stand in that box. */
@@ -112,6 +116,7 @@ export class CustodyUI {
     if (l.parole > 0) make('law-top', `<b>${clock(l.parole)}</b><span>left on licence. Get arrested and you serve the rest</span>`);
     else make('law-top', '<b>Nothing</b><span>You are not due in court</span>');
     if (evidence(c) > 0) { strength(); make('law-note', c.probe > 0 ? 'Detectives are asking questions. Trails go cold if you stay out of trouble.' : 'This is what police could use if they picked you up today.'); }
+    if (l.theirs?.length) { make('law-head', '<h4>People arrested for attacking you</h4>'); make('law-who', l.theirs.map((a) => `<li><b>${a.name[0].toUpperCase()}${a.name.slice(1)}</b> <em>in court in ${clock(a.due)}</em></li>`).join('')); }
     make('law-note', `Arrested ${st.life.arrests ?? 0} times. Missed court ${l.missed} times. Walked out ${l.escapes} times.`);
   }
 

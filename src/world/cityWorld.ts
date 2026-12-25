@@ -2635,6 +2635,7 @@ export class CityWorld {
         this.knockCar(dx / l, dz / l, 14); this.springs.bump(0.3); this.addShake(0.12); playSfx('punch');
       },
       witnesses: (x, z, r) => this.crowdNear(x, z, r),
+      faces: (r) => this.bystanders(r),
       panic: (x, z, r) => {
         this.street.panic(x, z, r);
         for (const w of this.walkers) if (Math.hypot(w.pos.x - x, w.pos.z - z) < r) w.panic = 6;
@@ -2768,7 +2769,10 @@ export class CityWorld {
   /** Arrested for something small: a judge sees you before anybody locks a door. */
   public onCharged: (reason: string, stars: number) => void = () => {};
   /** Who was standing near enough to say so in court. */
-  public bystanders(r: number): number[] { return this.street.whoAll(this.playerPos.x, this.playerPos.z, r); }
+  public bystanders(r: number): number[] {
+    const at = this.playerPos, near = this.walkers.map((w, i) => ({ i, d: w.away ? 1e9 : Math.hypot(w.pos.x - at.x, w.pos.z - at.z) })).filter((q) => q.d < r).map((q) => 1000 + q.i);
+    return [...this.street.whoAll(at.x, at.z, r), ...near];
+  }
 
   /** From your cell into the block, with the door about to open. */
   public enterBreak(plan: Plan, inside: () => void): void {

@@ -1,11 +1,12 @@
 // One criminal case, from the first hearing to the verdict: how long it takes, who gives evidence, and what questioning them does.
 // Rules only. The words are in trialLines.ts. One day on the calendar is a month, so a year is twelve days.
-import { PROOFS, evidence, isKilling, type CaseFile, type Interview, type Proof } from './justice';
+import { factors, claim, proven, tooMuch, type Fight } from './defence';
+import { PROOFS, arguable, evidence, isKilling, type CaseFile, type Interview, type Proof } from './justice';
 import { being, type Being } from './people';
 import type { Ally, LawyerId, Wait } from './lawyer';
 import {
-  ANGLES, ASKED, DELAYS, EVENTS, GRILL, GRILL_CONFESSED, GRILL_LIED, JURORS, KIND_OF, SLIPS, TRAPS,
-  type Angle, type Closing2, type EventId, type Kind, type Objection, type Theory, type Topic,
+  ANGLES, ASKED, DELAYS, EVENTS, FIGHT_ASKED, GRILL, GRILL_FIGHT, GRILL_CONFESSED, GRILL_LIED, JURORS, KIND_OF, SLIPS, TRAPS,
+  type Angle, type Closing2, type EventId, type Fact, type Kind, type Objection, type Theory, type Topic,
 } from './trialLines';
 
 type Rnd = () => number;
@@ -37,6 +38,8 @@ export interface Docket {
   breaks: number[]; sit: number; tries: number;
   iv: Interview; lawyer: boolean; prep: Prep;
   list: Witness[]; guilt: number; trust: number; bars: number[];
+  /** How good your claim of self-defence is, once you have made it. */
+  claim?: number;
   theory?: Theory; events: EventId[]; defence: string[];
   refused: number;
   /** Who is defending you, who they have found to speak for you, and what they have been up to. */
@@ -90,8 +93,24 @@ export function questions(c: CaseFile, mem: string[], rnd: Rnd = Math.random): Q
   return out;
 }
 
+/** What he asks once you have said that you were in the fight: only about things that happened. */
+export function fightQuestions(f: Fight, mem: string[], rnd: Rnd = Math.random): number[] {
+  const is: Record<Fact, boolean> = { any: true, gun: f.theirs === 'fists' && (f.yours === 'gun' || f.yours === 'thrown'), theirgun: f.theirs === 'gun', after: f.after > 0, clean: !f.after && f.end === 'up', back: f.back, stood: !f.back && f.first !== 'you', foes: f.foes > 1, hurt: f.took >= 9, nohurt: f.took < 3 && f.first !== 'you', words: !!f.cause && f.cause !== 'job', dead: f.end === 'dead', you: f.first === 'you' };
+  const l = shuffle(FIGHT_ASKED.map((q, i) => ({ q, i })).filter((o) => is[o.q.when]), rnd).sort((a, b) => (a.q.when === 'any' ? 1 : 0) - (b.q.when === 'any' ? 1 : 0)).slice(0, 4);
+  for (const o of l) mem.push(`fq:${o.i}`);
+  return l.map((o) => o.i);
+}
+/** The straight answer is worth something even when it hurts. Anything else had better not be checked. */
+export function replyFight(iv: Interview, f: Fight, i: number, straight: boolean, rnd: Rnd = Math.random): 'straight' | 'bad' | 'caught' | 'believed' {
+  const bad = !!FIGHT_ASKED[i].bad;
+  if (straight) { iv.trust = clamp(iv.trust + (bad ? 9 : 5)); iv.evidence = clamp(iv.evidence + (bad ? 3 : -4)); return bad ? 'bad' : 'straight'; }
+  if (rnd() < (proven(f) ? 0.72 : 0.34)) { iv.caught++; iv.trust = clamp(iv.trust - 14); iv.evidence = clamp(iv.evidence + 5); return 'caught'; }
+  iv.evidence = clamp(iv.evidence - (bad ? 6 : 0));
+  return 'believed';
+}
+
 // ---------- Opening a case ----------
-const usable = (a: Angle, c: CaseFile): boolean => { const h = c.at?.hour ?? 22, night = h < 6.5 || h > 19.5; return !a.when || (a.when === 'gun' ? !!c.proof.ballistics : a.when === 'night' ? night : !night); };
+const usable = (a: Angle, c: CaseFile): boolean => { const h = c.at?.hour ?? 22, night = h < 6.5 || h > 19.5; return !a.when || (a.when === 'fight' ? arguable(c) && c.fight!.first !== 'you' : a.when === 'mine' ? arguable(c) && c.fight!.first === 'you' && c.fight!.saw > 0 : a.when === 'gun' ? !!c.proof.ballistics : a.when === 'night' ? night : !night); };
 /** Officers, experts and people off the street all have faces and names, and none of them is anybody you know. */
 const stranger = (rnd: Rnd): number => 10000 + Math.floor(rnd() * 180000);
 
@@ -100,10 +119,10 @@ function summon(c: CaseFile, p: Witness['p'], power: number, taken: Set<string>,
   const all = ANGLES[kind].map((a, i) => ({ a, i })).filter((o) => usable(o.a, c) && !taken.has(`${kind}${o.i}`));
   const pool = all.length >= 3 ? all : ANGLES[kind].map((a, i) => ({ a, i })).filter((o) => usable(o.a, c));
   const fresh = shuffle(pool.filter((o) => !mem.includes(`${kind}.a:${o.i}`)), rnd), rest = shuffle(pool.filter((o) => mem.includes(`${kind}.a:${o.i}`)), rnd);
-  const got = [...fresh, ...rest].slice(0, Math.min(n, pool.length));
+  const all2 = [...fresh, ...rest], key = all2.filter((o) => o.a.only), got = [...key, ...all2.filter((o) => !o.a.only)].slice(0, Math.min(n, pool.length)); // who started it always comes up
   // The better the evidence, the fewer holes in it. There is always one, and never nothing but.
   const holes = clamp(Math.round(got.length * (0.8 - strong * 0.32)), 1, Math.max(1, got.length - 1));
-  const weak = new Set(shuffle(got.map((_, k) => k), rnd).slice(0, holes));
+  const only = (k: number): string => got[k].a.only ?? '', weak = new Set([...shuffle(got.map((_, k) => k).filter((k) => only(k) !== 'sound'), rnd)].sort((a, b) => (only(b) === 'weak' ? 1 : 0) - (only(a) === 'weak' ? 1 : 0)).slice(0, holes));
   const pts = got.map((o, k): Point => {
     taken.add(`${kind}${o.i}`); mem.push(`${kind}.a:${o.i}`);
     const w = weak.has(k), list: readonly unknown[] = w ? o.a.weak : o.a.sound;
@@ -190,8 +209,18 @@ export function setTheory(d: Docket, t: Theory): void {
   d.theory = t;
   if (t === 'other') d.guilt += d.iv.confessed ? 5 : -3;
   else if (t === 'doubt') d.guilt += d.iv.evidence < 55 ? -4 : 0;
+  else if (t === 'defence') d.guilt += 10 - (d.claim ?? 0) * 0.44;
   else { d.guilt += 4; d.trust = clamp(d.trust + 10); }
 }
+/** You were there, you did it, and you had to. From here on everything hangs on who started it. */
+export function plead(d: Docket, f: Fight, arrests = 0): number { d.claim = claim(f, { arrests }); setTheory(d, 'defence'); if (tooMuch(f)) d.guilt += 11; return d.claim; } // they can believe every word of it and still think it was too much
+/** What helps and what hurts, biggest first. */
+export const weigh = (f: Fight, arrests = 0): { text: string; by: number }[] => factors(f, { arrests }).sort((a, b) => Math.abs(b.by) - Math.abs(a.by));
+/** Somebody who saw it begin. A good idea only if it began the way you say it did. */
+export function sawStart(d: Docket, f: Fight): boolean { const ok = f.first !== 'you'; d.guilt += ok ? -(5 + Math.min(3, f.saw) * 1.5) : 9; d.trust = clamp(d.trust + (ok ? 6 : -10)); return ok; }
+export const bruises = (d: Docket, f: Fight): void => { d.guilt -= f.took >= 28 ? 6 : 4; };
+/** What sort of person goes around starting fights? Ask, and you had better know the answer. */
+export function past(d: Docket, f: Fight): boolean { const ok = f.gang || f.hot || !!f.nabbed; d.guilt += ok ? -5 : 5; if (!ok) d.trust = clamp(d.trust - 8); return ok; }
 
 // ---------- In the box ----------
 export const who = (w: Witness): Being => being(w.seed);
@@ -257,10 +286,16 @@ export function upset(d: Docket, c: CaseFile, mem: string[], rnd: Rnd = Math.ran
 
 // ---------- Your side of it ----------
 export interface Grilling { ask: string; good: string; risky: string; bad: string }
-export function grilling(d: Docket, mem: string[], rnd: Rnd = Math.random): Grilling[] {
+export function grilling(d: Docket, mem: string[], rnd: Rnd = Math.random, f?: Fight): Grilling[] {
   const out: Grilling[] = [];
   if (d.iv.confessed) out.push(GRILL_CONFESSED);
   if (d.iv.caught) out.push(GRILL_LIED);
+  if (f && d.theory === 'defence') {
+    const is: Record<(typeof GRILL_FIGHT)[number]['when'], boolean> = { any: true, back: f.back, stood: !f.back, gun: f.yours === 'gun' && f.theirs !== 'gun', after: f.after > 0, clean: !f.after, foes: f.foes > 1, alone: !proven(f), hurt: f.took >= 9, nohurt: f.took < 3 };
+    const l = GRILL_FIGHT.filter((q) => is[q.when]);
+    for (const q of [...l.filter((x) => x.when === 'gun' || x.when === 'after' || x.when === 'alone'), ...shuffle(l.filter((x) => x.when !== 'gun' && x.when !== 'after' && x.when !== 'alone'), rnd)]) if (out.length < (d.minor ? 3 : 5)) out.push(q);
+    return out; // the usual questions are for people who say that they were not there
+  }
   while (out.length < (d.minor ? 3 : 5)) out.push(GRILL[pick(mem, 'grill', GRILL, rnd)]);
   return out;
 }
@@ -279,6 +314,7 @@ export const sighting = (d: Docket): void => { d.guilt -= 8; };
 export function closing(d: Docket, k: Closing2): boolean {
   const hits = d.list.reduce((n, w) => n + w.hits, 0);
   if (k === 'gaps') { d.guilt -= Math.min(10, 1 + hits * 1.1); return hits >= 4; }
+  if (k === 'fear') { const ok = d.theory === 'defence' && (d.claim ?? 0) >= 25; d.guilt += ok ? -9 : 4; return ok; }
   if (k === 'heart') { const ok = d.trust >= 55; d.guilt += ok ? -6 : 1.5; return ok; }
   if (k === 'innocent') { const ok = d.trust >= 58 && !d.iv.confessed; d.guilt += ok ? -8 : 5; return ok; }
   d.guilt += 3; d.trust = clamp(d.trust + 28);
@@ -291,7 +327,7 @@ export const votes = (d: Docket): boolean[] => d.bars.map((b) => d.guilt > b);
 
 /** They could not agree. The same people come back and say it all again to twelve new ones, a little less well. */
 export function retrial(d: Docket, c: CaseFile, mem: string[], rnd: Rnd = Math.random): void {
-  d.tries++; d.step = 'jury'; d.n = 0; d.events = []; d.defence = []; delete d.theory; delete d.offer;
+  d.tries++; d.step = 'jury'; d.n = 0; d.events = []; d.defence = []; delete d.theory; delete d.claim; delete d.offer;
   for (const a of d.mine ?? []) delete a.done;
   d.guilt = start(d.iv);
   const again = witnesses(c, false, d.iv.evidence, mem, rnd);

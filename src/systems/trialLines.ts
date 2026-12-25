@@ -5,7 +5,8 @@ import type { Proof } from './justice';
 export type Weak = [says: string, ask: string, back: string, note: string];
 /** The same ground, but solid. Asking only makes it worse for you. */
 export type Sound = [says: string, ask: string, back: string];
-export interface Angle { id: string; when?: 'night' | 'day' | 'gun'; weak: Weak[]; sound: Sound[] }
+/** 'fight' lines are for when the other one started it, 'mine' for when you did and somebody saw. */
+export interface Angle { id: string; when?: 'night' | 'day' | 'gun' | 'fight' | 'mine'; only?: 'weak' | 'sound'; weak: Weak[]; sound: Sound[] }
 export type Kind = 'eye' | 'officer' | 'lab' | 'cctv' | 'prints' | 'phone' | 'detective';
 export const KIND_OF: Record<Proof, Kind> = { witness: 'eye', officer: 'officer', ballistics: 'lab', cctv: 'cctv', prints: 'prints', phone: 'phone' };
 export const KIND_WORD: Record<Kind, string> = { eye: 'eyewitness', officer: 'police officer', lab: 'firearms expert', cctv: 'video expert', prints: 'fingerprint expert', phone: 'phone expert', detective: 'the detective on the case' };
@@ -13,6 +14,16 @@ export const KIND_WORD: Record<Kind, string> = { eye: 'eyewitness', officer: 'po
 /** Slots: {place} {hour} {months} {deed} {sky} {wrongsky} */
 export const ANGLES: Record<Kind, Angle[]> = {
   eye: [
+    { id: 'began', when: 'fight', only: 'weak', weak: [
+      [`The defendant hit them. I saw it. Hard.`, `Who hit first?`, `"Oh, the other one." There is a silence. "Nobody asked me that," says the witness. "I did think it was odd that nobody asked me that."`, `The witness told the first officer that the other one swung first. It is in his notebook. It did not make it into the statement.`],
+      [`I heard shouting, I turned round, and the defendant was hitting somebody.`, `So what happened before you turned round?`, `"I do not know. I had my back to it." "You did not see who started it?" "I saw who was winning," says the witness.`, `They only turned round when they heard shouting. They missed the first half of it, and the first half is the part that matters.`],
+      [`I have seen fights before. The defendant knew what they were doing.`, `And what was the other person doing when it began?`, `"Swinging," says the witness. "At the defendant?" "Well, yes. That is how it began."`, `Push them on how it began. They go quiet every time.`],
+      [`It went on for a good half a minute. The defendant could have walked away.`, `Did my client try to walk away?`, `"Backwards, yes. A few steps. The other one came after them." The witness looks as if they have only just thought about it.`, `They told their sister that you were walking backwards. Ask them which way you were walking.`],
+    ], sound: [[`I only saw the end of it.`, `Who started it?`, `"I only saw the end of it."`]] },
+    { id: 'mine', when: 'mine', only: 'sound', weak: [[`I saw how it started.`, `Are you sure about how it started?`, `"No."`, `They are not sure how it started.`]], sound: [
+      [`I was watching from before it began. The other person was not doing anything.`, `Who hit first?`, `"The defendant did." The witness does not even have to think about it. "I have just said so."`],
+      [`They were standing there, minding their own business, and then they were on the floor.`, `Are you certain that my client was not defending themselves?`, `"From what? They were holding a sandwich."`],
+    ] },
     { id: 'light', when: 'night', weak: [
       [`It was {hour}. The street lamp by me has been out since June, but I saw a figure, clear as anything.`, `You say you saw a face. By what light?`, `"There was the light from my phone." "And where was your phone pointing?" The witness thinks about it. "At me."`, `The council confirms it: the lamp on that corner had been broken for weeks.`],
       [`It was {hour} and the shop signs had gone off. My eyes had got used to it.`, `How much could you really see at that hour?`, `"You could see that there was somebody." "Somebody." "Yes." "Could you see that it was my client?" "I could see that it was somebody."`, `I stood on that spot at the same time of night. I walked into a bollard.`],
@@ -334,6 +345,52 @@ export const DELAYS: string[] = [
   `There is an election coming, and nobody wants this on the front page until after it.`, `The computer that holds the evidence has asked for a password that belonged to a man who has retired. He is being looked for. He is on a canal boat.`,
   `The interpreter turned out to speak a different language. It is a lovely language. It is not the right one.`, `Both sides have asked for more time. It is the first thing they have agreed on.`,
 ];
+// ---------- Who started it ----------
+export const STARTED = {
+  ask: `Before we do anything else. There were two of you in that fight, and I have only got one of you in front of me. Who started it?`,
+  them: `They did. They came at me, and I defended myself.`, near: `They were coming for me. I hit them before they could hit me.`, you: `I did.`, silent: `I would rather not say.`,
+  dropped: [`He turns a page round so that you can read it. "This is {who}. They say exactly the same thing. So does the next one." He closes the file. "Nobody is going to stand up in court and say you should have let them. Go home. Put something cold on that."`, `"I have been doing this for a long time," he says, "and I have watched this four times now. They hit you. You stopped them. That is the end of it, as far as I am concerned."`],
+  backed: [`"That is what it looks like to me as well," he says. "But looking like it is not the same as being able to prove it, so somebody else will have to decide." He writes it down, all of it, word for word.`, `He nods, slowly. "I will put that at the top," he says. "The judge should read that part first."`],
+  alone: [`"I have only got your word for that," he says. "I am not saying I do not believe it. I am saying that I have only got your word for it."`, `"Everybody who sits there tells me the other one started it," he says. "Sometimes it is even true. Nobody saw. I am sorry."`],
+  caught: [`He puts his pen down. "I have got {n} who watched it from the beginning, and not one of them says that. Do you want to have another go?"`, `"No," he says. "You started it. I know that, and now I know that you will tell me something else. That is useful, thank you."`],
+  honest: [`He looks up. "Do you know how often somebody says that to me? In that chair?" He writes it down. "Twice," he says.`],
+  quiet: [`"All right," he says. "But if you say it for the first time in a courtroom, in front of twelve people, they are going to wonder why you did not say it to me."`],
+};
+/** Once you have said that you were in the fight, this is what he asks about. `bad` is when the straight answer does you no good. */
+export type Fact = 'any' | 'gun' | 'theirgun' | 'after' | 'clean' | 'back' | 'stood' | 'foes' | 'hurt' | 'nohurt' | 'words' | 'dead' | 'you';
+export const FIGHT_ASKED: { when: Fact; bad?: boolean; ask: string; straight: string; dodge: string }[] = [
+  { when: 'gun', bad: true, ask: `They had nothing in their hands. We looked. Did you know that, when you used what you used?`, straight: `Not until afterwards.`, dodge: `They had a knife. I saw it. Have you looked properly?` },
+  { when: 'theirgun', ask: `We found a gun next to them, and it had been fired. Tell me about that.`, straight: `They fired it at me. I can still hear it.`, dodge: `I did not see any gun.` },
+  { when: 'after', bad: true, ask: `They had stopped. They had turned away. What happened next?`, straight: `I carried on. I should not have done.`, dodge: `Nothing. That was the end of it.` },
+  { when: 'clean', ask: `What did you do when they stopped?`, straight: `I stopped as well.`, dodge: `I do not remember.` },
+  { when: 'back', ask: `Show me where you were standing when it began. And now show me where it finished.`, straight: `There, and there. I was going backwards. They kept coming.`, dodge: `It was all in the same place, I think.` },
+  { when: 'stood', bad: true, ask: `Was there anywhere that you could have gone?`, straight: `Yes. I did not think of it in time.`, dodge: `No. There was a wall behind me.` },
+  { when: 'foes', ask: `How many of them were there?`, straight: `More than one. I stopped counting when they got to me.`, dodge: `Just the one. I can look after myself.` },
+  { when: 'hurt', ask: `The doctor sent me a list. Do you want to tell me how you got those?`, straight: `From them. In that order.`, dodge: `I fell over.` },
+  { when: 'nohurt', bad: true, ask: `You have not got a mark on you. Not one. How is that?`, straight: `They missed, and I was lucky.`, dodge: `It is all on the inside.` },
+  { when: 'words', bad: true, ask: `What happened before the first punch? The bit that nobody ever tells me about.`, straight: `I had wound them up. That is true.`, dodge: `Nothing happened before it. It came out of the blue sky.` },
+  { when: 'dead', bad: true, ask: `They did not get up again. You know that, do you not?`, straight: `I know. I think about it all the time.`, dodge: `They were fine when I left.` },
+  { when: 'you', bad: true, ask: `So why did you do it?`, straight: `I lost my temper. There is not any more to it than that.`, dodge: `They were about to do it to me.` },
+  { when: 'any', ask: `Had the two of you ever met before?`, straight: `No. I had never seen them before that.`, dodge: `I meet a lot of people.` },
+  { when: 'any', ask: `Is there anything about it that you would do differently?`, straight: `I would have crossed the road when I saw them.`, dodge: `I would have worn older shoes.` },
+];
+export const FIGHT_HEARD = {
+  straight: [`He nods, and writes it down, and does not say what he thinks about it. But he does nod.`, `"Thank you," he says. "That is what the others said as well. I like it when it is what the others said as well."`, `He reads it back to you. It sounds worse, read out loud. It also sounds true.`],
+  bad: [`"That is not going to help you," he says, "but I am glad you said it." He underlines it. Once, not twice.`, `He writes it down. "You could have told me something else, there," he says. "Most people do. The jury will hear that you did not."`],
+};
+/** The judge on a small case, when it is this plain. */
+export const THROWN_OUT = [`The judge reads one page, and then goes back and reads it again. "This says that they attacked you, and that people saw them do it. Why are you here? Why are any of us here? Dismissed."`, `"I have a statement from a witness who says that you were hit first, and that you stopped when they did." The judge looks at the prosecutor over a pair of glasses. "I would like my morning back. Dismissed."`];
+export const NOT_THROWN = [`"You say that you were defending yourself," says the judge. "Very well. Then we will hear about it properly, and I will be the one who decides."`];
+export const LET_OFF = [`"They started it," says the judge. "You finished it. I have looked very hard for a crime in between those two things, and I have not found one. Not guilty."`, `"I would have done the same, and I have a bad knee," says the judge. "Not guilty. Put something cold on that eye."`, `"The law does not ask you to stand still," says the judge. "Not guilty. Next, please."`];
+/** Somebody who was there when it began, called by your side. */
+export const SAW_IT = [`"The other one came over," says the witness, "and just went for them. No reason. I remember thinking: somebody ought to do something. And then the defendant did."`, `"I was at the bus stop. I had a very good view. It is a very slow bus." The witness points at the photograph of the other one. "That one swung first. I will say it as many times as you like."`, `"I rang the police myself," says the witness. "It is on the recording. I say 'they have just hit somebody', and I am talking about the OTHER one."`, `"The defendant said 'I do not want any trouble'. I heard it. And then they got trouble." One of the jury underlines something twice.`];
+export const SAW_YOU = [`"Who started it?" asks Ms. Reyes. The witness looks at you, and then at the floor. "They did," they say, and they are pointing at you. Ms. Reyes sits down, very carefully, as if the chair might go off.`];
+export const BRUISES = [`The photographs go along the row, one at a time. The bruises are the colour of a bad banana. Nobody in the jury looks at you while they are passing them. They all look at you afterwards.`, `A doctor reads out the list. It is a longer list than you remembered. "And these were on the defendant?" asks the judge. "These," says the doctor, "were all on the defendant."`];
+export const PAST_BAD = [`Ms. Reyes reads out three dates. Three other people, three other pavements. "Always the same story," she says. "They came out of nowhere." The prosecutor objects. The judge thinks about it, and lets it stay.`, `"Would you tell the court," asks Ms. Reyes, "who that person works for?" There is a name. Everybody in the room has heard the name. Somebody in the jury moves their bag closer.`];
+export const PAST_GOOD = [`It turns out that they run a choir. The choir is here. The choir is sitting in the gallery, in a row, looking at you.`, `The prosecutor stands up, delighted. "Since my friend has raised it: eleven years as a volunteer. No arrests. Not so much as a parking ticket." You feel the room move away from you.`];
+export const LESSER = `"On the charge of murder," says the foreman, "not guilty." You hear it, and you start to stand up. "On the charge of manslaughter: guilty. We think they started it. We do not think that they had to die for it."`;
+export const SELF_DIRECTION = `"Nobody has to stand still and be hurt," the judge tells the jury. "If you think that the defendant was, or may have been, defending themselves, and did no more than they had to in that moment, then it is not a crime at all. It is not for the defence to prove it. It is for the prosecution to prove that it is wrong. Now ask yourselves two things. Who started it? And was it too much?"`;
+
 export const JURORS: { says: string; lean: -1 | 0 | 1 }[] = [
   { says: `"My house was burgled last year. They took the kettle. Who takes a kettle?"`, lean: -1 }, { says: `"My brother was in prison for three years for something he did not do. So I listen to the details, now."`, lean: 1 },
   { says: `"If the police have gone to all this trouble, there must be something in it."`, lean: -1 }, { says: `"I mark exam papers. I do not give anybody a mark they have not earned. Either way."`, lean: 0 },
@@ -355,6 +412,7 @@ export const THEORIES = {
   other: { label: `They have the wrong person`, says: `"Somebody did this. It was not the person in that chair. Watch the witnesses, and ask yourselves what they could really see."` },
   doubt: { label: `They cannot prove it`, says: `"I do not have to tell you who did it. I do not have to tell you anything. They have to prove it, and I do not think that they can."` },
   reason: { label: `It happened, but not the way they say. (Lighter if you lose)`, says: `"We will not waste your time by pretending. Something terrible happened. But it was not the thing on that piece of paper, and the difference matters."` },
+  defence: { label: `It was self-defence`, says: `"They will tell you what my client did. Ask them what happened in the ten seconds before that. Ask every one of them. My client did not go looking for this. It came looking for my client."` },
 } as const;
 export type Theory = keyof typeof THEORIES;
 
@@ -390,6 +448,20 @@ export const GRILL: { ask: string; good: string; risky: string; bad: string }[] 
   { ask: `You have been very calm today. Is that because you do not care?`, good: `It is because I am terrified, and this is what it looks like.`, risky: `My lawyer told me to be calm.`, bad: `It is because this is boring.` },
   { ask: `Your friends call you generous. Did you offer anybody money to keep quiet?`, good: `No. And if anybody says so, please ask them to come and say it here.`, risky: `I lend people money all the time.`, bad: `Only what they asked for.` },
 ];
+/** When you say that it was self-defence, these are the questions. The best answer is the one that is true. */
+export const GRILL_FIGHT: { when: 'any' | 'back' | 'stood' | 'gun' | 'after' | 'clean' | 'foes' | 'alone' | 'hurt' | 'nohurt'; ask: string; good: string; risky: string; bad: string }[] = [
+  { when: 'back', ask: `You could have walked away. Why did you not simply walk away?`, good: `I did walk away. They came after me.`, risky: `I do not like to be pushed about.`, bad: `Why should I?` },
+  { when: 'stood', ask: `You could have walked away. Why did you not simply walk away?`, good: `There was no time. It was one second, and then it was happening.`, risky: `I thought that they would stop.`, bad: `I do not walk away from anybody.` },
+  { when: 'gun', ask: `They had their bare hands. You had a gun. Was that fair?`, good: `No. I was terrified, and I had one, and I will think about it for the rest of my life.`, risky: `I did not know what they had.`, bad: `It is not supposed to be fair.` },
+  { when: 'after', ask: `They had stopped. They had turned round. Why did you carry on?`, good: `I did not know that it was over. I should have stopped, and I am sorry that I did not.`, risky: `It all happened very fast.`, bad: `They had it coming.` },
+  { when: 'clean', ask: `How did you know when to stop?`, good: `When they stopped, I stopped. That was all I wanted.`, risky: `I just did.`, bad: `I got tired.` },
+  { when: 'foes', ask: `You managed very well, against that many. You must have been enjoying it.`, good: `I was counting them, and hoping that somebody would come.`, risky: `I had luck on my side.`, bad: `There should have been more of them.` },
+  { when: 'alone', ask: `Nobody else saw them start it. We have only your word. Why should these people take your word?`, good: `I cannot make them. I can only tell them what happened, and I have told it the same way every time.`, risky: `Because it is true.`, bad: `Because yours is worse.` },
+  { when: 'hurt', ask: `You say that you were frightened. Of what, exactly?`, good: `Of the next one. You have seen the photographs. That was what they had done already.`, risky: `Of dying.`, bad: `I never said that I was frightened.` },
+  { when: 'nohurt', ask: `There was not a mark on you. Not one. Were you really in danger?`, good: `I was lucky. I did not know that I was going to be lucky.`, risky: `They missed.`, bad: `They were not very good at it.` },
+  { when: 'any', ask: `What did you say to them, just before it started?`, good: `I said that I did not want any trouble. I meant it.`, risky: `I do not remember saying anything.`, bad: `Nothing that I can repeat in here.` },
+  { when: 'any', ask: `If you were the victim, why were you not the one who rang the police?`, good: `I had my hands full. As soon as I did not, I should have rung. I know that.`, risky: `Somebody else was already ringing them.`, bad: `I sort out my own problems.` },
+];
 /** If you said one thing in the interview and it was not true. */
 export const GRILL_LIED = { ask: `You told Detective Okafor something in that interview that was not true. I have the tape. Were you lying then, or are you lying now?`, good: `Then. I was frightened. I should have told him the truth, and I am telling it now.`, risky: `He misunderstood me.`, bad: `Everybody lies to the police.` };
 export const GRILL_CONFESSED = { ask: `You told Detective Okafor that you did it. Those were your words. Shall I play them?`, good: `You do not need to. I said it. I would like to explain what happened.`, risky: `I had not slept. I would have said anything.`, bad: `That was not me on the tape.` };
@@ -405,6 +477,7 @@ export const CLOSINGS = {
   gaps: { label: `Go through the holes, one by one`, says: `You take them through it: every "maybe", every "about", every drawer that was not locked.` },
   heart: { label: `Speak to them as people`, says: `You put your notes down, and you talk to them. You can see which of them look back.` },
   innocent: { label: `Look them in the eye and say you did not do it`, says: `"I did not do this." You do not say very much else. It is a gamble on what they think of you by now.` },
+  fear: { label: `Ask them what they would have done`, says: `"It is dark, or it is noisy, and somebody you have never met is coming at you," you say. "You have got one second. You have had all week to think about mine. What would you have done?"` },
   sorry: { label: `Say that you are sorry. (Much lighter if you lose)`, says: `You turn round, and you say it to the family and not to the jury. The judge puts down the pen to listen.` },
 } as const;
 export type Closing2 = keyof typeof CLOSINGS;
