@@ -1315,3 +1315,8 @@ body:has(.panel-modal.talk) .subtitle { opacity: 0 !important; }
 .ds-hand { margin-top: 12px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; } .ds-hand span { width: 74px; font-size: 13px; font-weight: 700; color: #ffd98a; font-variant-numeric: tabular-nums; }
 .ds-card { display: grid; place-items: center; width: 38px; height: 54px; border-radius: 6px; background: #f6efe0; color: #1c1a1c; font: 800 19px/1 Georgia, serif; } .ds-card.red { color: #b3202c; } .ds-card.back { background: repeating-linear-gradient(45deg, #7a1f2f 0 5px, #8f2a3b 5px 10px); }
 @media (max-width: 560px) { .ds-list p { grid-template-columns: 1fr auto; } .ds-list span { grid-column: 1 / -1; grid-row: 2; } .gsa-hud { top: 74px; } }
+body.in-scene .gsa-hud { visibility: hidden; }
+@media (orientation: portrait) {
+  body.touch-on .gsa-hud { top: calc(var(--tt) + 178px); }
+  body.touch-on:has(.panel-modal:not(.talk)) :is(.minimap-box, .vitals-hud, .goal-hud, .job-hud, .gps-hud, .crime-hud, .gsa-hud) { visibility: hidden; }
+}

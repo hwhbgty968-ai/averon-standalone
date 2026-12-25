@@ -902,7 +902,7 @@ export class AppUI {
 
   private lastPanel: PanelTab = null;
   private renderPanel(): void {
-    const prevScroll = this.modalHost.querySelector('.panel-body')?.scrollTop ?? 0;
+    const prevScroll = this.lastPanel === this.activePanel ? this.modalHost.querySelector('.panel-body')?.scrollTop ?? 0 : 0; // a new page starts at its top
     this.modalHost.innerHTML = '';
     if (!this.activePanel) { this.lastPanel = null; return; }
 
