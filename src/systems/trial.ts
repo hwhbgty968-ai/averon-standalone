@@ -10,7 +10,7 @@ import {
 } from './trialLines';
 
 type Rnd = () => number;
-export interface Point { /** Index into ANGLES[kind]. */ a: number; weak: boolean; i: number; asked?: boolean }
+export interface Point { /** Index into ANGLES[kind], and its name: the name is what counts, because the list grows. */ a: number; id?: string; weak: boolean; i: number; asked?: boolean }
 export interface Witness {
   p: Proof | 'detective'; kind: Kind; seed: number; pts: Point[];
   /** Something said that should not have been, waiting for somebody to object. */
@@ -38,6 +38,8 @@ export interface Docket {
   breaks: number[]; sit: number; tries: number;
   iv: Interview; lawyer: boolean; prep: Prep;
   list: Witness[]; guilt: number; trust: number; bars: number[];
+  /** Every point in it knows its own name. */
+  named?: boolean;
   /** How good your claim of self-defence is, once you have made it. */
   claim?: number;
   theory?: Theory; events: EventId[]; defence: string[];
@@ -111,6 +113,22 @@ export function replyFight(iv: Interview, f: Fight, i: number, straight: boolean
 
 // ---------- Opening a case ----------
 const usable = (a: Angle, c: CaseFile): boolean => { const h = c.at?.hour ?? 22, night = h < 6.5 || h > 19.5; return !a.when || (a.when === 'fight' ? arguable(c) && c.fight!.first !== 'you' : a.when === 'mine' ? arguable(c) && c.fight!.first === 'you' && c.fight!.saw > 0 : a.when === 'gun' ? !!c.proof.ballistics : a.when === 'night' ? night : !night); };
+/** A trial that was saved before points had names. Two were later put in at the front of what an eyewitness can say, so everything after them may have moved. */
+export function name(d: Docket, c: CaseFile, mem: string[] = []): void {
+  d.named = true;
+  const old = d.list.flatMap((w) => (w.kind === 'eye' ? w.pts.filter((p) => !p.id) : [])), E = ANGLES.eye, by = E.findIndex((a) => a.id === 'light');
+  const line = (l: Angle | undefined, p: Point): boolean => !!(l && (p.weak ? l.weak : l.sound)[p.i]);
+  // It has to be a line that exists, and one that suits the night it happened; best of all, one that is down as having been said
+  const fits = (n: number): number => old.reduce((t, p) => { const l = E[p.a + n]; return t + (line(l, p) && usable(l, c) && l.only !== (p.weak ? 'sound' : 'weak') ? 1 : 0) + (l && mem.includes(`eye.${l.id}.${p.weak ? 'w' : 's'}:${p.i}`) ? 2 : 0); }, 0);
+  const n = old.length && fits(by) > fits(0) ? by : 0;
+  for (const w of d.list) for (const p of w.pts) {
+    if (p.id) continue;
+    if (w.kind === 'eye') p.a += n;
+    const l = ANGLES[w.kind][p.a] ?? ANGLES[w.kind][0];
+    p.a = ANGLES[w.kind].indexOf(l); p.id = l.id;
+    if (!line(l, p)) p.i = 0;
+  }
+}
 /** Officers, experts and people off the street all have faces and names, and none of them is anybody you know. */
 const stranger = (rnd: Rnd): number => 10000 + Math.floor(rnd() * 180000);
 
@@ -126,7 +144,7 @@ function summon(c: CaseFile, p: Witness['p'], power: number, taken: Set<string>,
   const pts = got.map((o, k): Point => {
     taken.add(`${kind}${o.i}`); mem.push(`${kind}.a:${o.i}`);
     const w = weak.has(k), list: readonly unknown[] = w ? o.a.weak : o.a.sound;
-    return { a: o.i, weak: w, i: pick(mem, `${kind}.${o.a.id}.${w ? 'w' : 's'}`, list, rnd) };
+    return { a: o.i, id: o.a.id, weak: w, i: pick(mem, `${kind}.${o.a.id}.${w ? 'w' : 's'}`, list, rnd) };
   });
   const what = (['hearsay', 'guess', 'leading', 'unfair'] as Objection[])[Math.floor(rnd() * 4) % 4];
   const lay = kind === 'eye';
@@ -135,7 +153,7 @@ function summon(c: CaseFile, p: Witness['p'], power: number, taken: Set<string>,
   return { p, kind, seed, pts, slip, trap: pick(mem, `trap.${traps}`, TRAPS[traps], rnd), power, hits: 0 };
 }
 export const trapOf = (w: Witness): [string, string] => TRAPS[w.kind === 'eye' ? 'eye' : w.kind === 'officer' || w.kind === 'detective' ? 'officer' : 'expert'][w.trap];
-export const angleOf = (w: Witness, p: Point): Angle => ANGLES[w.kind][p.a];
+export const angleOf = (w: Witness, p: Point): Angle => (p.id && ANGLES[w.kind].find((a) => a.id === p.id)) || ANGLES[w.kind][p.a] || ANGLES[w.kind][0];
 
 export const eyes = (c: CaseFile): number => { const s = c.proof.witness ?? 0; return s <= 0 ? 0 : 1 + (s > 0.6 ? 1 : 0) + (s > 1.15 ? 1 : 0); };
 function witnesses(c: CaseFile, minor: boolean, ev: number, mem: string[], rnd: Rnd): Witness[] {

@@ -37,7 +37,7 @@ import { computeMetrics, getUpgradeCost } from './economy';
 import { playSfx } from './audio';
 import { PLATE_FEE, plateOf, vanity } from './speed';
 import { dateWord, dayOf, feastOn, seasonOf, yearOf } from './seasons';
-import { strike } from './trial';
+import { name as nameDocket, strike } from './trial';
 import { PER_FILL, TYRE_FEE, claim, fill, newRoads, report, shift, shiftSec, tickRoads, type Hole, type RoadSave } from './roads';
 import { WORKSITES, HUSTLE_ROUTES, incomeTax, type JobLegSpec } from './jobs';
 import { BOATS, FERRY_FARE, FISH, HIRE_SEC, ROD_PRICE, RUNS, catchValue, isNight, newPort, type Fish, type OwnBoat, type PortSave } from './port';
@@ -1067,6 +1067,8 @@ export class GameStore {
 
   public get law(): LawSave {
     if (this.life.law?.count === undefined) this.life.law = { ...newLaw(), ...this.life.law };
+    const d = this.life.law!.docket;
+    if (d && !d.named) nameDocket(d, this.crime.case, this.life.law!.said); // saved before the points had names
     return this.life.law!;
   }
 

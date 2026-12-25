@@ -237,6 +237,30 @@ describe('a day in court, and all the other days', () => {
     expect(same.length / a.size).toBeLessThan(0.45);
   });
 
+  it('carries on with a trial saved before witnesses had two more things to say', () => {
+    let moved = 0;
+    for (let i = 0; i < 40; i++) {
+      const r = room(), p = skip();
+      murder(r);
+      r.c.arrest();
+      r.run(p);
+      if (!r.s.law.docket) continue;
+      const now = r.s.law.docket.list.map((w) => w.pts.map((q) => q.id));
+      const old = JSON.parse(JSON.stringify(r.s.state)) as typeof r.s.state, d = old.life!.law!.docket!;
+      delete d.named;
+      for (const w of d.list) for (const q of w.pts) { delete q.id; if (w.kind === 'eye') q.a -= 2; }
+      const n = room();
+      n.s.state = old;
+      expect(n.s.law.docket!.list.map((w) => w.pts.map((q) => q.id))).toEqual(now);
+      moved++;
+      through(n, (q) => fight()(q));
+      live(n);
+      through(n, fight());
+      expect(n.s.law.docket).toBeUndefined();
+    }
+    expect(moved).toBeGreaterThan(20);
+  });
+
   // ---------- When they started it ----------
   const brawl = (r: Room, charge: Charge, o: Partial<Fight> = {}): void => {
     if (charge === 'murder') murder(r, 0.8); else Object.assign(r.s.crime.case, { charges: { [charge]: 1 }, proof: { witness: 0.7 }, at: { place: 'Eastside Docklands', hour: 23, wet: false, w: 4 }, seen: [14, 77] });
