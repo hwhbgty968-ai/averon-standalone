@@ -2,6 +2,7 @@
 // Rules only. The words are in trialLines.ts. One day on the calendar is a month, so a year is twelve days.
 import { PROOFS, evidence, isKilling, type CaseFile, type Interview, type Proof } from './justice';
 import { being, type Being } from './people';
+import type { Ally, LawyerId, Wait } from './lawyer';
 import {
   ANGLES, ASKED, DELAYS, EVENTS, GRILL, GRILL_CONFESSED, GRILL_LIED, JURORS, KIND_OF, SLIPS, TRAPS,
   type Angle, type Closing2, type EventId, type Kind, type Objection, type Theory, type Topic,
@@ -38,6 +39,12 @@ export interface Docket {
   list: Witness[]; guilt: number; trust: number; bars: number[];
   theory?: Theory; events: EventId[]; defence: string[];
   refused: number;
+  /** Who is defending you, who they have found to speak for you, and what they have been up to. */
+  by?: LawyerId; mine?: Ally[]; log?: { m: number; text: string }[];
+  /** The time until the next date, being lived through. */
+  wait?: Wait;
+  /** Plead guilty, and it is this. */
+  offer?: { sec: number; fine: number };
 }
 
 /** Something from the list that has not been used lately. When everything has, it starts again. */
@@ -284,7 +291,8 @@ export const votes = (d: Docket): boolean[] => d.bars.map((b) => d.guilt > b);
 
 /** They could not agree. The same people come back and say it all again to twelve new ones, a little less well. */
 export function retrial(d: Docket, c: CaseFile, mem: string[], rnd: Rnd = Math.random): void {
-  d.tries++; d.step = 'jury'; d.n = 0; d.events = []; d.defence = []; delete d.theory;
+  d.tries++; d.step = 'jury'; d.n = 0; d.events = []; d.defence = []; delete d.theory; delete d.offer;
+  for (const a of d.mine ?? []) delete a.done;
   d.guilt = start(d.iv);
   const again = witnesses(c, false, d.iv.evidence, mem, rnd);
   d.list = d.list.map((w) => { const n = again.find((q) => q.kind === w.kind); return { ...w, pts: n?.pts ?? w.pts.map((p) => ({ ...p, asked: false })), slip: n?.slip ?? null, power: w.power * (w.broke ? 0.5 : 0.9), hits: 0, done: false, broke: false, gone: false }; });

@@ -46,6 +46,8 @@ export interface LawSave {
   docket?: Docket;
   /** What has been said in court lately, so that nobody says it again. */
   said?: string[];
+  /** In Greywater, but only waiting: the sentence clock is counting down to a court date. */
+  remand?: boolean;
 }
 export const newLaw = (): LawSave => ({ bail: null, missed: 0, escapes: 0, fugitive: false, parole: 0, owed: 0, breaking: false, count: 0, full: 0, heard: false, worked: false, seized: null });
 

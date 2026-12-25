@@ -61,7 +61,7 @@ export const ANGLES: Record<Kind, Angle[]> = {
       [`We have talked about it a lot, all of us who were there.`, `Who else have you discussed your evidence with?`, `"Only the others who saw it. There is a group chat." "And do you all agree?" "We do now."`, `There is a group chat. It is called "Justice", and it has a little drawing of a hammer.`],
     ], sound: [[`I stayed away from the news, like they told me to.`, `You have read all about this case, have you not?`, `"I do not own a television. People always look at me like that when I say it."`]] },
     { id: 'memory', weak: [
-      [`It has been {months}, but I remember it like yesterday.`, `What did you have for dinner that evening?`, `"I... well, that was {months} ago." "It was the same evening," you say, and sit down for a second to let it land.`, `Could not tell me what day of the week it was. Then told me two different ones.`],
+      [`It has been {months}, but I remember it like yesterday.`, `What did you have for dinner that evening?`, `"I... well, that was {months} ago." "It was the same evening." Nobody says anything for a second, and it lands.`, `Could not tell me what day of the week it was. Then told me two different ones.`],
       [`I remember everything about it. Everything.`, `What was the weather doing?`, `"It was {wrongsky}." The weather record goes up on the screen. It was {sky}.`, `The weather in the statement is the wrong weather. I checked it with the airport.`],
     ], sound: [[`I wrote it all down when I got home. I write everything down.`, `After {months}, how can you possibly remember?`, `A small notebook comes out of a pocket. The page has the date on it, and the time, and a rather good drawing.`]] },
     { id: 'clothes', weak: [
@@ -235,15 +235,15 @@ export const CRACKS = {
   nervous: [`Both hands are on the rail now. "I do not know. All right? I do not know. They told me I did, and I said yes."`, `The witness looks at the prosecutor for help, and does not get any. "It might not have been," they say.`, `"Could I have some water?" The glass knocks against the rail. "I only said I thought so. I only ever said I thought so."`],
   liar: [`"I may have added that bit," says the witness. "Which bit?" "The... from the beginning."`, `There is a very long silence, and at the end of it the witness is a slightly different person. "Can I change my statement?"`, `"I never said I was there. I said I know what happened." The judge puts down the pen. "Those," says the judge, "are different."`],
   angry: [`"Because they DESERVE it!" It rings round the room. The witness sits down again. "Is what I mean," they add.`, `"I do not have to listen to this!" They do, actually. The judge explains that they do. It takes a while.`, `The witness has gone a remarkable colour. "Fine. I did not see the face. Is that what you want? I KNOW it was them."`],
-  plain: [`You ask it again, more quietly. The witness opens their mouth, and shuts it, and looks at the jury. "I suppose I could be wrong," they say.`, `"When you put it like that," says the witness, and does not finish. They do not have to.`, `The witness takes a breath. "No. In all honesty, I could not swear to it." You sit down before anything can spoil it.`],
+  plain: [`The question comes again, more quietly. The witness opens their mouth, and shuts it, and looks at the jury. "I suppose I could be wrong," they say.`, `"When you put it like that," says the witness, and does not finish. They do not have to.`, `The witness takes a breath. "No. In all honesty, I could not swear to it." Your lawyer sits down before anything can spoil it.`],
 };
 export const HOLDS = [
-  `"I have answered that," says the witness, and turns to the judge, who agrees.`, `They look straight at you. "You can ask me nine more times. It will be the same." You believe them. So does the jury.`,
+  `"I have answered that," says the witness, and turns to the judge, who agrees.`, `They look straight at your lawyer. "You can ask me nine more times. It will be the same." You believe them. So does the jury.`,
   `One question too many. The witness finds their feet, and says the whole thing again, better.`, `"You are trying to upset me," says the witness. "It is working. It is still true." The front row of the jury folds its arms.`,
   `The witness starts to cry. The judge calls ten minutes. You spend all ten of them being looked at.`, `"That is enough, counsel," says the judge. "We are not at the circus." It gets a laugh. It is not on your side.`,
 ];
 export const MENDS = [
-  `Then the prosecutor stands up again. "Just one thing. Was it the person sitting there?" "Yes," says the witness. Some of what you did comes undone.`,
+  `Then the prosecutor stands up again. "Just one thing. Was it the person sitting there?" "Yes," says the witness. Some of the good work comes undone.`,
   `The prosecutor gets up, does up a button, and asks two gentle questions. The witness answers both of them well.`,
   `"Take your time," says the prosecutor. "Has anything you heard today changed what you saw?" "No." It helps them. Not enough, but some.`,
 ];

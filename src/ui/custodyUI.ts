@@ -8,8 +8,9 @@ import { newPlan, type HeistSim, type Plan } from '../systems/heist';
 import { PROOFS, chargeList, evidence, type Proof } from '../systems/justice';
 import { GREYWATER } from '../systems/outlands';
 import { angleOf, fill, monthsWord, nameOf } from '../systems/trial';
+import { ALLIES, LAWYERS, LAWYER_IDS, allyName, lawyerOf, take } from '../systems/lawyer';
 import { KIND_WORD } from '../systems/trialLines';
-import { inDays } from '../systems/prison';
+import { courtTime, inDays } from '../systems/prison';
 import type { CityWorld } from '../world/cityWorld';
 import type { MissionHud } from '../world/crimeWorld';
 import type { SceneHost, SceneNode } from './justiceFlow';
@@ -21,7 +22,7 @@ const money = (n: number): string => `$${Math.round(n).toLocaleString()}`;
 /** Life between the arrest and the end of the sentence: bail, the cell, the parole board, and the other way out. */
 export class CustodyUI {
   private marked = false;
-  constructor(private ui: Host, private store: GameStore, private world: CityWorld, private court: { trialDay: () => void; active: boolean }) {}
+  constructor(private ui: Host, private store: GameStore, private world: CityWorld, private court: { trialDay: () => void; takeOffer: () => void; active: boolean }) {}
 
   private get law() { return this.store.law; }
   private get left(): number { return this.store.life.jailSec ?? 0; }
@@ -46,12 +47,38 @@ export class CustodyUI {
       make('law-case', `<h4>${chargeList(c)}</h4><div class="law-bar"><i><b class="${e > 60 ? 'bad' : e > 38 ? 'mid' : ''}" style="width:${e}%"></b></i><span>${e > 60 ? 'Strong case' : e > 38 ? 'Could go either way' : 'Thin case'}</span></div><p>${(Object.keys(c.proof) as Proof[]).map((p) => PROOFS[p].label).join(', ') || 'No evidence on file'}</p>`);
     };
 
+    /** Your lawyer, what they have been doing, and everybody who is going to stand in that box. */
+    const theCase = (): void => {
+      const d = l.docket;
+      if (!d) return;
+      const w = lawyerOf(d), prep = b ?? d.prep, rich = st.state.cash + st.state.bankBalance;
+      make('law-head', `<h4>${w.name} is defending you</h4><p>${w.blurb} They do the work: finding people, reading everything, and asking the questions on the day. ${d.months ? `It has been ${monthsWord(d.months)} by the next date.` : ''}${d.saga ? ' It is turning into one of the long ones.' : ''}</p>`);
+      for (const id of LAWYER_IDS) if (LAWYERS[id].skill > w.skill) row(`Change to ${LAWYERS[id].name}`, LAWYERS[id].blurb, money(LAWYERS[id].fee), LAWYERS[id].fee > rich ? null : () => { if (st.payFor(LAWYERS[id].fee, LAWYERS[id].name)) { take(d, id); st.save(); } });
+      if (d.log?.length) make('law-trail', [...d.log].slice(-6).reverse().map((t) => `<li><b>${t.m ? monthsWord(t.m).replace(/^a/, 'A') : 'Day one'}</b>${t.text}</li>`).join(''));
+      if (d.offer) row('The prosecutor\'s offer', `Plead guilty, and it is ${inDays(courtTime(d.offer.sec))} and ${money(d.offer.fine)}. No trial.`, 'Take it', this.world.isBusy() || this.world.crime.wanted.stars > 0 ? null : () => { this.ui.closePanels(); this.court.takeOffer(); });
+      const mine = d.mine ?? [];
+      make('law-head', `<h4>On your side</h4>${mine.length ? '' : `<p>Nobody yet. ${w.name} is looking.</p>`}`);
+      if (mine.length) make('law-who mine', mine.map((q) => `<li><b>${allyName(q)}</b> <em>${ALLIES[q.id].role}${q.done ? (q.ok ? ', and it went well' : ', and it did not go well') : ''}</em></li>`).join(''));
+      const todo = d.list.filter((q) => !q.done);
+      make('law-head', `<h4>Against you: ${todo.length} still to come</h4>`);
+      make('law-who', todo.map((q) => `<li><b>${nameOf(q)}</b> <em>${KIND_WORD[q.kind]}</em>${prep.investigator ? q.pts.filter((p) => p.weak).map((p) => `<p>${fill(angleOf(q, p).weak[p.i][3], c, d.months)}</p>`).join('') : ''}</li>`).join(''));
+      if (c.proof.witness) row('Have a word with the witness', `Vesper knows somebody. ${w.name} must never hear about it. If it gets out, ${b ? 'your bail is gone and ' : ''}the case gets worse.`, prep.leaned ? 'Done' : money(1500), prep.leaned || !st.crime.contact ? null : () => {
+        if (st.prepareCase('witness') === 'caught') { this.ui.closePanels(); if (b) this.world.crime.commit('warrant', true); }
+      });
+    };
     if (this.left > 0) {
-      make('law-top', `<b>${inDays(this.left)}</b><span>left to serve in ${st.life.prison?.black ? 'Blackmere' : 'Greywater'}</span>`);
-      make('law-note', l.heard ? 'The parole board has seen you.' : l.full >= BOARD_MIN ? `The parole board sits half way, with ${inDays(l.full / 2)} left. They like people who ${l.worked ? 'work, and you have' : 'turn up for work when the bell goes'}.` : 'Too short for the parole board to bother with.');
-      make('law-head', '<h4>The other way out</h4><p>Get out and you are a fugitive until you buy a new name. Get caught and it is two more days, in the block, or Blackmere if you make a habit of it. Anything police took from you is on the shelves in the evidence room.</p>');
+      if (l.remand) {
+        make('law-top', `<b>${clock(this.left)}</b><span>until they take you up to court</span>`);
+        make('law-note', 'You have not been found guilty of anything. You are waiting, and all of it counts.');
+        strength();
+        theCase();
+      } else {
+        make('law-top', `<b>${inDays(this.left)}</b><span>left to serve in ${st.life.prison?.black ? 'Blackmere' : 'Greywater'}</span>`);
+        make('law-note', l.heard ? 'The parole board has seen you.' : l.full >= BOARD_MIN ? `The parole board sits half way, with ${inDays(l.full / 2)} left. They like people who ${l.worked ? 'work, and you have' : 'turn up for work when the bell goes'}.` : 'Too short for the parole board to bother with.');
+      }
+      make('law-head', `<h4>The other way out</h4><p>Get out and you are a fugitive until you buy a new name. ${l.remand ? 'Get caught and it is a longer wait, in the block.' : 'Get caught and it is two more days, in the block, or Blackmere if you make a habit of it.'} Anything police took from you is on the shelves in the evidence room.</p>`);
       for (const k of BREAKS) {
-        const no = k.id === 'shim' ? (st.bag.items.shim ? '' : 'No shim') : st.crime.rep < k.rep ? `Needs ${k.rep} respect` : '';
+        const no = k.id === 'shim' ? (st.bag.items.shim ? '' : 'No shim') : !st.crime.contact ? 'You do not know anybody' : st.crime.rep < k.rep ? `Needs ${k.rep} respect` : '';
         row(`${k.name} <em>${k.who}</em>`, k.text, no || (k.price ? money(k.price) : 'Go'), no ? null : () => this.go(k));
       }
       return;
@@ -60,21 +87,7 @@ export class CustodyUI {
       make('law-top', `<b>${clock(b.due)}</b><span>${this.doors ? 'Court is sitting. Go to the police station' : `until court. Doors open at ${clock(DOORS)}`}</span>`);
       strength();
       make('law-note', [`${b.amount ? `${money(b.amount)} bail${b.bond ? ', put up by Dusty Bonds' : ', yours again once you turn up'}` : 'Released on your word'}.`, b.curfew ? 'Indoors 23:00 to 05:00.' : '', b.unarmed ? 'No weapon in your hands outdoors.' : ''].filter(Boolean).join(' '));
-      const d = l.docket;
-      if (d) {
-        make('law-head', `<h4>The case so far</h4><p>${d.months ? `${monthsWord(d.months).replace(/^a/, 'A')} since you were arrested` : 'You were arrested yesterday'}.${d.saga ? ' It is turning into one of the long ones.' : ''}</p>`);
-        make('law-trail', d.trail.slice(-5).map((t) => `<li><b>${t.m ? monthsWord(t.m).replace(/^a/, 'A') : 'Day one'}</b>${t.text}</li>`).join(''));
-        const todo = d.list.filter((w) => !w.done);
-        make('law-head', `<h4>${todo.length} witness${todo.length === 1 ? '' : 'es'} still to come</h4>`);
-        make('law-who', todo.map((w) => `<li><b>${nameOf(w)}</b> <em>${KIND_WORD[w.kind]}</em>${b.investigator ? w.pts.filter((q) => q.weak).map((q) => `<p>${fill(angleOf(w, q).weak[q.i][3], c, d.months)}</p>`).join('') : ''}</li>`).join(''));
-      }
-      row('Go straight to court', 'Skip the wait. The day in court starts now.', 'Skip', this.world.isBusy() || this.world.crime.wanted.stars > 0 ? null : () => { this.ui.closePanels(); this.court.trialDay(); });
-      make('law-head', '<h4>Get ready</h4>');
-      row('Hire an investigator', 'Finds out what is wrong with every witness, so you know what to ask them.', b.investigator ? 'Working on it' : money(1200), b.investigator ? null : () => st.prepareCase('investigator'), true);
-      row('Ask for evidence to be thrown out', 'Ms. Reyes goes after whatever was badly handled. It works a little more often than not.', b.motion ? 'Heard' : money(800), b.motion ? null : () => st.prepareCase('motion'));
-      row('Have a word with the witness', 'Vesper knows somebody. If it gets out, your bail is gone and the case gets worse.', !c.proof.witness ? 'No witness' : b.leaned ? 'Done' : money(1500), b.leaned || !c.proof.witness ? null : () => {
-        if (st.prepareCase('witness') === 'caught') { this.ui.closePanels(); this.world.crime.commit('warrant', true); }
-      });
+      theCase();
       return;
     }
     if (l.docket) {
@@ -98,6 +111,7 @@ export class CustodyUI {
   // ---------- Every second ----------
   second(now: { hour: number }): void {
     const st = this.store, w = this.world, l = this.law;
+    if (l.docket?.wait && !this.court.active) for (const n of st.tickWait()) { playSfx(n.tone === 'warning' ? 'gavel' : 'bell'); st.toast(n.title, n.text, n.tone); }
     if (this.left > 0) {
       if (boardDue(l, this.left) && !this.ui.busy() && !w.isBusy() && w.isJailed()) this.board();
       return;
@@ -131,7 +145,7 @@ export class CustodyUI {
     const b = this.law.bail, w = this.world;
     if (!b || w.heist.mode || this.court.active || w.getInteriorInfo()) return null;
     const at = w.stationDoor(), p = w.playerAt(), dx = at.x - p.x, dz = at.z - p.z;
-    return { title: 'On bail', label: this.doors ? 'Get to court' : 'Due in court', dist: this.doors ? Math.hypot(dx, dz) : 0, dx, dz, time: b.due, hold: 0, hint: this.doors ? '' : 'Press L to get your case ready' };
+    return { title: 'On bail', label: this.doors ? 'Get to court' : 'Due in court', dist: this.doors ? Math.hypot(dx, dz) : 0, dx, dz, time: b.due, hold: 0, hint: this.doors ? '' : 'Press L to see what your lawyer has found' };
   }
 
   // ---------- Parole ----------

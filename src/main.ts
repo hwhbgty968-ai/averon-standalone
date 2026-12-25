@@ -395,6 +395,7 @@ function animate(now: number): void {
         world.spawnPoliceStop();
         ui.openDialogue('officer');
       }
+      if (e.type === 'court') { ui.showScene(null); ui.closePanels(); court.fetched(); }
       if (e.type === 'released') { ui.showScene(null); world.releaseFromJail(); }
       if (e.type === 'crash') handleCrash(0, e.impact);
       if (e.type === 'impound') world.haltCar(true);

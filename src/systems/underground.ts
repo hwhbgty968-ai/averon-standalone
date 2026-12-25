@@ -362,7 +362,7 @@ export class Underground {
     const team = c.crew.filter((m) => m.loyalty >= 55 && !m.away);
     if (ok) {
       const law = this.s.law;
-      Object.assign(law, { fugitive: true, owed: l.jailSec ?? 0, escapes: law.escapes + 1, count: 0 }); // out, but not forgiven
+      Object.assign(law, { fugitive: true, owed: law.remand ? 0 : l.jailSec ?? 0, escapes: law.escapes + 1, count: 0, remand: false }); // out, but not forgiven
       l.jailSec = 0;
       l.noBail = false;
       if (p.row) law.row = p.row;
@@ -376,7 +376,7 @@ export class Underground {
     } else {
       toMax(p, 2);
       if (p.pocket) p.pocket.file = false;
-      l.jailSec = (l.jailSec ?? 0) + DAY * 2;
+      l.jailSec = (l.jailSec ?? 0) + (this.s.law.remand ? 60 : DAY * 2);
       l.noBail = true;
       p.conduct = Math.max(p.conduct - 20, 21);
       if (w === 'crew' && team.length) { const m = team[Math.floor(rnd() * team.length)]; m.away = 360; this.s.toast(m.name, 'They did not get away. They have not given your name.', 'warning'); }

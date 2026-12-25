@@ -2,13 +2,14 @@ import { CAUGHT_EXTRA, COURT_IN, NEW_NAME, PAROLE_SEC, bondFee, newLaw, tickLaw,
 import { FITTINGS, carried, itemDef, newBag, newCare, put, roomFor, searched, settleBag, type BagSave, type Fitting, type ItemId, type Slot } from './inventory';
 import { nudge } from './bonds';
 import { Underground } from './underground';
-import { daysLeft, DAY, MAX_DAYS, courtTime, holdFor, inDays, toMax } from './prison';
-import { toBlackmere, type Row } from './inside';
+import { daysLeft, DAY, MAX_DAYS, courtTime, holdFor, inDays, newPrison, toMax } from './prison';
+import { pocket, toBlackmere, type Row } from './inside';
 import { ARMOUR_PRICE, CLEAN_PRICE, CONTRACTS, GUARD_PRICE, GUNS, HIT_SECONDS, RIVALS, fenceCut, newCrimeSave, payFor, rankFor, undercroftDoor, upgradeCrime, type ContractId, type CrimeSave, type GunId } from './crime';
 import { CANDIDATES, DEPOSIT, HEALTH_COST, TAX_RATES, dailyBill, dailyDrift, giveMomentum, newCivics, presidentName, recordPenalty, tickCivics, type CivicEvent, type Civics, type Decision, type Lever } from './civics';
 import { FUEL, METRO, cityHallDoor } from './services';
 import { COOL, heistDef, newHeistSave, type HeistId, type HeistSave, type HotGoods, type NoteId } from './heist';
-import { PROOFS, coolCase, evidence, newCase, recordCrime, type Interview } from './justice';
+import { dayAt, due as dueNow, find as findAlly, lawyerOf, ALLIES, type Wait } from './lawyer';
+import { PROOFS, coolCase, evidence, newCase, recordCrime, sentence, type Interview } from './justice';
 import { CONTACTS, has, isNo, isYes, matchHome, matchUpgradeLevel, wantsBuy, wantsInsuranceTalk, wantsList, wantsRent, wantsRepair, wantsUpgrade, greeting } from './phone';
 import { CITY_CELLS, DISTRICT_NAME } from './cityPlan';
 import { HOME_SITES, HOME_UPGRADES, STATIC_PLACES, findPlaceByText, homeDoor, type Place } from './places';
@@ -129,7 +130,7 @@ export interface LifeEvent {
   impact?: CrashImpact;
   /** Cash that went missing. */
   lost?: number;
-  type: 'police_stop' | 'crash' | 'impound' | 'blackout' | 'collapse' | 'released' | 'lawsuit_judgement';
+  type: 'police_stop' | 'crash' | 'impound' | 'blackout' | 'collapse' | 'released' | 'court' | 'lawsuit_judgement';
 }
 
 const clamp = (v: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, v));
@@ -441,7 +442,8 @@ export class GameStore {
     // Prison sentence & police chase timers
     if ((l.jailSec ?? 0) > 0) {
       l.jailSec = Math.max(0, (l.jailSec ?? 0) - 1);
-      if (l.jailSec === 0) {
+      if (l.jailSec === 0 && this.law.remand && this.law.docket) { this.crime.custody = true; events.push({ type: 'court' }); }
+      else if (l.jailSec === 0) {
         this.emptyPockets();
         delete l.prison;
         this.toast('Released', 'Your sentence is served. Stay out of trouble.', 'success');
@@ -1092,6 +1094,82 @@ export class GameStore {
     this.save();
     this.emit();
   }
+  /** There is a date now. The clock runs while you live, and your lawyer works while it runs. Without bail you do the living in Greywater. */
+  public setDate(w: Wait): void {
+    const d = this.law.docket!, b = this.law.bail;
+    d.wait = w;
+    if (b) return this.extendBail(w.total);
+    this.remandTo(w.total);
+  }
+  private remandTo(sec: number): void {
+    const l = this.life, law = this.law, c = this.crime;
+    if (!law.remand) {
+      law.seized = this.strip();
+      if (c.dirty > 0) { law.seized.dirty = c.dirty; c.dirty = 0; }
+    }
+    if (!l.prison) { l.prison = newPrison(false); pocket(l.prison).purse = 40; }
+    l.jailSec = sec;
+    l.noBail = true;
+    Object.assign(law, { remand: true, full: 0, heard: false, worked: false, count: 0, breaking: false });
+    c.custody = false;
+    this.save();
+    this.emit();
+  }
+  /** Everything on you goes in a bag with your name on it. */
+  private strip(): Seized {
+    const c = this.crime, out: Seized = { guns: {}, care: {}, items: {}, dirty: 0 }, before = { ...this.bag.items };
+    for (const id of carried(this.bag)) { out.guns[id] = c.guns[id] ?? 0; out.care[id] = this.bag.care[id]; }
+    for (const q of searched(this.bag, c).items) out.items[q] = before[q];
+    return out;
+  }
+  private giveBack(s: Seized): void {
+    const b = this.bag, c = this.crime;
+    for (const id of Object.keys(s.guns) as GunId[]) { c.guns[id] = Math.max(c.guns[id] ?? 0, s.guns[id]!); b.care[id] = s.care[id] ?? newCare(); const slot = GUNS.find((q) => q.id === id)!.slot; b[slot] = b[slot] ?? id; }
+    for (const id of Object.keys(s.items) as ItemId[]) put(b.items, id, s.items[id]!);
+    c.dirty += s.dirty;
+  }
+  /** Going up the stairs to court, or home on bail after all. What they took is yours until somebody says otherwise. */
+  public endRemand(home = false): void {
+    const l = this.life, law = this.law;
+    if (!law.remand) return;
+    l.jailSec = 0;
+    if (law.seized) { this.giveBack(law.seized); law.seized = null; }
+    if (home) { law.remand = false; l.noBail = false; this.emptyPockets(); delete l.prison; }
+  }
+  /** One second of the wait. Says what your lawyer has got done, and lets the calendar turn. */
+  public tickWait(rnd: () => number = Math.random): { title: string; text: string; tone: 'success' | 'warning' | 'info' }[] {
+    const law = this.law, d = law.docket, w = d?.wait, left = law.bail?.due ?? (law.remand ? this.life.jailSec ?? 0 : null);
+    if (!d || !w || left === null || this.crime.custody) return [];
+    const l = this.life, now = dayAt(w, left);
+    if ((l.day ?? 0) < now) {
+      const was = (l.day ?? 0) - w.from;
+      if (!law.bail) d.held += Math.min(now - (l.day ?? 0), Math.max(0, w.months - was));
+      this.passMonths(now - (l.day ?? 0));
+    }
+    const who = lawyerOf(d).name, out: ReturnType<GameStore['tickWait']> = [], m = d.months - w.months + Math.max(0, (l.day ?? 0) - w.from);
+    const tell = (title: string, text: string, tone: 'success' | 'warning' | 'info', log = text): void => { out.push({ title, text, tone }); (d.log ??= []).push({ m, text: log }); if (d.log.length > 14) d.log.splice(0, d.log.length - 14); };
+    for (const t of dueNow(w, left)) {
+      if (t.kind === 'delay') tell(`${who}: the date has moved`, t.text!, 'warning', `Put back. ${t.text}`);
+      else if (t.kind === 'chat' || t.kind === 'bill') tell(who, t.text!, 'info');
+      else if (t.kind === 'notes') { d.prep.investigator = true; if (law.bail) law.bail.investigator = true; tell(who, 'I have been through every one of their witnesses. There is something wrong with all of them, and now I know what.', 'success'); }
+      else if (t.kind === 'motion') { const k = this.throwOut(rnd); d.prep.motion = true; if (law.bail) law.bail.motion = true; tell(who, k ? `Good morning. The jury will never hear about the ${PROOFS[k].label.toLowerCase()}. The judge threw it out.` : 'I tried to get some of it thrown out. The judge was not having it.', k ? 'success' : 'info'); }
+      else if (t.kind === 'find') { const a = findAlly(d, this.crime.case, (law.said ??= []), rnd); if (a) tell(who, ALLIES[a.id].found[Math.floor(rnd() * ALLIES[a.id].found.length)], 'success'); }
+      else if (t.kind === 'offer') { const s = sentence(this.crime.case, d.trust, true), k = 0.95 + rnd() * 0.25; d.offer = { sec: s.sec * k, fine: Math.round(s.fine * k) }; tell(who, `The prosecutor has rung. If you plead guilty it is ${inDays(courtTime(d.offer.sec))}. I do not say take it. I have to tell you. It is in your case file (L).`, 'info', 'The prosecutor made an offer'); }
+    }
+    if (out.length) { this.save(); this.emit(); }
+    return out;
+  }
+  private throwOut(rnd: () => number): keyof typeof PROOFS | null {
+    const law = this.law, d = law.docket, p = this.crime.case.proof;
+    const k = (['prints', 'cctv', 'ballistics', 'phone'] as const).filter((q) => p[q]).sort((x, y) => PROOFS[y].power * p[y]! - PROOFS[x].power * p[x]!)[0];
+    if (!k || rnd() >= (d ? 0.3 + lawyerOf(d).skill * 0.45 : 0.6)) return null;
+    const n = PROOFS[k].power * p[k]!;
+    for (const iv of [law.bail?.iv, d?.iv]) if (iv) iv.evidence = Math.max(0, iv.evidence - n);
+    delete p[k];
+    if (d) { d.guilt -= n * 0.2; strike(d, k); }
+    return k;
+  }
+
   /** Months go by on the calendar. The bills and the takings come out about even, and you have at least slept. */
   public passMonths(n: number): void {
     const l = this.life;
@@ -1099,7 +1177,7 @@ export class GameStore {
     l.tipsy = 0;
     l.hangoverSec = 0;
     for (const k of ['hunger', 'energy', 'health'] as const) l[k] = Math.max(l[k], 70);
-    if (n >= 6) this.pushNews('Courts', 'Tycoon trial put back again', `It is now ${dateWord(l.day)}, year ${yearOf(l.day)}, and nobody has heard a verdict.`);
+    if (this.law.docket && Math.floor((l.day - n) / 6) !== Math.floor(l.day / 6)) this.pushNews('Courts', 'Tycoon trial put back again', `It is now ${dateWord(l.day)}, year ${yearOf(l.day)}, and nobody has heard a verdict.`);
     this.save();
     this.emit();
   }
@@ -1136,9 +1214,9 @@ export class GameStore {
     } else if (what === 'motion') {
       if (b.motion || !this.payFor(800, 'Legal fees')) return 'no';
       b.motion = true;
-      const k = (['prints', 'cctv', 'ballistics', 'phone'] as const).filter((q) => p[q]).sort((x, y) => PROOFS[y].power * p[y]! - PROOFS[x].power * p[x]!)[0];
-      if (k && rnd() < 0.6) { thin(PROOFS[k].power * p[k]!); delete p[k]; if (d) strike(d, k); this.toast('Thrown out', `The jury will never hear about the ${PROOFS[k].label.toLowerCase()}.`, 'success'); }
-      else { got = 'no'; this.toast('Motion denied', k ? 'The judge was not having it.' : 'There was nothing in the file worth fighting over.', 'warning'); }
+      const k = this.throwOut(rnd);
+      if (k) { this.toast('Thrown out', `The jury will never hear about the ${PROOFS[k].label.toLowerCase()}.`, 'success'); }
+      else { got = 'no'; this.toast('Motion denied', 'The judge was not having it.', 'warning'); }
     } else {
       if (b.leaned || !p.witness || !this.payDirty(1500)) return 'no';
       b.leaned = true;
@@ -1180,6 +1258,7 @@ export class GameStore {
   public escaped(things: boolean, cash: number, count: number): void {
     const l = this.law, c = this.crime, s = l.seized;
     l.breaking = false;
+    if (l.remand) { l.remand = false; l.owed = 0; } // nothing to serve yet: only a trial to turn up to
     if (this.life.prison?.row) l.row = this.life.prison.row;
     const where = this.life.prison?.black ? 'Blackmere' : 'Greywater';
     delete this.life.prison;
@@ -1190,10 +1269,7 @@ export class GameStore {
     c.case.proof.officer = Math.min(1.6, (c.case.proof.officer ?? 0) + 1);
     c.rep += 8;
     if (things && s) {
-      const b = this.bag;
-      for (const id of Object.keys(s.guns) as GunId[]) { c.guns[id] = Math.max(c.guns[id] ?? 0, s.guns[id]!); b.care[id] = s.care[id] ?? newCare(); const slot = GUNS.find((q) => q.id === id)!.slot; b[slot] = b[slot] ?? id; }
-      for (const id of Object.keys(s.items) as ItemId[]) put(b.items, id, s.items[id]!);
-      c.dirty += s.dirty;
+      this.giveBack(s);
       l.seized = null;
       this.toast('Yours again', 'Everything they took from you, still in the bag with your name on it.', 'success');
     }
@@ -1205,6 +1281,7 @@ export class GameStore {
   public recaught(): void {
     const l = this.law;
     l.breaking = false;
+    if (l.remand) { this.life.jailSec = l.owed + 60; l.owed = 0; toMax(this.under.prison, 1); searched(this.bag, this.crime); this.life.health = Math.max(this.life.health, 40); this.save(); this.emit(); return; }
     this.life.jailSec = Math.min(MAX_DAYS * DAY, l.owed + CAUGHT_EXTRA);
     toMax(this.under.prison, 2);
     if (l.escapes >= 2) toBlackmere(this.under.prison, 3);
@@ -1239,7 +1316,7 @@ export class GameStore {
     this.under.lockUp(Math.min(MAX_DAYS * DAY, sec + back), max);
     if (max) toBlackmere(this.under.prison, Math.max(2, Math.floor(daysLeft(this.life.jailSec ?? 0) / 2))); // killers do not start in the wing
     this.backOnTheRow();
-    Object.assign(law, { fugitive: false, parole: 0, owed: 0, count: 0, full: this.life.jailSec ?? 0, heard: false, worked: false, breaking: false });
+    Object.assign(law, { fugitive: false, parole: 0, owed: 0, count: 0, full: this.life.jailSec ?? 0, heard: false, worked: false, breaking: false, remand: false });
   }
 
   /** They have not forgotten where you were. */
@@ -1262,6 +1339,7 @@ export class GameStore {
   }
   /** Days already served, waiting, come off the end. True if there is anything left to serve. */
   public convict(sec: number, fine: number, title: string, off = 0): boolean {
+    this.endRemand();
     const l = this.life;
     const c = this.crime;
     const law = this.law, seized: Seized = { guns: {}, care: {}, items: {}, dirty: c.dirty }, killing = !!(c.case.charges.murder || c.case.charges.gang_kill || c.case.charges.conspiracy);
@@ -1269,6 +1347,7 @@ export class GameStore {
     for (const id of carried(this.bag)) { seized.guns[id] = c.guns[id] ?? 0; seized.care[id] = this.bag.care[id]; }
     const before = { ...this.bag.items };
     const back = law.fugitive || law.parole > 0 ? law.owed : 0, out = off > 0 && !law.row && courtTime(sec) + back <= off * DAY;
+    if (out) this.endRemand(true);
     if (!out) this.serve(off ? Math.max(DAY, courtTime(sec) - off * DAY) : courtTime(sec), killing);
     l.noBail = !out;
     l.fledStop = false;
@@ -1297,6 +1376,7 @@ export class GameStore {
   /** Walked out of court. Cleared wipes the file; a hung jury leaves most of it on the detectives' desk. */
   public release(cleared: boolean): void {
     const c = this.crime;
+    this.endRemand(true);
     this.endBail();
     delete this.law.docket;
     c.custody = false;
@@ -1863,6 +1943,7 @@ const tell = (): void => { this.toast('Knocked out', `You woke up at the clinic.
       this.toast('Lawyer', 'You are not being held right now.', 'info');
       return false;
     }
+    if (this.law.remand) { this.toast('Lawyer', 'You have not been sentenced to anything yet. She is working on keeping it that way.', 'info'); return false; }
     if (l.lawyerUsed) {
       this.toast('Lawyer', 'She has already done what she can with this one.', 'info');
       return false;

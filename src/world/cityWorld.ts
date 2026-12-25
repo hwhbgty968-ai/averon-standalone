@@ -3259,6 +3259,7 @@ export class CityWorld {
       title, dur0: 1.3, dur1: 0.6,
       mid: () => {
         const d = this.getInterior(key)!;
+        if (this.inOrange) { this.jailed = false; this.dress(false); } // your own clothes, for the jury
         this.activateInterior(key, kind === 'debate' ? new THREE.Vector3(d.origin.x, 0.4, d.origin.z + 4.15) : new THREE.Vector3(d.origin.x + (kind === 'court' ? -2.9 : 0), kind === 'court' ? 0.02 : -0.4, d.origin.z + (kind === 'court' ? -0.15 : -0.62)));
         this.interiorVenueId = key;
         this.playerYaw = kind === 'debate' ? Math.PI : 0;
