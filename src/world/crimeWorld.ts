@@ -332,7 +332,7 @@ export class CrimeWorld {
    * One bullet from the player. Aimed along the camera, but it has to have a clear line from the player too.
    * Returns where it ended up, for the tracer.
    */
-  shoot(o: THREE.Vector3, d: THREE.Vector3, minT: number, range: number, dmg: number, muzzle: THREE.Vector3, tip?: THREE.Object3D, quiet = false): void {
+  shoot(o: THREE.Vector3, d: THREE.Vector3, minT: number, range: number, dmg: number, muzzle: THREE.Vector3, tip?: THREE.Object3D | null, quiet = false): void {
     const wall = this.host.wallAt(o, d, range + minT);
     const flat = d.x * d.x + d.z * d.z || 1e-6;
     let best: Fighter | null = null;

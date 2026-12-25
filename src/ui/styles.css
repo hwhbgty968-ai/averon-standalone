@@ -563,6 +563,7 @@ body.in-scene .hud-top-bar, body.in-scene .world-pill, body.in-scene .top-right-
 /* Guns */
 .cross { position: absolute; left: 50%; top: 50%; width: 0; height: 0; --g: 9px; }
 .cross.aim { --g: 5px; } .cross.hot { --g: 15px; }
+.cross.sights { display: none; } /* the gun's own are in front of you */
 .cross i { position: absolute; background: #fff; box-shadow: 0 0 2px #000; transition: transform .07s; }
 .cross i:nth-child(1), .cross i:nth-child(2) { width: 2px; height: 8px; left: -1px; top: -4px; }
 .cross i:nth-child(3), .cross i:nth-child(4) { width: 8px; height: 2px; left: -4px; top: -1px; }

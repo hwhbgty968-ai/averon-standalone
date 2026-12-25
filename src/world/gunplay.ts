@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { playSfx } from '../systems/audio';
 import { GUNS, type GunDef, type GunId } from '../systems/crime';
 import { WEAR_PER_SHOT, jamChance, magOf, newCare, reloadSec, spreadFactor, type GunCare, type Stance } from '../systems/inventory';
+import { EYES } from './eyes';
 import { fist, type Human } from './humans';
 
 // ---------- The guns ----------
@@ -13,7 +14,7 @@ const brass = new THREE.MeshStandardMaterial({ color: '#c79a45', metalness: 0.9,
 const lens = new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 0.25, 0.15) });
 
 /** The moving parts of a gun, for whoever is animating it. */
-export interface GunRig { muzzle: THREE.Object3D; mag: THREE.Object3D; feed: THREE.Vector3; fore: THREE.Vector3; slide: THREE.Object3D; travel: number; sup: THREE.Object3D; sight: THREE.Object3D; extra: THREE.Object3D; long: boolean }
+export interface GunRig { muzzle: THREE.Object3D; mag: THREE.Object3D; feed: THREE.Vector3; fore: THREE.Vector3; slide: THREE.Object3D; travel: number; sup: THREE.Object3D; sight: THREE.Object3D; extra: THREE.Object3D; long: boolean; line: number }
 export const rigOf = (g: THREE.Object3D): GunRig => g.userData.gun as GunRig;
 
 type P2 = [number, number];
@@ -29,7 +30,7 @@ const box = (w: number, h: number, l: number, y: number, z: number, x = 0): THRE
 const tube = (r: number, l: number, y: number, z: number, x = 0, r2 = r): THREE.BufferGeometry => new THREE.CylinderGeometry(r2, r, l, 14).rotateX(Math.PI / 2).translate(x, y, z).toNonIndexed();
 const guard = (y: number, z: number, r = 0.021): THREE.BufferGeometry => new THREE.TorusGeometry(r, 0.0028, 5, 16).rotateY(Math.PI / 2).scale(1, 0.85, 1.15).translate(0, y, z).toNonIndexed();
 
-interface Spec { steel: THREE.BufferGeometry[]; polymer: THREE.BufferGeometry[]; wood?: THREE.BufferGeometry[]; slide: THREE.BufferGeometry[]; mag: THREE.BufferGeometry[]; extra: THREE.BufferGeometry[]; travel: number; muzzle: P2; sight: P2; feed: P2; fore: P2; long: boolean }
+interface Spec { steel: THREE.BufferGeometry[]; polymer: THREE.BufferGeometry[]; wood?: THREE.BufferGeometry[]; slide: THREE.BufferGeometry[]; mag: THREE.BufferGeometry[]; extra: THREE.BufferGeometry[]; travel: number; muzzle: P2; sight: P2; feed: P2; fore: P2; long: boolean; /** How high you look along it with nothing fitted. */ line: number }
 /** Four invented guns. Lengths are in metres: z along the barrel, y up, and the grip sits at zero. */
 const SPECS: Record<GunId, () => Spec> = {
   sidewinder: () => ({
@@ -42,10 +43,10 @@ const SPECS: Record<GunId, () => Spec> = {
     slide: [slab([[-0.034, 0.031], [-0.034, 0.057], [-0.026, 0.0625], [0.146, 0.0625], [0.153, 0.055], [0.153, 0.031]], 0.0255), ...[0, 1, 2, 3, 4].map((i) => box(0.0275, 0.02, 0.0024, 0.047, -0.024 + i * 0.0055)), box(0.012, 0.006, 0.006, 0.066, -0.027)],
     mag: [slab([[-0.036, -0.088], [0.006, -0.092], [0.004, -0.102], [-0.04, -0.099]], 0.026)],
     extra: [slab([[-0.038, -0.1], [0.004, -0.103], [-0.002, -0.142], [-0.046, -0.138]], 0.024)],
-    travel: 0.034, muzzle: [0.175, 0.046], sight: [0.0, 0.066], feed: [-0.02, -0.105], fore: [0.012, -0.045], long: false,
+    travel: 0.034, muzzle: [0.175, 0.046], sight: [0.0, 0.066], feed: [-0.02, -0.105], fore: [0.012, -0.045], long: false, line: 0.0705,
   }),
   hornet: () => ({
-    steel: [tube(0.0095, 0.1, 0.05, 0.3), tube(0.0125, 0.03, 0.05, 0.356), slab([[-0.085, 0.026], [-0.085, 0.07], [0.25, 0.07], [0.25, 0.026]], 0.036), box(0.02, 0.006, 0.3, 0.075, 0.08),
+    steel: [tube(0.0095, 0.1, 0.05, 0.3), tube(0.0125, 0.03, 0.05, 0.356), slab([[-0.085, 0.026], [-0.085, 0.07], [0.25, 0.07], [0.25, 0.026]], 0.036), box(0.02, 0.006, 0.3, 0.075, 0.08), box(0.003, 0.015, 0.004, 0.085, 0.222), box(0.003, 0.016, 0.008, 0.085, -0.052, 0.0075), box(0.003, 0.016, 0.008, 0.085, -0.052, -0.0075),
       box(0.006, 0.006, 0.2, 0.055, -0.17, 0.013), box(0.006, 0.006, 0.2, 0.055, -0.17, -0.013), slab([[-0.275, -0.02], [-0.275, 0.066], [-0.262, 0.066], [-0.262, -0.02]], 0.034)],
     polymer: [
       slab([[-0.03, 0.028], [0.12, 0.028], [0.12, 0.01], [0.034, 0.006], [0.016, -0.03], [0.004, -0.088], [-0.04, -0.084], [-0.03, -0.03], [-0.036, 0.01]], 0.03), guard(-0.006, 0.06),
@@ -54,7 +55,7 @@ const SPECS: Record<GunId, () => Spec> = {
     slide: [box(0.05, 0.01, 0.02, 0.058, 0.02)],
     mag: [slab([[0.084, 0.02], [0.118, 0.02], [0.128, -0.13], [0.094, -0.132]], 0.022)],
     extra: [slab([[0.094, -0.13], [0.128, -0.128], [0.136, -0.205], [0.101, -0.208]], 0.022)],
-    travel: 0.04, muzzle: [0.375, 0.05], sight: [0.04, 0.079], feed: [0.108, -0.07], fore: [0.172, -0.035], long: false,
+    travel: 0.04, muzzle: [0.375, 0.05], sight: [0.04, 0.079], feed: [0.108, -0.07], fore: [0.172, -0.035], long: false, line: 0.0925,
   }),
   longhorn: () => ({
     steel: [tube(0.0115, 0.5, 0.056, 0.41), tube(0.0105, 0.4, 0.031, 0.36), slab([[-0.05, 0.012], [-0.06, 0.052], [-0.044, 0.07], [0.16, 0.07], [0.17, 0.02], [0.12, 0.012]], 0.036), box(0.004, 0.009, 0.005, 0.071, 0.655), box(0.03, 0.03, 0.012, 0.044, 0.56), guard(0.0, 0.03, 0.024)],
@@ -62,10 +63,10 @@ const SPECS: Record<GunId, () => Spec> = {
     wood: [slab([[-0.045, 0.054], [-0.09, 0.05], [-0.15, 0.036], [-0.322, 0.034], [-0.322, -0.052], [-0.2, -0.024], [-0.13, -0.02], [-0.075, -0.052], [-0.052, -0.046], [-0.03, 0.012]], 0.034, 0.005)],
     slide: [new THREE.CylinderGeometry(0.0225, 0.0225, 0.16, 14).rotateX(Math.PI / 2).translate(0, 0.031, 0.35).toNonIndexed(), ...[0, 1, 2, 3, 4, 5].map((i) => tube(0.0242, 0.007, 0.031, 0.29 + i * 0.024))],
     mag: [], extra: [box(0.03, 0.03, 0.09, 0.052, -0.21, 0.026)],
-    travel: 0.1, muzzle: [0.67, 0.056], sight: [0.05, 0.072], feed: [0.07, 0], fore: [0.3, 0.012], long: true,
+    travel: 0.1, muzzle: [0.67, 0.056], sight: [0.05, 0.072], feed: [0.07, 0], fore: [0.3, 0.012], long: true, line: 0.0765,
   }),
   drover: () => ({
-    steel: [tube(0.0088, 0.2, 0.052, 0.47), tube(0.0125, 0.05, 0.052, 0.588), slab([[0.44, 0.052], [0.452, 0.1], [0.462, 0.1], [0.474, 0.052]], 0.01), box(0.022, 0.007, 0.42, 0.0785, 0.16), tube(0.0125, 0.11, 0.05, -0.12)],
+    steel: [tube(0.0088, 0.2, 0.052, 0.47), tube(0.0125, 0.05, 0.052, 0.588), slab([[0.44, 0.052], [0.452, 0.1], [0.462, 0.1], [0.474, 0.052]], 0.01), box(0.022, 0.007, 0.42, 0.0785, 0.16), box(0.003, 0.021, 0.008, 0.0915, -0.03, 0.0085), box(0.003, 0.021, 0.008, 0.0915, -0.03, -0.0085), tube(0.0125, 0.11, 0.05, -0.12)],
     polymer: [
       slab([[-0.07, 0.022], [-0.07, 0.074], [0.13, 0.074], [0.13, 0.01], [0.04, 0.006]], 0.036),
       slab([[-0.022, 0.02], [0.034, 0.008], [0.014, -0.03], [-0.002, -0.094], [-0.044, -0.088], [-0.036, -0.03]], 0.03), guard(-0.008, 0.058),
@@ -75,7 +76,7 @@ const SPECS: Record<GunId, () => Spec> = {
     slide: [box(0.05, 0.012, 0.018, 0.062, -0.05)],
     mag: [slab([[0.074, 0.012], [0.128, 0.012], [0.133, -0.055], [0.152, -0.125], [0.098, -0.138], [0.08, -0.06]], 0.024)],
     extra: [slab([[0.099, -0.135], [0.151, -0.122], [0.176, -0.182], [0.126, -0.2]], 0.024)],
-    travel: 0.045, muzzle: [0.615, 0.052], sight: [0.06, 0.083], feed: [0.115, -0.07], fore: [0.24, 0.022], long: true,
+    travel: 0.045, muzzle: [0.615, 0.052], sight: [0.06, 0.083], feed: [0.115, -0.07], fore: [0.24, 0.022], long: true, line: 0.1005,
   }),
 };
 const parts = new Map<GunId, { spec: Spec; steel: THREE.BufferGeometry; polymer: THREE.BufferGeometry; wood: THREE.BufferGeometry | null; slide: THREE.BufferGeometry; mag: THREE.BufferGeometry | null; extra: THREE.BufferGeometry }>();
@@ -105,7 +106,7 @@ export function buildGun(id: GunId): THREE.Group {
   const muzzle = new THREE.Object3D();
   muzzle.position.set(0, spec.muzzle[1], spec.muzzle[0]);
   g.add(muzzle);
-  g.userData.gun = { muzzle, mag, feed: V(0, spec.feed[1], spec.feed[0]), fore: V(0, spec.fore[1], spec.fore[0]), slide, travel: spec.travel, sup, sight, extra, long: spec.long } satisfies GunRig;
+  g.userData.gun = { muzzle, mag, feed: V(0, spec.feed[1], spec.feed[0]), fore: V(0, spec.fore[1], spec.fore[0]), slide, travel: spec.travel, sup, sight, extra, long: spec.long, line: spec.line } satisfies GunRig;
   toHand(g);
   return g;
 }
@@ -135,8 +136,31 @@ function reach(arm: THREE.Object3D, to: THREE.Vector3, pole: THREE.Vector3): voi
   const now = flat(e.clone().applyQuaternion(q)), want = flat(pole.clone());
   arm.quaternion.copy(q).premultiply(new THREE.Quaternion().setFromAxisAngle(t, Math.atan2(now.clone().cross(want).dot(t), now.dot(want))));
 }
+/** Turn the wrist, without moving the hand, so the thumb side faces `thumb`. The forearm turns with it, as yours does. */
+function roll(arm: THREE.Object3D, thumb: THREE.Vector3): void {
+  const low = lowerOf(arm);
+  if (!low) return;
+  const u = thumb.clone().applyQuaternion(arm.quaternion.clone().invert()).applyAxisAngle(V(1, 0, 0), -low.rotation.x);
+  low.rotation.y = Math.atan2(u.x, u.z);
+}
+/** Close a hand round something: its middle ends up `off` from the palm, `back` short of the knuckles, with the thumb side facing `thumb`. */
+function clasp(arm: THREE.Object3D, at: THREE.Vector3, thumb: THREE.Vector3, pole: THREE.Vector3, off: number, back: number): void {
+  const low = lowerOf(arm), knuckle = low?.children.find((c) => (c as THREE.Bone).isBone)?.position;
+  if (!low || !knuckle) return;
+  const inner = arm.position.x < 0 ? 1 : -1, to = at.clone(), mid = V();
+  for (let i = 0; i < 4; i++) {
+    reach(arm, to, pole); roll(arm, thumb);
+    mid.set(inner * off, knuckle.y + back, knuckle.z).applyEuler(low.rotation).add(low.position).applyQuaternion(arm.quaternion).add(arm.position);
+    to.add(at).sub(mid);
+  }
+}
+/** Put your left shoulder into it, by so many metres: nobody sees the rest of you from in here. 0 puts it back. */
+export function lean(h: Human, by: number): void {
+  const a = h.rightArm, home = (a.userData.home ??= a.position.clone()) as THREE.Vector3;
+  a.position.copy(home); a.position.z += by;
+}
 /** Let go: arms hang straight again before the next pose. */
-export function letGo(h: Human): void { for (const a of [h.leftArm, h.rightArm]) if (a.userData.held) { a.userData.held = false; a.rotation.set(a.rotation.x, 0, 0); } }
+export function letGo(h: Human): void { for (const a of [h.leftArm, h.rightArm]) if (a.userData.held) { a.userData.held = false; a.rotation.set(a.rotation.x, 0, 0); const l = lowerOf(a); if (l) l.rotation.y = 0; } }
 
 /** Levelling a pistol, for everyone but the player: gun in the right hand, the other hand under it. */
 export function aimPose(h: Human, recoil = 0): void {
@@ -240,7 +264,7 @@ export class ShotFx {
     ((p.m as THREE.Sprite).material as THREE.SpriteMaterial).color.set(tint);
   }
 
-  shot(from: THREE.Vector3, to: THREE.Vector3, puff: boolean, quiet = false, tip?: THREE.Object3D): void {
+  shot(from: THREE.Vector3, to: THREE.Vector3, puff: boolean, quiet = false, tip?: THREE.Object3D | null): void { // tip: null when it is your own, seen from behind: a full-sized flash would fill the view
     const l = this.lines.reduce((a, b) => (a.t < b.t ? a : b)), d = to.clone().sub(from).normalize();
     l.t = 0.06;
     l.m.visible = true;
@@ -250,14 +274,15 @@ export class ShotFx {
     const f = this.flames.find((q) => q.t > 0.04 && q.g.position.distanceToSquared(from) < 0.02) ?? this.flames.reduce((a, b) => (a.t < b.t ? a : b)); // one flame however many pellets
     if (f.t < 0.04) {
       f.t = 0.05;
-      f.tip = tip;
+      f.tip = tip ?? undefined;
       f.g.visible = true;
       f.g.position.copy(from);
       f.g.lookAt(to);
       f.g.rotateZ(Math.random() * 6.28);
-      f.g.scale.setScalar((quiet ? 0.28 : 0.85) * (0.8 + Math.random() * 0.5));
+      const near = tip === null ? 0.5 : 1;
+      f.g.scale.setScalar((quiet ? 0.28 : 0.85) * (0.8 + Math.random() * 0.5) * near);
       f.star.scale.setScalar(0.26 + Math.random() * 0.12);
-      this.puff(from.clone().addScaledVector(d, 0.12), 0.16, 0.7, d.clone().multiplyScalar(0.7).setY(d.y * 0.7 + 0.35), '#cfcac2');
+      this.puff(from.clone().addScaledVector(d, 0.12), 0.16 * near, 0.7 * near, d.clone().multiplyScalar(0.7).setY(d.y * 0.7 + 0.35), '#cfcac2');
     }
     if (puff) this.puff(to, 0.2, 0.55, d.clone().multiplyScalar(-0.9).setY(0.6), '#a89f91');
   }
@@ -326,6 +351,11 @@ export class Gunplay {
   private at = V();
   private turn = new THREE.Quaternion();
   private placed = false;
+  /** Set when you see it out of your own eyes: which way you look, whether you are running, and how much width there is. */
+  eyes: { yaw: number; run: boolean; going: number; width: number } | null = null;
+  /** 0 to 1: how far it is up to your eye. */
+  sighted = 0;
+  private lag = { yaw: 0, pitch: 0, x: 0, y: 0 };
   /** How far the body stands side-on behind a long gun. */
   twist = 0;
 
@@ -341,15 +371,18 @@ export class Gunplay {
     else if (k >= 0) { to.set(long ? -0.06 : -0.05, long ? 1.27 : 1.32, long ? 0.27 : 0.33); e.set(long ? -0.3 : -0.42, long ? 0.42 : 0.28, long ? -0.3 : -0.45); }
     else if (long) { to.set(-0.1, 1.1 + Math.abs(Math.sin(stride)) * 0.012, 0.22); e.set(0.62, 0.72, -0.12); }
     else { to.set(-0.235, 0.985, 0.17 + Math.sin(stride) * 0.05); e.set(0.98, 0.05, 0); }
-    const q = new THREE.Quaternion().setFromEuler(e), s = this.placed ? 1 - Math.exp(-dt * (up ? 20 : 12)) : 1;
+    if (this.eyes) this.own(this.eyes, r, k, pitch, stride, dt, to, e); else this.sighted = 0;
+    const q = new THREE.Quaternion().setFromEuler(e), s = this.placed ? 1 - Math.exp(-dt * (this.eyes ? 16 : up ? 20 : 12)) : 1;
+    if (!this.placed && this.eyes) { this.at.copy(to).y -= 0.32; this.turn.copy(q).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), 0.7)); } // up into view
+    else { this.at.lerp(to, s); this.turn.slerp(q, s); }
     this.placed = true;
-    this.at.lerp(to, s); this.turn.slerp(q, s);
     // The shot drives it straight back into you and lifts the front
     m.position.copy(V(0, 0, -(long ? 0.035 : 0.045) * rec).applyQuaternion(this.turn)).add(this.at);
-    m.quaternion.copy(this.turn).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), -(long ? 0.03 : 0.13) * rec));
+    m.quaternion.copy(this.turn).multiply(new THREE.Quaternion().setFromAxisAngle(V(1, 0, 0), -(long ? 0.03 : this.eyes ? 0.085 : 0.13) * rec));
     const on = (p: THREE.Vector3): THREE.Vector3 => p.clone().applyQuaternion(m.quaternion).add(m.position);
     reach(h.leftArm, on(V(0, -0.04, -0.012)), V(-0.5, -1, -0.25));
     r.mag.position.set(0, 0, 0); r.extra.position.set(0, 0, 0);
+    lean(h, this.eyes ? 0.1 : 0);
     if (k >= 0) {
       // Off hand: to the magazine, down to the belt with it, back up with a full one, and home
       const feed = on(r.feed), belt = V(0.17, 0.98, 0.1), sm = (x: number): number => { const c = Math.min(1, Math.max(0, x)); return c * c * (3 - 2 * c); };
@@ -359,8 +392,41 @@ export class Gunplay {
       const drop = k > 0.14 && k < 0.45;
       if (drop) { r.mag.position.y = -Math.pow((k - 0.14) * this.whole, 2) * 5; r.extra.position.y = r.mag.position.y; }
       else if (k < 0.74 && k >= 0.45) { const d = hand.clone().sub(feed).applyQuaternion(m.quaternion.clone().invert()); r.mag.position.copy(d); r.extra.position.copy(d); }
-    } else if (up || long) reach(h.rightArm, on(r.fore.clone().add(V(0, long ? -0.012 : 0, this.gun!.id === 'longhorn' ? r.slide.position.z : 0))), V(0.55, -1, -0.1));
-    fist(h.leftArm, 0.85); fist(h.rightArm, up || long ? 0.7 : 0.25);
+    } else if (up || long || this.eyes) reach(h.rightArm, on(r.fore.clone().add(V(0, long ? -0.012 : 0, this.gun!.id === 'longhorn' ? r.slide.position.z : 0))), V(0.55, -1, -0.1));
+    if (this.eyes) this.grip(h, m, on, r, k);
+    fist(h.leftArm, 0.85); fist(h.rightArm, up || long || this.eyes ? 0.7 : 0.25);
+  }
+
+  /** This close, hands have to be round the thing: wrists turned to it, and the off hand under the barrel or over the other one. */
+  private grip(h: Human, m: THREE.Object3D, on: (p: THREE.Vector3) => THREE.Vector3, r: GunRig, k: number): void {
+    const way = (x: number, y: number, z: number): THREE.Vector3 => V(x, y, z).applyQuaternion(m.quaternion);
+    const id = this.gun!.id, pump = id === 'longhorn';
+    lean(h, this.long ? 0.17 : 0.05);
+    clasp(h.leftArm, on(pump ? V(0, -0.058, -0.11) : V(0, -0.052, -0.016)), pump ? way(0.25, 1, -0.35) : way(0.05, 1, 0.25), V(-0.7, -1, -0.2), 0.024, 0.014);
+    if (k >= 0) { roll(h.rightArm, way(0.8, 0.6, 0)); return; }
+    if (this.long) clasp(h.rightArm, on(V(0, pump ? 0.012 : 0.02, r.fore.z + (pump ? r.slide.position.z : -0.03))), way(1, 0.2, 0), V(0.7, -1, -0.1), 0.046, 0.03);
+    else if (id === 'hornet') clasp(h.rightArm, on(V(0, -0.034, 0.172)), way(-0.1, 1, 0.1), V(0.7, -1, -0.1), 0.022, 0.012);
+    else clasp(h.rightArm, on(V(0.004, -0.056, 0.004)), way(0.2, 1, 0.3), V(0.7, -1, -0.2), 0.044, 0.022);
+  }
+
+  /** The same, from where you stand: low and to the right, or up with the sights between your eye and what you look at. */
+  private own(o: NonNullable<Gunplay['eyes']>, r: GunRig, k: number, pitch: number, stride: number, dt: number, to: THREE.Vector3, e: THREE.Euler): void {
+    this.twist = 0;
+    const long = this.long, aim = this.aiming && k < 0, run = o.run && !aim && k < 0 && this.ready <= 0, side = Math.min(1, o.width / 1.25), l = this.lag;
+    this.sighted += ((aim ? 1 : 0) - this.sighted) * (1 - Math.exp(-dt * 14));
+    // It trails a little behind where you turn, and swings with your steps
+    const dy = Math.atan2(Math.sin(o.yaw - l.yaw), Math.cos(o.yaw - l.yaw)), dp = pitch - l.pitch, soft = 1 - Math.exp(-dt * 11), lim = (v: number): number => Math.max(-0.05, Math.min(0.05, v * 0.5));
+    l.yaw = o.yaw; l.pitch = pitch;
+    if (Math.abs(dy) < 0.5) { l.x += (lim(dy) - l.x) * soft; l.y += (lim(dp) - l.y) * soft; }
+    const calm = aim ? 0.12 : 1, step = Math.min(1, o.going / 6) * calm;
+    if (aim) { to.set(0, -(r.sight.visible ? r.sight.position.y + 0.022 : r.line), long ? 0.35 : this.gun!.id === 'hornet' ? 0.35 : 0.43); e.set(0, 0, 0); }
+    else if (k >= 0) { to.set((long ? -0.1 : -0.06) * side, long ? -0.07 : -0.1, long ? 0.3 : 0.4); e.set(long ? -0.16 : -0.34, long ? 0.3 : 0.3, 0.6); } // rolled over, so you see the magazine go in
+    else if (run) { to.set((long ? -0.08 : -0.12) * side, long ? -0.2 : -0.185, long ? 0.3 : 0.4); e.set(long ? 0.12 : 0.3, long ? 0.7 : 0.35, long ? -0.2 : 0); }
+    else { to.set((long ? -0.125 : -0.12) * side, long ? -0.17 : -0.155, this.gun!.id === 'longhorn' ? 0.25 : long ? 0.3 : 0.42); e.set(0.01, 0.05 * side, 0); }
+    to.x += l.x * (aim ? 0.35 : 1) + Math.sin(stride) * 0.011 * step * (run ? 2.4 : 1);
+    to.y += l.y * (aim ? 0.35 : 1) - Math.abs(Math.cos(stride)) * 0.012 * step * (run ? 2 : 1) + Math.sin(performance.now() / 900) * 0.0022 * calm;
+    e.y += l.x * 0.7 * calm; e.x -= l.y * 0.7 * calm;
+    to.add(EYES);
   }
 
 
@@ -403,7 +469,7 @@ export class Gunplay {
     this.trigger = this.aiming = this.jammed = false;
     this.reloading = this.heat = this.climb = 0;
     this.placed = false;
-    if (!id) this.twist = 0;
+    if (!id) this.twist = this.sighted = 0;
     if (this.gun && this.body) {
       let m = this.models.get(this.gun.id);
       if (!m) { m = buildGun(this.gun.id); this.models.set(this.gun.id, m); this.body.add(m); }

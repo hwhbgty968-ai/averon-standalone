@@ -1,3 +1,4 @@
+import { EYES, OwnHands, seems } from './eyes';
 import { FOOT, Zoom, nextView, shoulder, viewFrom, viewName, type Place, type ViewPrefs } from '../systems/view';
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -14,7 +15,7 @@ import { Beacon } from './beacon';
 import { buildMegaCity, COARSE, type Traffic } from './megacity';
 import { CrimeWorld, pose, type Fighter } from './crimeWorld';
 import { batchStatic } from './batcher';
-import { Gunplay, buildGun, letGo, rigOf } from './gunplay';
+import { Gunplay, buildGun, letGo, rigOf, lean } from './gunplay';
 import { falloff, type ItemId } from '../systems/inventory';
 import type { GunId } from '../systems/crime';
 import { undercroftDoor } from '../systems/crime';
@@ -537,7 +538,11 @@ export class CityWorld {
 
   /** What the camera is following just now. */
   private get place(): Place { return this.port.mode !== 'ashore' || this.air.flying ? 'craft' : this.isDriving ? 'car' : 'foot'; }
-  private get throughEyes(): boolean { return this.view.eyes && this.place === 'foot' && !this.guns.gun && !this.stage && !this.scenes.busy; }
+  private get throughEyes(): boolean { return this.view.eyes && this.place === 'foot' && !this.stage && !this.scenes.busy && !this.jailCam; }
+  /** Your arms and the gun in them, seen from where you are. */
+  private hands = new OwnHands();
+  /** The gun was held this frame, not put aside for something else. */
+  private holding = false;
 
   public nextView(): string {
     const name = nextView(this.view, this.place);
@@ -563,6 +568,7 @@ export class CityWorld {
       else if (this.air.flying) this.flightFrame(0);
       else if (this.isDriving) this.driveCam(Math.abs(this.heroCarSpeed));
       else this.footCam();
+      this.handsBack();
     }
     this.renderStill();
   }
@@ -3120,12 +3126,14 @@ export class CityWorld {
     const muzzle = new THREE.Vector3(), rig = rigOf(this.isDriving ? this.armOut! : this.guns.model!);
     rig.muzzle.getWorldPosition(muzzle);
     if (rig.sup.visible) muzzle.addScaledVector(d, 0.12);
+    const mine = this.hands.on || this.leaning.on;
+    if (mine) seems(muzzle, this.camera);
     const wide = this.guns.spread(st), hush = this.guns.ammo.quiet();
     for (let i = 0; i < g.pellets; i++) {
       const v = d.clone(), a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * wide; // evenly over the circle the crosshair shows
       const side = new THREE.Vector3().crossVectors(d, this.camera.up).normalize(), up = new THREE.Vector3().crossVectors(side, d);
       v.addScaledVector(side, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r);
-      (this.heist.live ? this.heist : this.crime).shoot(o, v.normalize(), back + 0.3, g.range, g.dmg * (hush ? 0.92 : 1), muzzle, rig.sup.visible ? undefined : rig.muzzle, hush);
+      (this.heist.live ? this.heist : this.crime).shoot(o, v.normalize(), back + 0.3, g.range, g.dmg * (hush ? 0.92 : 1), muzzle, mine ? null : rig.sup.visible ? undefined : rig.muzzle, hush);
     }
     const right = new THREE.Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw));
     if (g.id !== 'longhorn') (this.heist.live ? this.heist : this.crime).fx.eject(muzzle.clone().addScaledVector(d, g.slot === 'long' ? -0.5 : -0.13), right, body.y);
@@ -3134,7 +3142,7 @@ export class CityWorld {
     // Up, and a little to whichever side this gun likes, more the longer you hold it
     const kick = g.kick * (1 + this.guns.heat * 0.5) * (this.guns.aiming ? 0.8 : 1) * (st.crouched ? 0.75 : 1);
     if (this.isDriving) this.drivePitch = Math.min(0.3, this.drivePitch + kick * 0.7);
-    this.camPitch = Math.max(-0.45, this.camPitch - kick);
+    this.camPitch = Math.max(Math.min(this.camPitch, this.throughEyes ? -1.3 : -0.45), this.camPitch - kick);
     this.guns.climb += kick;
     this.camYaw += (Math.sin(this.guns.heat * 7 + g.kick * 900) * 0.45 + (Math.random() - 0.5) * 0.5) * kick;
     this.shake = Math.min(0.12, this.shake + g.kick * 1.4);
@@ -3143,10 +3151,23 @@ export class CityWorld {
   // Shooting from the driver's window
   private armOut: THREE.Group | null = null;
   private drivePitch = 0;
+  private leaning = new OwnHands();
+  /** From the driver's seat: the arm goes where you look. */
+  private armAhead(): void {
+    const a = this.armOut;
+    if (!a?.visible) return;
+    const c = this.camera, side = Math.min(1, c.aspect / 1.25);
+    c.updateMatrixWorld();
+    a.position.copy(c.localToWorld(new THREE.Vector3(0.13 * side, -0.16, -0.12 + this.guns.recoil * 0.03)));
+    a.quaternion.copy(c.quaternion).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI)); // a camera looks down its own -z
+    a.rotateX(-this.guns.recoil * 0.1);
+    this.leaning.show(a, a, c);
+  }
   private hangOut(): void {
     const on = this.driveBy, g = this.guns.gun;
-    if (!on || !g) { if (this.armOut) this.armOut.visible = false; return; }
+    if (!on || !g) { this.leaning.hide(); if (this.armOut) this.armOut.visible = false; return; }
     if (this.armOut?.userData.id !== g.id) {
+      this.leaning.hide();
       if (this.armOut) this.scene.remove(this.armOut);
       const arm = new THREE.Group(), gun = buildGun(g.id), care = this.guns.ammo.care(g.id);
       gun.rotation.set(0, 0, 0); gun.position.set(0, 0, 0.36);
@@ -3159,8 +3180,10 @@ export class CityWorld {
       this.scene.add((this.armOut = arm));
     }
     const a = this.armOut!, d = new THREE.Vector3(), y = this.heroCarYaw, side = 1.02 * (this.cur.ride.kind === 'bus' ? 1.3 : 1);
-    this.camera.getWorldDirection(d);
     a.visible = true;
+    if (this.view.seat === 'eyes') return; // out in front of you: placed with the camera
+    this.leaning.hide();
+    this.camera.getWorldDirection(d);
     a.position.set(this.heroCarPos.x + Math.cos(y) * side + Math.sin(y) * 0.25, this.heroCarPos.y + (this.cur.ride.kind === 'sport' ? 1.02 : this.cur.ride.kind === 'sedan' ? 1.22 : 1.5), this.heroCarPos.z - Math.sin(y) * side + Math.cos(y) * 0.25);
     a.lookAt(a.position.clone().add(d));
     a.rotateX(-this.guns.recoil * 0.12);
@@ -4344,9 +4367,10 @@ export class CityWorld {
       const tall = H.up - HANDLING.sedan.up, big = tall > 0.6; // a bus or a van has no bonnet: look out from just ahead of the glass
       const fwd = big ? H.half + 1.4 : V.seat === 'bonnet' ? 0.95 + tall * 1.1 : 0.15 + tall;
       const up = (V.seat === 'bonnet' ? 1.38 : 1.32) + Math.max(0, tall) * 0.42;
-      const fwx = Math.sin(this.heroCarYaw), fwz = Math.cos(this.heroCarYaw), to = this.heroCarYaw + this.lookRound, p = 0.006 + tilt * 0.7;
+      const fwx = Math.sin(this.heroCarYaw), fwz = Math.cos(this.heroCarYaw), to = this.heroCarYaw + this.lookRound, p = 0.006 + (this.driveBy ? -this.drivePitch : tilt * 0.7);
       const e = this.camera.position.set(this.heroCarPos.x + fwx * fwd, this.heroCarPos.y + up, this.heroCarPos.z + fwz * fwd);
       this.camera.lookAt(e.x + Math.sin(to) * Math.cos(p) * 24, e.y - Math.sin(p) * 24, e.z + Math.cos(to) * Math.cos(p) * 24);
+      if (V.seat === 'eyes' && this.driveBy) this.armAhead();
       return;
     }
     const back = H.back * V.car + Math.min(1.5, pace * 0.04) + this.sway * 0.42; // the view is left behind a little, and catches up
@@ -4364,12 +4388,24 @@ export class CityWorld {
   /** On foot: over your shoulder, or out of your own eyes. */
   private footCam(): void {
     const aim = this.guns.aiming && !!this.guns.gun;
-    if (!this.stage) this.widen(aim ? (this.guns.long ? 32 : 37) : (this.interiorId ? 58 : this.throughEyes ? 62 : 50) + (this.jailCam ? 0 : this.view.wide), 0.18);
+    if (!this.stage) this.widen(aim ? (this.throughEyes ? (this.guns.long ? 36 : 44) : this.guns.long ? 32 : 37) : (this.interiorId ? 58 : this.throughEyes ? 62 : 50) + (this.jailCam ? 0 : this.view.wide), 0.18);
     if (!this.throughEyes) { this.thirdPersonCam(0.18); this.playerGroup.visible = !this.hideMe && !this.tooNear; return; }
     this.playerGroup.visible = false;
     const e = this.camera.position.set(this.playerPos.x, this.playerPos.y + (this.heist.crouch ? 1.15 : 1.62), this.playerPos.z), p = this.camPitch;
     this.camera.lookAt(e.x - Math.sin(this.camYaw) * Math.cos(p) * 16, e.y - Math.sin(p) * 16, e.z - Math.cos(this.camYaw) * Math.cos(p) * 16);
+    if (this.shake > 0.001) { this.camera.rotateX((Math.random() - 0.5) * this.shake * 0.05); this.camera.rotateY((Math.random() - 0.5) * this.shake * 0.05); this.shake *= 1 - this.ease(0.14); }
+    const gun = this.guns.model;
+    if (!gun || !this.holding || this.hideMe) return;
+    const g = this.playerGroup;
+    g.rotation.set(p, this.camYaw + Math.PI, 0, 'YXZ');
+    g.position.copy(e).sub(EYES.clone().applyQuaternion(g.quaternion));
+    g.visible = true;
+    this.hands.show(g, gun, this.camera);
+    this.handsUsed = true;
   }
+  private handsUsed = false;
+  /** Your body goes back to how others see it the moment nobody is looking out of it. */
+  private handsBack(): void { if (!this.handsUsed && this.hands.on) { this.hands.hide(); lean(this.me, 0); } this.handsUsed = false; }
 
   private widen(to: number, k: number): void {
     if (Math.abs(this.camera.fov - to) < 0.02) return;
@@ -6766,14 +6802,19 @@ export class CityWorld {
             for (const l of [this.playerLL, this.playerRL]) { l.rotation.x = l.rotation.x * 0.6 - 0.95; const k = l.userData.lower as THREE.Object3D | undefined; if (k) k.rotation.x = k.rotation.x * 0.4 + 1.55; }
             this.playerLA.rotation.x -= 0.5; this.playerRA.rotation.x -= 0.5;
           }
+          this.holding = false;
           if (!this.guns.gun || this.polite || this.digging) letGo(me);
           this.works?.dig(me, this.digging);
           if (this.digging) this.guns.ready = 0;
           else if (this.guns.gun && !this.polite) {
             const look = new THREE.Vector3();
             this.camera.getWorldDirection(look);
-            if (this.guns.aiming || this.guns.ready > 0) this.playerYaw = this.camYaw + Math.PI;
-            this.guns.hold(me, clampedDt, Math.asin(THREE.MathUtils.clamp(look.y, -1, 1)), this.stride);
+            const eyes = this.throughEyes;
+            if (eyes || this.guns.aiming || this.guns.ready > 0) this.playerYaw = this.camYaw + Math.PI;
+            if (eyes) { me.body?.position.set(0, 0, 0); me.body?.rotation.set(0, 0, 0); } // the arms hang from the eyes, not from a body that sways
+            this.guns.eyes = eyes ? { yaw: this.camYaw, run: isMoving && this.stance.running, going, width: this.camera.aspect } : null;
+            this.holding = true;
+            this.guns.hold(me, clampedDt, eyes ? -this.camPitch : Math.asin(THREE.MathUtils.clamp(look.y, -1, 1)), this.stride);
           } else if (this.heist.punchT > 0) throwIt(me, 'cross', 1 - this.heist.punchT / 0.3, this.simTime);
           else if (this.inJail && this.fightPose(me, isMoving || this.ledWalk > 0, this.inJail)) { /* fists up, or arms up your back */ }
           else if (this.mantle) this.climbPose(me);
@@ -6803,6 +6844,7 @@ export class CityWorld {
       this.camera.lookAt(shot.lookAt);
     }
 
+    this.handsBack();
     if (this.impTipsy > 20) this.camera.rotateZ(Math.sin(this.simTime * 0.9) * this.impTipsy * 0.0008);
     this.updateTrafficLights();
     this.carFx.update(clampedDt, this.camera);
