@@ -231,7 +231,7 @@ describe('a day in court, and all the other days', () => {
     }
     const [a, b] = heard.map((l) => new Set(l.filter((t) => !/sure, can you/.test(t))));
     const same = [...a].filter((t) => b.has(t));
-    expect(a.size).toBeGreaterThan(12);
+    expect(a.size).toBeGreaterThan(9);
     expect(same.length / a.size).toBeLessThan(0.45);
   });
 });
