@@ -1335,3 +1335,26 @@ body.in-scene .gsa-hud { visibility: hidden; }
   body.touch-on:has(.panel-modal:not(.talk)) :is(.minimap-box, .vitals-hud, .goal-hud, .job-hud, .gps-hud, .crime-hud, .gsa-hud) { visibility: hidden; }
 }
 .vitals-hud { z-index: -1; } /* under any open panel, still over the city */
+/* ---------- Being arrested, and having other ideas ---------- */
+.fight-free { position: fixed; left: 50%; bottom: 122px; transform: translateX(-50%); display: none; width: min(380px, 88vw); padding: 10px 14px 12px; border-radius: 12px; background: rgba(8,12,20,.72); color: #eef2f7; text-align: center; font-size: 13px; z-index: 30; }
+.fight-free b { font-weight: 700; }
+.ff-bar { height: 10px; margin: 8px 0 10px; border-radius: 5px; background: rgba(255,255,255,.14); overflow: hidden; }
+.ff-bar i { display: block; height: 100%; width: 0; border-radius: 5px; background: #ffb347; }
+.fight-free.near .ff-bar i { background: #5ad18a; }
+.fight-free.stun { box-shadow: 0 0 0 2px #ffe27a; } .fight-free.stun b { color: #ffe27a; }
+.ff-keys { display: flex; gap: 8px; justify-content: center; }
+.ff-keys button { flex: 1; min-height: 38px; padding: 0 8px; border: 0; border-radius: 8px; background: rgba(255,255,255,.13); color: inherit; font: inherit; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+.ff-keys button:active { background: rgba(255,255,255,.3); }
+.fight-free.nokick .kick { opacity: .4; }
+.ff-keys kbd { display: inline-block; min-width: 18px; margin-right: 6px; padding: 1px 5px; border-radius: 4px; background: rgba(255,255,255,.9); color: #10151d; font: inherit; font-size: 11px; font-weight: 800; }
+.fight-free.loose { bottom: auto; top: 84px; width: 210px; padding: 7px 12px 9px; } .fight-free.loose .ff-bar { margin: 6px 0 0; }
+@media (max-width: 559px) { .touch-on .fight-free.loose { top: 204px; } }
+/* While they have hold of you it is a film, and nobody wants a map in a film */
+body.nicked .hud-top-bar, body.nicked .world-pill, body.nicked .menu-btn, body.nicked .minimap-box, body.nicked .vitals-hud, body.nicked .controls-hint, body.nicked .crime-hud, body.nicked .goal-hud, body.nicked .job-hud, body.nicked .gps-hud, body.nicked .strip, body.nicked .touch-hud, body.nicked .gsa-hud { display: none !important; }
+body.nicked::before, body.nicked::after { content: ''; position: fixed; left: 0; right: 0; height: 6vh; background: #000; z-index: 2; pointer-events: none; animation: barIn .5s ease-out; }
+body.nicked::before { top: 0; } body.nicked::after { bottom: 0; }
+@keyframes barIn { from { height: 0; } }
+body.nicked .interact-prompt { bottom: calc(6vh + 10px); top: auto; }
+body.nicked .fight-free { bottom: calc(6vh + 62px); top: auto; }
+body.nicked .subtitle { bottom: calc(6vh + 184px) !important; }
+@media (max-height: 500px) { body.nicked .fight-free { left: auto; right: 14px; transform: none; bottom: calc(6vh + 10px); width: 280px; padding: 6px 12px 8px; } .fight-free .ff-bar { margin: 5px 0 7px; } body.nicked .subtitle { bottom: auto !important; top: calc(6vh + 8px); } }

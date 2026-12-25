@@ -1,3 +1,5 @@
+import { chargeFight } from '../systems/arrest';
+import { ArrestUI } from './arrestUI';
 import { keyed, keyFor } from '../systems/keys';
 import type { UnderTab, UnderUI } from './underUI';
 import { chargeList, evidence } from '../systems/justice';
@@ -434,6 +436,7 @@ export class AppUI {
       this.fadeTitleEl.textContent = t;
       this.fadeTitleEl.style.opacity = a > 0.6 ? '1' : '0';
     };
+    this.arrest = new ArrestUI(this.root, () => this.world.scenes.bust);
     this.subtitleEl = document.createElement('div');
     this.subtitleEl.className = 'subtitle';
     this.hudWrapper.appendChild(this.subtitleEl);
@@ -444,6 +447,7 @@ export class AppUI {
     this.root.appendChild(this.toastStack);
   }
 
+  private arrest!: ArrestUI;
   private triggerWorldInteract(at?: WorldPrompt): void {
     if (this.world.scenes.busy && !this.activePanel) return this.world.scenes.skip();
     if (this.world.isBusy() || this.activePanel) return;
@@ -517,6 +521,8 @@ export class AppUI {
     const lift = this.activePanel || this.photoMode || this.world.isBusy() || this.world.isDrivingCar() ? null : this.world.loose.prompt(), touch = document.body.classList.contains('touch-on');
     const said = lift ? `${touch ? '' : `<b>${keyFor('pickup')}</b>`}${lift}${this.world.loose.held && !touch ? ` <b>${keyFor('punch')}</b>Throw it` : ''}` : '';
     if (said !== this.liftSaid) { this.liftSaid = said; this.liftEl.innerHTML = said; this.liftEl.style.display = said ? 'block' : 'none'; }
+
+    this.arrest.update(this.activePanel || this.photoMode ? null : this.world.scenes?.bust.hud() ?? null, touch);
 
     // 2. Live City Minimap & Speedometer
     const ms = this.world.getMinimapState();
@@ -1801,7 +1807,8 @@ export class AppUI {
         const res = this.store.policeComply();
         this.closeDialogue();
         if (res.arrested) {
-          this.world.cuff(() => this.world.onCharged('drink driving', 0));
+          const c = this.store.crime.case;
+          this.world.cuff((f) => { chargeFight(c, f); this.world.onCharged('drink driving', 0); }, 1, (e) => chargeFight(c, e));
         }
         return;
       }

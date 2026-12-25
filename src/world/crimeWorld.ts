@@ -4,9 +4,10 @@ import * as THREE from 'three';
 import { WORLD_FX } from './cinematic';
 import { playSfx, startSiren, stopSiren } from '../systems/audio';
 import {
-  CONTRACTS, CRIMES, RESPONSE, WantedLevel, Trail, MAX_HEAT, kerb, nearestRoad, pickCell, roadRoute, roadSpotsAround,
+  CONTRACTS, CRIMES, RESPONSE, WantedLevel, Trail, MAX_HEAT, STEPS, kerb, nearestRoad, pickCell, roadRoute, roadSpotsAround,
   type ContractId, type CrimeKind, type Pt,
 } from '../systems/crime';
+import type { Grabbed } from './arrest';
 import { ShotFx, aimPose, buildGun, gunArm, letGo } from './gunplay';
 import { falloff } from '../systems/inventory';
 import type { CarRig } from './carFx';
@@ -472,6 +473,7 @@ export class CrimeWorld {
   }
 
   clearHeat(): void {
+    this.slips = 0;
     this.wanted.clear();
     this.trail.clear();
     this.reports = [];
@@ -1368,10 +1370,31 @@ export class CrimeWorld {
   calm = false;
   /** Giving yourself up to whoever is close enough to accept. */
   giveUp(): boolean { const p = this.host.player(); if (!this.wanted.stars || !this.officers(p.x, p.z, 18)) return false; this.bust(); return true; }
+  /** Who has just got hold of you, for whoever shows it happening. */
+  grabbed: Grabbed | null = null;
+  /** Times you have got out from under them since this started. */
+  private slips = 0;
   bust(): void {
-    const s = Math.max(1, this.wanted.stars);
+    const s = Math.max(1, this.wanted.stars), p = this.host.player(), far = (q: Pt): number => Math.hypot(q.x - p.x, q.z - p.z), slips = this.slips;
+    const cops = this.fighters.filter((f) => f.role === 'cop' && f.mood !== 'down' && far(f) < 9).sort((a, b) => far(a) - far(b)).slice(0, 2).map((f) => ({ x: f.x, z: f.z }));
+    const car = this.cars.filter((c) => far(c) < 15 && Math.abs(c.speed) < 4).sort((a, b) => far(a) - far(b))[0];
+    this.grabbed = { cops, car: car ? { x: car.x, z: car.z, yaw: car.yaw } : null, calm: this.calm, down: false, stars: s, slips };
     this.reset('You were arrested');
     this.onBusted(s);
+    this.grabbed = null;
+  }
+  /** Out from under them and running. One is on the floor, one is off balance, and everybody else has just been told. */
+  breakLoose(stars: number, cops: { x: number; z: number; yaw: number }[], car: { x: number; z: number; yaw: number } | null): void {
+    const p = this.host.player(), n = Math.min(5, stars + 1);
+    this.slips++;
+    this.wanted.stars = Math.max(this.wanted.stars, n); this.wanted.heat = Math.max(this.wanted.heat, Math.min(MAX_HEAT, STEPS[n - 1] + 6)); this.wanted.evade = this.wanted.unseen = 0;
+    this.last = { x: p.x, z: p.z }; this.tracked = 9; this.trail.describe();
+    if (car) { const c = this.addCar(car, car.yaw); c.speed = 0; c.out = true; }
+    cops.forEach((q, i) => {
+      const f = this.spawn('cop', q.x, q.z, 'fight', 42);
+      f.yaw = q.yaw;
+      if (i) f.stagger = 2.4; else { const yaw = Math.atan2(q.x - p.x, q.z - p.z); this.sink(f, { by: 'blow', yaw, force: 1.2, dead: false, facing: q.yaw }, 'shove'); f.soon = 'fight'; }
+    });
   }
 
   // ---------- Police cars ----------

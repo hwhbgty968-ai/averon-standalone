@@ -1,3 +1,4 @@
+import { chargeFight } from '../systems/arrest';
 import { playSfx } from '../systems/audio';
 import type { GameStore } from '../systems/gameStore';
 import type { Being } from '../systems/people';
@@ -26,7 +27,7 @@ export class StopUI {
     const run = { label: 'Drive off.', danger: true, pick: () => end('fled') };
     if (drunk) {
       this.show({ speaker: who, text: '"Before anything else." They lean in, and lean out again. "How many have you had? Do not say two. Everybody says two."', choices: [
-        { label: 'More than two.', pick: () => { const r = st.policeComply(); this.show(null); this.world.beat!.settle(r.arrested ? 'arrest' : 'done'); if (r.arrested) this.world.cuff(() => this.world.onCharged('drink driving', 0)); } }, run] });
+        { label: 'More than two.', pick: () => { const r = st.policeComply(); this.show(null); this.world.beat!.settle(r.arrested ? 'arrest' : 'done'); if (r.arrested) this.world.cuff((f) => { chargeFight(st.crime.case, f); this.world.onCharged('drink driving', 0); }, 1, (e) => chargeFight(st.crime.case, e)); } }, run] });
       return;
     }
     const plead = (p: Plea): void => {

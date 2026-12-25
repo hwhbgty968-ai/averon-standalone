@@ -38,10 +38,10 @@ export function carve(g: THREE.BufferGeometry, planes: Plane[], skip: (i: number
   return { inside: make(outs[0]), rest: make(outs[1]) };
 }
 
-export type DoorKind = 'sedan' | 'suv' | 'sport';
+export type DoorKind = 'sedan' | 'suv' | 'sport' | 'rear';
 /** Where the front door is on each car: hinge edge, back edge, the line of the window sill, and the top of the frame. */
 const DOOR: Record<DoorKind, { f: number; b: number; belt: number; top: number }> = {
-  sedan: { f: 0.94, b: -0.28, belt: 0.985, top: 1.4 }, suv: { f: 0.98, b: -0.28, belt: 1.12, top: 1.7 }, sport: { f: 0.86, b: -0.62, belt: 0.85, top: 1.16 },
+  sedan: { f: 0.94, b: -0.28, belt: 0.985, top: 1.4 }, rear: { f: -0.28, b: -1.06, belt: 0.985, top: 1.4 }, suv: { f: 0.98, b: -0.28, belt: 1.12, top: 1.7 }, sport: { f: 0.86, b: -0.62, belt: 0.85, top: 1.16 },
 };
 const WIDE = 1.12; // how far a car door opens, in radians
 
@@ -111,7 +111,7 @@ export interface BoardOpts {
 }
 type Stage = 'walk' | 'slide' | 'smash' | 'open' | 'in' | 'shut' | 'push' | 'out' | 'stand';
 const SECS: Record<Stage, [calm: number, rush: number]> = { walk: [0, 0], slide: [0.62, 0.5], smash: [0.62, 0.42], open: [0.46, 0.26], in: [0.78, 0.44], shut: [0.34, 0.18], push: [0.34, 0.18], out: [0.72, 0.4], stand: [0, 0] };
-const SEAT: Record<DoorKind, { y: number; z: number }> = { sedan: { y: 0.61, z: 0.02 }, suv: { y: 0.68, z: 0.02 }, sport: { y: 0.46, z: -0.22 } };
+const SEAT: Record<DoorKind, { y: number; z: number }> = { sedan: { y: 0.61, z: 0.02 }, rear: { y: 0.61, z: -0.8 }, suv: { y: 0.68, z: 0.02 }, sport: { y: 0.46, z: -0.22 } };
 const HIP = 0.93, SCALE = 1.14;
 
 /** Sitting down, by how far down you are. */
