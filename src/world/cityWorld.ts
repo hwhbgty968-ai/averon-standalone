@@ -1,3 +1,4 @@
+import { FOOT, Zoom, nextView, shoulder, viewFrom, viewName, type Place, type ViewPrefs } from '../systems/view';
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Picture } from './picture';
@@ -315,7 +316,12 @@ export class CityWorld {
   private swimming = false;
   private grounded = true;
   private camPitch = 0.14;
-  private camDist = 7.4;
+  /** How the player likes to see things. The pause screen changes it; the wheel, a pinch and V do too. */
+  public view: ViewPrefs = viewFrom(null);
+  public onView?: () => void;
+  private zoom = new Zoom();
+  /** Canopies and awnings: you can walk under them, but a camera inside one sees nothing else. */
+  private overhangs: THREE.Box3[] = [];
   private isDragging = false;
   private dragPx = 0;
   private clickBtn = 0;
@@ -329,7 +335,6 @@ export class CityWorld {
   public elevation!: ElevationSystem;
   public races!: RacesAndModsWorld;
   public vice!: ViceAtmosphere;
-  private camMode: 'Chase' | 'Close' | 'Hood' | 'First-Person' = 'Chase';
   private carSpeedMult = 1;
   private carGripMult = 1;
 
@@ -510,24 +515,54 @@ export class CityWorld {
 
   public addLookDelta(dx: number, dy: number): void {
     if (this.activeShotIdx >= 0) return;
+    this.lookBy(dx * this.lookSpeed, dy * this.lookSpeed);
+  }
+
+  /** Round and up and down, on foot or at the wheel. */
+  private lookBy(dx: number, dy: number): void {
+    if (this.view.flip) dy = -dy;
     if (this.isDriving) {
-      this.lookRound = THREE.MathUtils.clamp(this.lookRound - dx * 0.0055 * this.lookSpeed, -2.2, 2.2);
+      this.lookRound = THREE.MathUtils.euclideanModulo(this.lookRound - dx * 0.0055 + Math.PI, Math.PI * 2) - Math.PI;
       this.lookIdle = 0;
-    } else {
-      this.camYaw -= dx * 0.0055 * this.lookSpeed;
-      this.camPitch = Math.max(-0.35, Math.min(1.15, this.camPitch + dy * 0.0045 * this.lookSpeed));
+      if (this.driveBy) this.drivePitch = THREE.MathUtils.clamp(this.drivePitch - dy * 0.0032, -0.3, 0.3);
+      else this.lookTilt = THREE.MathUtils.clamp(this.lookTilt + dy * 0.0036, -0.3, 1);
+      return;
     }
+    this.camYaw -= dx * 0.0055;
+    const eyes = this.throughEyes, lo = eyes ? -1.3 : -0.5, hi = eyes ? 1.3 : 1.15;
+    this.camPitch = Math.max(lo, Math.min(hi, this.camPitch + dy * 0.0045));
   }
 
-  public cycleCameraMode(): 'Chase' | 'Close' | 'Hood' | 'First-Person' {
-    const order: ('Chase' | 'Close' | 'Hood' | 'First-Person')[] = ['Chase', 'Close', 'Hood', 'First-Person'];
-    const idx = (order.indexOf(this.camMode) + 1) % order.length;
-    this.camMode = order[idx];
-    return this.camMode;
+  /** What the camera is following just now. */
+  private get place(): Place { return this.port.mode !== 'ashore' || this.air.flying ? 'craft' : this.isDriving ? 'car' : 'foot'; }
+  private get throughEyes(): boolean { return this.view.eyes && this.place === 'foot' && !this.guns.gun && !this.stage && !this.scenes.busy; }
+
+  public nextView(): string {
+    const name = nextView(this.view, this.place);
+    this.camPitch = Math.max(-0.5, Math.min(1.15, this.camPitch));
+    this.onView?.();
+    return name;
+  }
+  public viewName(): string { return viewName(this.view, this.place); }
+
+  /** Closer (minus) or further (plus). */
+  public zoomBy(amount: number): void {
+    if (this.activeShotIdx >= 0 || this.intro) return;
+    const eyes = this.view.eyes;
+    this.zoom.by(this.view, this.place, amount);
+    if (eyes !== this.view.eyes) this.camPitch = Math.max(-0.5, Math.min(1.15, this.camPitch));
+    this.onView?.();
   }
 
-  public getCameraMode(): 'Chase' | 'Close' | 'Hood' | 'First-Person' {
-    return this.camMode;
+  /** Time is stopped, but the camera is being set up: show what it would look like. */
+  public tryView(): void {
+    if (this.activeShotIdx < 0 && !this.intro && !this.cine && !this.stage && !this.jailCam && !this.sprawl && !this.boarding.on) {
+      if (this.port.mode !== 'ashore') this.boatFrame(0);
+      else if (this.air.flying) this.flightFrame(0);
+      else if (this.isDriving) this.driveCam(Math.abs(this.heroCarSpeed));
+      else this.footCam();
+    }
+    this.renderStill();
   }
 
   public applyCarMods(garage: GarageState): void {
@@ -695,6 +730,8 @@ export class CityWorld {
     if (this.usesPicture) { this.picture!.room = !!this.interiorId; this.picture!.render(); }
     else this.renderer.render(this.scene, this.camera);
   }
+
+  private overhang(x: number, y: number, z: number, w: number, h: number, d: number): void { this.overhangs.push(new THREE.Box3(new THREE.Vector3(x - w / 2, y - h / 2, z - d / 2), new THREE.Vector3(x + w / 2, y + h / 2, z + d / 2))); }
 
   private addSolidBox(mesh: THREE.Object3D): void {
     mesh.updateMatrixWorld(true);
@@ -973,6 +1010,7 @@ export class CityWorld {
       awn.position.set(38.7, 5.8, sz);
       awn.rotation.z = 0.25;
       this.scene.add(awn);
+      this.overhang(38.7, 5.8, sz, 2.6, 0.9, 8.2);
     }
 
     ['#a855f7', '#38bdf8', '#f472b6'].forEach((col, i) => {
@@ -1084,6 +1122,7 @@ export class CityWorld {
         const ledge = new THREE.Mesh(new THREE.BoxGeometry(sp.w + over, h, sp.d + over), podiumMat);
         ledge.position.set(sp.x, y, sp.z);
         this.scene.add(ledge);
+        if (y < 10) this.overhang(sp.x, y, sp.z, sp.w + over, h, sp.d + over);
       }
       this.scene.add(pod);
       this.addSolidBox(pod);
@@ -1840,6 +1879,7 @@ export class CityWorld {
       awn.position.set(cx, 5.15, 28.75);
       awn.rotation.x = -0.18;
       this.scene.add(awn);
+      this.overhang(cx, 5.1, 28.75, w - 0.1, 0.7, 2.4);
       const awnLip = new THREE.Mesh(new THREE.BoxGeometry(w - 0.1, 0.24, 0.08), trimMat);
       awnLip.position.set(cx, 4.82, 27.62);
       this.scene.add(awnLip);
@@ -4117,15 +4157,15 @@ export class CityWorld {
       const to = v.yaw + Math.PI + (this.port.mode === 'ferry' ? -0.5 : 0), d = Math.atan2(Math.sin(to - this.camYaw), Math.cos(to - this.camYaw));
       this.camYaw += d * Math.min(1, dt * 1.3);
     }
-    const fov = 58 + Math.min(14, Math.abs(v.v) * 0.5);
+    const fov = 58 + this.view.wide + Math.min(14, Math.abs(v.v) * 0.5);
     this.camera.fov += (fov - this.camera.fov) * this.ease(0.08);
     this.camera.updateProjectionMatrix();
-    const dist = this.port.fishing ? Math.min(8, this.port.camDist) : this.port.camDist * Math.max(0.6, Math.min(1.8, this.camDist / 6.5));
+    const dist = this.port.fishing ? Math.min(8, this.port.camDist) : this.port.camDist * Math.max(0.6, Math.min(1.9, this.view.car * 1.14));
     const t = new THREE.Vector3(v.x, this.port.stand.y + 1.3, v.z).lerp(new THREE.Vector3(this.port.stand.x, this.port.stand.y + 1.3, this.port.stand.z), 0.5);
     const pitch = Math.max(0.03, this.camPitch);
     const to = new THREE.Vector3(t.x + Math.sin(this.camYaw) * Math.cos(pitch) * dist, t.y + Math.sin(pitch) * dist, t.z + Math.cos(this.camYaw) * Math.cos(pitch) * dist);
     to.lerpVectors(t, to, Math.max(0.35, this.clearView(t, to.x, to.y, to.z)));
-    to.y = Math.max(0.9, to.y);
+    to.y = Math.max(0.9, to.y + this.view.height * 1.5);
     this.camera.position.lerp(to, this.snapCam ? 1 : this.ease(0.3));
     this.snapCam = false;
     this.camera.lookAt(t);
@@ -4175,12 +4215,12 @@ export class CityWorld {
       this.camYaw += d * Math.min(1, dt * (f.ground ? 2 : 2.8));
       this.camPitch += (0.17 - f.pitch * 0.45 - this.camPitch) * Math.min(1, dt * 1.6);
     }
-    this.camera.fov += (58 + Math.min(16, f.v * 0.14) - this.camera.fov) * this.ease(0.08);
+    this.camera.fov += (58 + this.view.wide + Math.min(16, f.v * 0.14) - this.camera.fov) * this.ease(0.08);
     this.camera.updateProjectionMatrix();
-    const dist = (p.length * 1.25 + 4) * Math.max(0.6, Math.min(2.2, this.camDist / 6.5)), pitch = Math.max(-0.5, Math.min(1.3, this.camPitch));
+    const dist = (p.length * 1.25 + 4) * Math.max(0.6, Math.min(2.4, this.view.car * 1.14)), pitch = Math.max(-0.5, Math.min(1.3, this.camPitch));
     const t = new THREE.Vector3(f.x, f.y + p.length * 0.16, f.z);
     const to = new THREE.Vector3(t.x + Math.sin(this.camYaw) * Math.cos(pitch) * dist, t.y + Math.sin(pitch) * dist, t.z + Math.cos(this.camYaw) * Math.cos(pitch) * dist);
-    to.y = Math.max(to.y, (this.solids.floorAt(to.x, to.z, to.y) ?? 0) + 0.8);
+    to.y = Math.max(to.y + this.view.height * 1.5, (this.solids.floorAt(to.x, to.z, to.y) ?? 0) + 0.8);
     this.camera.position.copy(to);
     this.snapCam = false;
     this.camera.lookAt(t);
@@ -4237,11 +4277,11 @@ export class CityWorld {
   }
 
   /** How far along the line from the subject to the wanted camera spot we can go before a wall gets in the way (0..1). */
-  private clearView(t: THREE.Vector3, cx: number, cy: number, cz: number, pad = 0.35, floor = 0.16): number {
+  private clearView(t: THREE.Vector3, cx: number, cy: number, cz: number, pad = 0.35, floor = 0.16, lens = false): number {
     const dx = cx - t.x, dy = cy - t.y, dz = cz - t.z;
     let best = 1;
-    for (const c of this.colliders) {
-      if (c.max.y - c.min.y < 1.6) continue;
+    for (const list of lens ? [this.colliders, this.overhangs] : [this.colliders]) for (const c of list) {
+      if (list === this.colliders && c.max.y - c.min.y < 1.6) continue;
       let lo = 0, hi = best;
       const slab = (o: number, d: number, a: number, b: number): boolean => {
         if (Math.abs(d) < 1e-6) return o > a && o < b;
@@ -4255,6 +4295,48 @@ export class CityWorld {
     return Math.max(floor, best);
   }
 
+  /** At the wheel: behind, on the bonnet, or from the driver's seat. */
+  private driveCam(pace: number): void {
+    const H = HANDLING[this.cur.ride.kind], V = this.view, out = V.seat !== 'behind', viewYaw = this.chaseYaw + this.lookRound, tilt = this.driveBy ? 0 : this.lookTilt;
+    this.widen((out ? 66 : 52) + V.wide + Math.min(19, pace * 0.46), 0.08);
+    if (this.roadsideCam()) { this.snapCam = false; return; }
+    if (out) {
+      const tall = H.up - HANDLING.sedan.up, big = tall > 0.6; // a bus or a van has no bonnet: look out from just ahead of the glass
+      const fwd = big ? H.half + 1.4 : V.seat === 'bonnet' ? 0.95 + tall * 1.1 : 0.15 + tall;
+      const up = (V.seat === 'bonnet' ? 1.38 : 1.32) + Math.max(0, tall) * 0.42;
+      const fwx = Math.sin(this.heroCarYaw), fwz = Math.cos(this.heroCarYaw), to = this.heroCarYaw + this.lookRound, p = 0.006 + tilt * 0.7;
+      const e = this.camera.position.set(this.heroCarPos.x + fwx * fwd, this.heroCarPos.y + up, this.heroCarPos.z + fwz * fwd);
+      this.camera.lookAt(e.x + Math.sin(to) * Math.cos(p) * 24, e.y - Math.sin(p) * 24, e.z + Math.cos(to) * Math.cos(p) * 24);
+      return;
+    }
+    const back = H.back * V.car + Math.min(1.5, pace * 0.04) + this.sway * 0.42; // the view is left behind a little, and catches up
+    const up = H.up * (1 + (V.car - 1) * (V.car < 1 ? 0.54 : 0.5)) + V.height * 1.3 + Math.sin(tilt) * back, flat = back * Math.cos(tilt);
+    const to = new THREE.Vector3(this.heroCarPos.x - Math.sin(viewYaw) * flat, this.heroCarPos.y + Math.max(0.7, up), this.heroCarPos.z - Math.cos(viewYaw) * flat);
+    const o = new THREE.Vector3(this.heroCarPos.x, this.heroCarPos.y + 1.6, this.heroCarPos.z);
+    to.lerpVectors(o, to, Math.max(Math.min(0.4, 2.5 / back), this.clearView(o, to.x, to.y, to.z, 0.35, 0.05, true)));
+    this.camera.position.lerp(to, this.ease(0.3));
+    if (this.driveBy) { // looking along the gun, not at the boot
+      const e = this.camera.position, p = this.drivePitch - 0.035;
+      this.camera.lookAt(e.x + Math.sin(viewYaw) * Math.cos(p) * 20, e.y + Math.sin(p) * 20, e.z + Math.cos(viewYaw) * Math.cos(p) * 20);
+    } else { this.drivePitch = 0; this.camera.lookAt(this.heroCarPos.x + Math.sin(viewYaw) * 1.6, this.heroCarPos.y + H.lift + Math.max(0, -tilt) * back, this.heroCarPos.z + Math.cos(viewYaw) * 1.6); }
+  }
+
+  /** On foot: over your shoulder, or out of your own eyes. */
+  private footCam(): void {
+    const aim = this.guns.aiming && !!this.guns.gun;
+    if (!this.stage) this.widen(aim ? (this.guns.long ? 32 : 37) : (this.interiorId ? 58 : this.throughEyes ? 62 : 50) + this.view.wide, 0.18);
+    if (!this.throughEyes) { this.thirdPersonCam(0.18); this.playerGroup.visible = !this.hideMe && !this.tooNear; return; }
+    this.playerGroup.visible = false;
+    const e = this.camera.position.set(this.playerPos.x, this.playerPos.y + (this.heist.crouch ? 1.15 : 1.62), this.playerPos.z), p = this.camPitch;
+    this.camera.lookAt(e.x - Math.sin(this.camYaw) * Math.cos(p) * 16, e.y - Math.sin(p) * 16, e.z - Math.cos(this.camYaw) * Math.cos(p) * 16);
+  }
+
+  private widen(to: number, k: number): void {
+    if (Math.abs(this.camera.fov - to) < 0.02) return;
+    this.camera.fov += (to - this.camera.fov) * this.ease(k);
+    this.camera.updateProjectionMatrix();
+  }
+
   /** At the side of the road: from in front of the wing, with whoever is at the window in it. */
   private roadsideCam(): boolean {
     const cop = this.isDriving ? this.beat?.window() : null;
@@ -4266,16 +4348,26 @@ export class CityWorld {
     this.camera.lookAt((cop.x + p.x) / 2, p.y + 0.55, (cop.z + p.z) / 2);
     return true;
   }
+  /** Backed into a corner, the camera ends up inside your own head: leave the head out. */
+  private tooNear = false;
   private thirdPersonCam(lerpF: number): void {
     const inD = this.interiorId ? this.interiors.get(this.interiorId) : null;
-    let dist = inD ? Math.min(this.camDist, inD.hard && !this.jailed ? 7 : 5.2) : this.camDist;
+    const want = this.view.eyes ? FOOT[0][1] : this.view.foot; // your own eyes will not do for this one: stay close
+    let dist = inD ? Math.min(want, inD.hard && !this.jailed ? 7 : 5.2) : want;
     if (!this.sprawl) this.sunk *= 1 - this.ease(0.1);
     if (this.stage) return this.stageCam();
     if (this.jailCam) { this.camera.position.lerp(this.jailCam.at, this.snapCam ? 1 : this.ease(0.02)); this.camera.lookAt(this.jailCam.look); this.snapCam = false; return; }
     const job = inD?.kind === 'heist', gun = (!inD || job) && !!this.guns.gun;
-    if (gun) dist = this.guns.aiming ? 1.9 : Math.min(this.camDist, 3.5);
-    const side = gun ? (this.guns.aiming ? 0.55 : 0.62) : 0;
-    const target = new THREE.Vector3(this.playerPos.x + Math.cos(this.camYaw) * side, this.playerPos.y + (gun ? 1.58 : 1.5) - this.sunk - this.dip * 0.1 + this.sigh, this.playerPos.z - Math.sin(this.camYaw) * side);
+    if (gun) dist = this.guns.aiming ? 1.9 : Math.min(want, 3.5);
+    const lift = gun ? 1.58 : 1.5 + this.view.height;
+    if (!gun && this.camPitch < 0) dist = Math.min(dist, Math.max(1.3, (lift - 0.45) / Math.sin(-this.camPitch))); // looking up: come in close, not down through the pavement
+    const target = new THREE.Vector3(this.playerPos.x, this.playerPos.y + lift - this.sunk - this.dip * 0.1 + this.sigh, this.playerPos.z);
+    let side = gun ? (this.guns.aiming ? 0.55 : 0.62) * (this.view.side < 0 ? -1 : 1) : this.jailed || this.port.fishing ? 0 : shoulder(this.view, dist);
+    if (side) {
+      const ox = Math.cos(this.camYaw) * side, oz = -Math.sin(this.camYaw) * side;
+      if (!gun) side = this.clearView(target, target.x + ox * 1.4, target.y, target.z + oz * 1.4, 0.2, 0); else side = 1;
+      target.x += ox * side; target.z += oz * side;
+    }
     if (gun) lerpF = 0.55;
     let cx = target.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * dist;
     let cy = target.y + Math.sin(this.camPitch) * dist;
@@ -4289,7 +4381,7 @@ export class CityWorld {
       cy = Math.min(4.4, cy);
       if (inD.hard) { const f = this.clearView(target, cx, cy, cz, 0.12); cx = target.x + (cx - target.x) * f; cy = target.y + (cy - target.y) * f; cz = target.z + (cz - target.z) * f; }
     } else {
-      const f = this.clearView(target, cx, cy, cz);
+      const f = this.clearView(target, cx, cy, cz, 0.35, Math.min(0.16, 0.4 / dist), true); // at least so many centimetres, not so much of the way: from far off that was well inside the wall
       cx = target.x + (cx - target.x) * f;
       cy = target.y + (cy - target.y) * f;
       cz = target.z + (cz - target.z) * f;
@@ -4299,6 +4391,7 @@ export class CityWorld {
     this.snapCam = false;
     this.camera.position.lerp(new THREE.Vector3(cx, Math.max(inD ? 1.2 : 0.55, cy), cz), lerpF >= 1 ? 1 : this.ease(lerpF));
     this.camera.lookAt(target);
+    this.tooNear = Math.hypot(this.camera.position.x - this.playerPos.x, this.camera.position.y - this.playerPos.y - 1.45, this.camera.position.z - this.playerPos.z) < 0.72;
     if (this.shake > 0.001) {
       this.camera.rotateX((Math.random() - 0.5) * this.shake * 0.12);
       this.camera.rotateY((Math.random() - 0.5) * this.shake * 0.12);
@@ -5648,17 +5741,16 @@ export class CityWorld {
       this.lastMouseX = e.clientX;
       this.lastMouseY = e.clientY;
       this.dragPx += Math.abs(dx) + Math.abs(dy);
-      if (this.isDriving) { this.lookRound = THREE.MathUtils.euclideanModulo(this.lookRound - dx * 0.0055 + Math.PI, Math.PI * 2) - Math.PI; this.lookIdle = 0; if (this.driveBy) this.drivePitch = THREE.MathUtils.clamp(this.drivePitch - dy * 0.0032, -0.3, 0.3); return; }
-      this.camYaw -= dx * 0.0055;
-      this.camPitch = Math.max(this.guns.gun ? -0.5 : -0.12, Math.min(1.15, this.camPitch + dy * 0.0045));
+      this.lookBy(dx, dy);
     });
-    el.addEventListener(
-      'wheel',
-      (e) => {
-        this.camDist = Math.max(3.2, Math.min(34, this.camDist + e.deltaY * 0.015));
-      },
-      { passive: true }
-    );
+    el.addEventListener('wheel', (e) => { // two fingers pinched on a trackpad arrive here as well, with ctrlKey, and would zoom the page
+      e.preventDefault();
+      this.zoomBy(e.deltaY * (e.deltaMode === 1 ? 16 : 1) * (e.ctrlKey ? 0.008 : 0.0013));
+    }, { passive: false });
+    window.addEventListener('keydown', (e) => {
+      if ((e.code !== 'Equal' && e.code !== 'Minus') || e.ctrlKey || e.metaKey || this.frozen || document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) return;
+      this.zoomBy(e.code === 'Equal' ? -0.1 : 0.1);
+    });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
 
     window.addEventListener('resize', () => {
@@ -5953,7 +6045,7 @@ export class CityWorld {
   private sitDown(): void {
     this.isDriving = true;
     this.chaseYaw = this.heroCarYaw;
-    this.lookRound = this.steerNow = this.skid = this.belted = this.carTilt = 0;
+    this.lookRound = this.lookTilt = this.steerNow = this.skid = this.belted = this.carTilt = 0;
     this.kerbY = this.heroCarPos.y;
     this.playerGroup.visible = false;
     this.camYaw = this.heroCarYaw + Math.PI;
@@ -6114,6 +6206,8 @@ export class CityWorld {
   private steerNow = 0;
   private chaseYaw = 0;
   private lookRound = 0;
+  /** Over the roof (plus) or up from the road (minus), at the wheel. */
+  private lookTilt = 0;
   private lookIdle = 9;
   private kerbY = 0;
   private sparkWait = 0;
@@ -6506,57 +6600,18 @@ export class CityWorld {
           }
         }
 
-        // Chase / Close / Hood / First-Person driving cameras (V to cycle)
-        const targetFov = (this.camMode === 'Hood' || this.camMode === 'First-Person' ? 66 : 52) + Math.min(19, pace * 0.46);
-        this.camera.fov += (targetFov - this.camera.fov) * this.ease(0.08);
-        this.camera.updateProjectionMatrix();
         this.lookIdle += clampedDt;
-        if (this.lookIdle > 1.6 && !this.isDragging && pace > 2 && !this.driveBy) this.lookRound *= 1 - this.ease(0.05);
+        if (this.lookIdle > 1.6 && !this.isDragging && pace > 2 && !this.driveBy) { this.lookRound *= 1 - this.ease(0.05); this.lookTilt *= 1 - this.ease(0.05); }
         const drift = Math.atan2(this.carSlip, Math.max(8, pace)) * 0.7;
         this.chaseYaw += Math.atan2(Math.sin(this.heroCarYaw + drift - this.chaseYaw), Math.cos(this.heroCarYaw + drift - this.chaseYaw)) * this.ease(0.105);
         this.camYaw = this.heroCarYaw + Math.PI + this.lookRound;
-        const viewYaw = this.chaseYaw + this.lookRound;
-        if (this.roadsideCam()) this.snapCam = false;
-        else if (this.camMode === 'Hood' || this.camMode === 'First-Person') {
-          const tall = H.up - HANDLING.sedan.up, big = tall > 0.6; // a bus or a van has no bonnet: look out from just ahead of the glass
-          const fwd = big ? H.half + 1.4 : this.camMode === 'Hood' ? 0.95 + tall * 1.1 : 0.15 + tall;
-          const up = (this.camMode === 'Hood' ? 1.38 : 1.32) + Math.max(0, tall) * 0.42;
-          const fwx = Math.sin(this.heroCarYaw), fwz = Math.cos(this.heroCarYaw);
-          this.camera.position.set(this.heroCarPos.x + fwx * fwd, this.heroCarPos.y + up, this.heroCarPos.z + fwz * fwd);
-          this.camera.lookAt(
-            this.heroCarPos.x + Math.sin(this.heroCarYaw + this.lookRound) * 24,
-            this.heroCarPos.y + up - 0.15,
-            this.heroCarPos.z + Math.cos(this.heroCarYaw + this.lookRound) * 24
-          );
-        } else {
-          const baseDist = H.back * (this.camMode === 'Close' ? 0.74 : 1);
-          this.sway += (THREE.MathUtils.clamp(this.gAhead, -1.6, 1.4) - this.sway) * this.ease(0.06);
-          const backDist = baseDist + Math.min(1.5, pace * 0.04) + this.sway * 0.42; // the view is left behind a little, and catches up
-          const camH = H.up * (this.camMode === 'Close' ? 0.86 : 1);
-          const targetCam = new THREE.Vector3(this.heroCarPos.x - Math.sin(viewYaw) * backDist, this.heroCarPos.y + camH, this.heroCarPos.z - Math.cos(viewYaw) * backDist);
-          {
-            const o = new THREE.Vector3(this.heroCarPos.x, this.heroCarPos.y + 1.6, this.heroCarPos.z);
-            const f = this.clearView(o, targetCam.x, targetCam.y, targetCam.z);
-            targetCam.lerpVectors(o, targetCam, Math.max(0.4, f));
-          }
-          this.camera.position.lerp(targetCam, this.ease(0.3));
-          if (this.driveBy) { // looking along the gun, not at the boot
-            const e = this.camera.position, p = this.drivePitch - 0.035;
-            this.camera.lookAt(e.x + Math.sin(viewYaw) * Math.cos(p) * 20, e.y + Math.sin(p) * 20, e.z + Math.cos(viewYaw) * Math.cos(p) * 20);
-          } else { this.drivePitch = 0; this.camera.lookAt(this.heroCarPos.x + Math.sin(viewYaw) * 1.6, this.heroCarPos.y + H.lift, this.heroCarPos.z + Math.cos(viewYaw) * 1.6); }
-        }
+        this.sway += (THREE.MathUtils.clamp(this.gAhead, -1.6, 1.4) - this.sway) * this.ease(0.06);
+        this.driveCam(pace);
         this.camera.rotateZ(-steer * Math.min(0.02, pace * 0.0007));
         const buzz = Math.max(0, pace - 26) * 0.00012 + this.shake * 0.05;
         if (buzz > 0) { this.camera.rotateX((Math.random() - 0.5) * buzz); this.camera.rotateY((Math.random() - 0.5) * buzz); }
         this.shake *= 1 - this.ease(0.12);
       } else {
-        // Restore normal walking FOV
-        const fovTo = this.guns.aiming && this.guns.gun ? (this.guns.long ? 32 : 37) : this.interiorId ? 58 : 50;
-        if (!this.stage && Math.abs(this.camera.fov - fovTo) > 0.1) {
-          this.camera.fov += (fovTo - this.camera.fov) * this.ease(0.18);
-          this.camera.updateProjectionMatrix();
-        }
-
         let moveF = 0;
         let moveR = 0;
         if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveF += 1;
@@ -6695,19 +6750,7 @@ export class CityWorld {
         if (this.tumble > 0) this.rolling(clampedDt);
         if (!this.interiorId && !this.swimming && !this.scenes.busy && this.port.mode === 'ashore') this.mindTheTraffic(clampedDt);
         if (this.scenes.busy) this.scenes.pose(clampedDt);
-        if (this.camMode === 'First-Person' && !this.guns.gun && !this.stage && !this.scenes.busy) {
-          this.playerGroup.visible = false;
-          const eyeY = this.playerPos.y + (this.heist.crouch ? 1.15 : 1.62);
-          this.camera.position.set(this.playerPos.x, eyeY, this.playerPos.z);
-          this.camera.lookAt(
-            this.playerPos.x - Math.sin(this.camYaw) * Math.cos(this.camPitch) * 16,
-            eyeY - Math.sin(this.camPitch) * 16,
-            this.playerPos.z - Math.cos(this.camYaw) * Math.cos(this.camPitch) * 16
-          );
-        } else {
-          this.playerGroup.visible = !this.hideMe;
-          this.thirdPersonCam(0.18);
-        }
+        this.footCam();
       }
     } else {
       const shot = REFERENCE_SHOTS[this.activeShotIdx];

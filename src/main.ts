@@ -281,10 +281,8 @@ const touchPad = new TouchGamepadController(uiRoot, {
   onInteract: () => ui.triggerInteract(),
   onHandle: () => world.handle(),
   onMenu: () => ui.openQuickMenu(),
-  onCamera: () => {
-    const m = world.cycleCameraMode();
-    store.toast('Camera View', `Switched to ${m} camera.`, 'info');
-  },
+  onCamera: () => ui.changeView(),
+  onZoom: (by) => world.zoomBy(by),
   onRadio: () => { radio.nextStation(getRadioSnapshot()); },
   isDriving: () => world.isDrivingCar(),
   onJob: () => world.heist.mode === 'job',
@@ -344,7 +342,7 @@ function animate(now: number): void {
   const dt = Math.max(0, Math.min(0.05, (now - lastTime) / 1000)); // a slow start can put the first frame before "now"
   lastTime = now;
   shell.tick(dt);
-  if (shell.paused) return world.renderStill();
+  if (shell.paused) return shell.framing ? world.tryView() : world.renderStill();
   if (!shell.started) return world.update(dt, 17.9); // title screen: always golden hour, and nothing in your save moves
   smoothDt += (dt - smoothDt) * 0.25; // evens out tiny frame-time jitter
 

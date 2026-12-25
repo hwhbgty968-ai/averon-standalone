@@ -1,19 +1,23 @@
 import { ACTIONS, keyFor, keyName, keymap, nextKey, saveKeys } from '../systems/keys';
 import { isMuted, playSfx, setMuted, setVolume, unlockAudio } from '../systems/audio';
 import type { CityWorld } from '../world/cityWorld';
+import { LIMITS, USUAL, carView, footView, setCar, setFoot, viewFrom, type CarView, type FootView } from '../systems/view';
 import { Blood } from '../world/fight';
 
-export interface Settings { look: number; volume: number; mouseLook: boolean; fps: boolean; blood: boolean }
+export interface Settings { look: number; volume: number; mouseLook: boolean; fps: boolean; blood: boolean; view?: unknown }
 const KEY = 'averon_settings_v1';
 
 /** Title screen, pause menu and the player's preferences (kept separately from the save file). */
 export class Shell {
   readonly settings: Settings = { look: 1, volume: 0.8, mouseLook: false, fps: false, blood: true };
   paused = false;
+  /** The camera page is open: the city behind it shows every change as it is made. */
+  framing = false;
   started = false;
   private el: HTMLElement;
   private fpsEl: HTMLElement;
   private fpsT = 0;
+  private saveT = 0;
 
   constructor(private world: CityWorld, private hud: HTMLElement, private hooks: { closePanels: () => boolean; quality: () => string; cycleQuality: () => void; hasSave: boolean }) {
     try { Object.assign(this.settings, JSON.parse(localStorage.getItem(KEY) ?? '{}')); } catch { /* storage can be unavailable */ }
@@ -22,9 +26,12 @@ export class Shell {
     this.fpsEl = document.createElement('div');
     this.fpsEl.className = 'fps';
     document.body.append(this.el, this.fpsEl);
+    this.world.view = viewFrom(this.settings.view);
+    this.world.onView = () => { if (this.framing) this.marks(); window.clearTimeout(this.saveT); this.saveT = window.setTimeout(() => this.apply(), 500); };
     this.apply();
     if (location.hash === '#play') { this.started = true; this.el.style.display = 'none'; }
     else this.title();
+    this.handleCity();
     window.addEventListener('keydown', (e) => {
       if (e.code !== 'Escape' || !this.started) return;
       if (this.paused) this.resume();
@@ -34,6 +41,7 @@ export class Shell {
 
   private apply(): void {
     const s = this.settings;
+    s.view = this.world.view;
     this.world.lookSpeed = s.look;
     this.world.mouseLook = s.mouseLook;
     setVolume(s.volume);
@@ -77,13 +85,14 @@ export class Shell {
 
   resume(): void {
     nextKey(null);
-    this.paused = false;
+    this.paused = this.framing = false;
     this.el.style.display = 'none';
     playSfx('click');
   }
 
   private draw(): void {
     const s = this.settings;
+    this.framing = false;
     this.el.className = 'shell pause';
     this.el.style.display = 'flex';
     this.el.innerHTML = `<div class="p-card"><h2>Paused</h2>
@@ -92,8 +101,8 @@ export class Shell {
       <label class="no-touch"><span>Always look with the mouse (captures the cursor)</span><input type="checkbox" ${s.mouseLook ? 'checked' : ''} data-k="mouseLook"></label>
       <label><span>Show frame rate</span><input type="checkbox" ${s.fps ? 'checked' : ''} data-k="fps"></label>
       <label><span>Show blood</span><input type="checkbox" ${s.blood ? 'checked' : ''} data-k="blood"></label>
-      <div class="p-row"><button data-a="gfx">Graphics: ${this.hooks.quality()}</button><button data-a="keys" class="no-touch">Keys</button><button data-a="mute">Sound: ${isMuted() ? 'Off' : 'On'}</button></div>
-      <div class="p-keys"><b class="touch-only">Touch</b><span class="touch-only">Stick moves and steers, drag the screen to look. Where it says Shift use Sprint or Boost, for Space use Jump or Drift, for F use Use, for Z use Crouch</span>${this.help()}</div>
+      <div class="p-row"><button data-a="gfx">Graphics: ${this.hooks.quality()}</button><button data-a="view">Camera</button><button data-a="keys" class="no-touch">Keys</button><button data-a="mute">Sound: ${isMuted() ? 'Off' : 'On'}</button></div>
+      <div class="p-keys"><b class="touch-only">Touch</b><span class="touch-only">Stick moves and steers, drag the screen to look, pinch to move the camera closer or further. Where it says Shift use Sprint or Boost, for Space use Jump or Drift, for F use Use, for Z use Crouch</span>${this.help()}</div>
       <button class="t-play" data-a="go">Resume</button></div>`;
     this.el.querySelectorAll<HTMLInputElement>('input').forEach((i) => {
       i.oninput = () => {
@@ -106,11 +115,53 @@ export class Shell {
       b.onclick = () => {
         if (b.dataset.a === 'go') return this.resume();
         if (b.dataset.a === 'keys') return this.keys();
+        if (b.dataset.a === 'view') return this.camera();
         if (b.dataset.a === 'gfx') this.hooks.cycleQuality();
         if (b.dataset.a === 'mute') setMuted(!isMuted());
         this.draw();
       };
     });
+  }
+
+  /** Where the camera sits. The city stays in view, and drags and scrolls on it still work. */
+  private camera(): void {
+    const v = this.world.view, pick = (k: 'foot' | 'car', all: string[], now: string): string => `<div class="v-pick" role="group" aria-label="${k === 'foot' ? 'On foot' : 'Driving'}">${all.map((n) => `<button data-${k}="${n}" aria-pressed="${n === now}">${n}</button>`).join('')}</div>`;
+    const slide = (k: 'foot' | 'car' | 'height' | 'wide', label: string, step: number, off = false): string => `<label class="${off ? 'off' : ''}"><span>${label}</span><input type="range" min="${LIMITS[k][0]}" max="${LIMITS[k][1]}" step="${step}" value="${v[k]}" data-k="${k}" ${off ? 'disabled' : ''}></label>`;
+    this.framing = true;
+    this.el.className = 'shell pause framing';
+    this.el.innerHTML = `<div class="p-card v-card"><h2>Camera</h2>
+      <h3>On foot</h3>${pick('foot', ['Close', 'Normal', 'Far', 'First person'], footView(v))}
+      ${slide('foot', 'Distance', 0.1, v.eyes)}
+      <h3>Driving</h3>${pick('car', ['Close', 'Normal', 'Far', 'Bonnet', 'First person'], carView(v))}
+      ${slide('car', 'Distance', 0.02, v.seat !== 'behind')}
+      <h3>Both</h3>
+      ${slide('height', 'Height', 0.05)}${slide('wide', 'Width of view', 1)}
+      <label><span>Shoulder, when close</span><select data-k="side">${[[-1, 'Left'], [0, 'Middle'], [1, 'Right']].map(([n, t]) => `<option value="${n}" ${n === v.side ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label><span>Flip up and down</span><input type="checkbox" data-k="flip" ${v.flip ? 'checked' : ''}></label>
+      <div class="p-row"><button data-a="usual">Put it back</button><button data-a="back">Done</button></div></div>`;
+    const q = <T extends HTMLElement>(s: string): T[] => [...this.el.querySelectorAll<T>(s)], done = (): void => { this.apply(); this.camera(); };
+    q<HTMLButtonElement>('[data-foot]').forEach((b) => { b.onclick = () => { setFoot(v, b.dataset.foot as FootView); done(); }; });
+    q<HTMLButtonElement>('[data-car]').forEach((b) => { b.onclick = () => { setCar(v, b.dataset.car as CarView); done(); }; });
+    q<HTMLInputElement>('input[type=range]').forEach((i) => { i.oninput = () => { v[i.dataset.k as 'foot'] = Number(i.value); this.apply(); this.marks(); }; });
+    q<HTMLInputElement>('input[type=checkbox]').forEach((i) => { i.onchange = () => { v.flip = i.checked; this.apply(); }; });
+    q<HTMLSelectElement>('select').forEach((i) => { i.onchange = () => { v.side = Number(i.value); this.apply(); }; });
+    q<HTMLButtonElement>('[data-a]').forEach((b) => { b.onclick = () => { if (b.dataset.a === 'back') return this.draw(); Object.assign(v, USUAL); done(); }; });
+  }
+
+  /** The names and sliders, after the camera has been moved some other way. */
+  private marks(): void {
+    const v = this.world.view;
+    this.el.querySelectorAll<HTMLButtonElement>('.v-pick button').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.foot ?? b.dataset.car) === (b.dataset.foot ? footView(v) : carView(v)))));
+    this.el.querySelectorAll<HTMLInputElement>('input[type=range]').forEach((i) => { i.value = String(v[i.dataset.k as 'foot']); const off = i.dataset.k === 'foot' ? v.eyes : i.dataset.k === 'car' && v.seat !== 'behind'; i.disabled = off; i.parentElement!.classList.toggle('off', off); });
+  }
+
+  /** On the camera page, the city beside the card can still be dragged and scrolled. */
+  private handleCity(): void {
+    let at: { id: number; x: number; y: number } | null = null;
+    this.el.addEventListener('wheel', (e) => { if (!this.framing || e.target !== this.el) return; e.preventDefault(); this.world.zoomBy(e.deltaY * (e.deltaMode === 1 ? 16 : 1) * (e.ctrlKey ? 0.008 : 0.0013)); this.marks(); }, { passive: false });
+    this.el.addEventListener('pointerdown', (e) => { if (this.framing && e.target === this.el) { at = { id: e.pointerId, x: e.clientX, y: e.clientY }; this.el.setPointerCapture(e.pointerId); } });
+    this.el.addEventListener('pointermove', (e) => { if (at?.id !== e.pointerId) return; this.world.addLookDelta(e.clientX - at.x, e.clientY - at.y); at.x = e.clientX; at.y = e.clientY; });
+    for (const n of ['pointerup', 'pointercancel']) this.el.addEventListener(n, () => { at = null; });
   }
 
   private help(): string {
@@ -122,7 +173,7 @@ export class Shell {
       ['Fishing', `${k('use')} casts, ${k('use')} again when it bites, hold ${k('use')} to reel`],
       ['Heists', `${k('crouch')} crouch · hold ${k('use')} to work · ${k('punch')} from behind knocks out`],
       ['Roads', `hold ${k('use')} at a petrol station to fill up or change a tyre · ${k('interact')} beside a pothole reports it · hold ${k('use')} to fill one on a road crew shift`],
-      ['Menus', `${k('menu')} menu · ${k('phone')} messages · ${k('bag')} bag · ${k('gps')} GPS · ${k('journal')} journal · ${k('city')} city · ${k('law')} the law · ${k('stocks')} stocks · ${k('view')} camera · ${k('photo')} photo`],
+      ['Menus', `${k('menu')} menu · ${k('phone')} messages · ${k('bag')} bag · ${k('gps')} GPS · ${k('journal')} journal · ${k('city')} city · ${k('law')} the law · ${k('stocks')} stocks · ${k('view')} camera, ${k('closer', 'further')} or scroll to move it · ${k('photo')} photo`],
     ];
     return rows.map(([a, b]) => `<b>${a}</b><span>${b}</span>`).join('');
   }

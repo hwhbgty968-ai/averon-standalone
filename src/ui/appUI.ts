@@ -325,12 +325,8 @@ export class AppUI {
 
     const camModeBtn = document.createElement('button');
     camModeBtn.className = 'mini-btn';
-    camModeBtn.textContent = 'View: Chase (V)';
-    camModeBtn.onclick = () => {
-      const m = this.world.cycleCameraMode();
-      camModeBtn.textContent = `View: ${m} (V)`;
-      this.store.toast('Camera View', `Switched to ${m} camera.`, 'info');
-    };
+    camModeBtn.textContent = 'Change view';
+    camModeBtn.onclick = () => this.changeView();
     const radioBtn = document.createElement('button');
     radioBtn.className = 'mini-btn';
     radioBtn.textContent = 'Radio (R)';
@@ -724,8 +720,7 @@ export class AppUI {
       } else if (e.code === 'KeyP') {
         this.togglePhotoMode();
       } else if (e.code === 'KeyV') {
-        const m = this.world.cycleCameraMode();
-        this.store.toast('Camera View', `Switched to ${m} camera.`, 'info');
+        this.changeView();
       } else if (e.code === 'KeyR' && this.world.isDrivingCar() && !this.world.guns.gun) { // with a gun out of the window, R reloads
         this.onRadio?.();
       } else if (e.code === 'F8') {
@@ -733,6 +728,12 @@ export class AppUI {
         this.cycleShot();
       }
     });
+  }
+
+  /** The next camera, and how to fine-tune it. */
+  public changeView(): void {
+    const name = this.world.nextView();
+    this.store.toast(`Camera: ${name}`, document.body.classList.contains('touch-on') ? 'Pinch to move it closer or further. More under Pause.' : 'Scroll to move it closer or further. More under Esc, Camera.', 'info');
   }
 
   public triggerInteract(): void {

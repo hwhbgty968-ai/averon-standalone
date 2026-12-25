@@ -11,6 +11,8 @@ export interface TouchGamepadHooks {
   onHandle: () => void;
   onMenu: () => void;
   onCamera: () => void;
+  /** Closer (minus) or further (plus). */
+  onZoom: (by: number) => void;
   onRadio: () => void;
   isDriving: () => boolean;
   /** Inside on a heist, where staying low matters more than robbing people. */
@@ -243,6 +245,11 @@ export class TouchGamepadController {
         const t = e.changedTouches[i];
         if (t.identifier === this.joyTouchId) {
           updateJoy(t.clientX, t.clientY);
+        } else if (this.pinchId !== null && (t.identifier === this.pinchId || t.identifier === this.lookTouchId)) {
+          const gap = this.gap(e.touches);
+          if (gap > 0 && this.pinchGap > 0) this.hooks.onZoom(Math.log(this.pinchGap / gap) * 0.7); // both fingers report, so half each and a bit
+          if (gap > 0) this.pinchGap = gap;
+          if (t.identifier === this.lookTouchId) { this.lookLastX = t.clientX; this.lookLastY = t.clientY; }
         } else if (t.identifier === this.lookTouchId) {
           const dx = t.clientX - this.lookLastX;
           const dy = t.clientY - this.lookLastY;
@@ -257,7 +264,8 @@ export class TouchGamepadController {
       for (let i = 0; i < e.changedTouches.length; i++) {
         const t = e.changedTouches[i];
         if (t.identifier === this.joyTouchId) resetJoy();
-        if (t.identifier === this.lookTouchId) this.lookTouchId = null;
+        if (t.identifier === this.lookTouchId) { this.lookTouchId = null; this.pinchId = null; }
+        if (t.identifier === this.pinchId) this.pinchId = null;
       }
     };
     window.addEventListener('touchend', end);
@@ -268,11 +276,23 @@ export class TouchGamepadController {
       const target = e.target as HTMLElement | null;
       if (!target || target.tagName !== 'CANVAS') return;
       const t = e.changedTouches[0];
-      if (!t || this.lookTouchId !== null) return;
+      if (!t) return;
+      if (this.lookTouchId !== null) { // a second finger on the picture: a pinch
+        if (this.pinchId === null) { this.pinchId = t.identifier; this.pinchGap = this.gap(e.touches); }
+        return;
+      }
       this.lookTouchId = t.identifier;
       this.lookLastX = t.clientX;
       this.lookLastY = t.clientY;
     }, { passive: true });
+  }
+
+  private pinchId: number | null = null;
+  private pinchGap = 0;
+  /** How far apart the two fingers are. */
+  private gap(all: TouchList): number {
+    const two = [...all].filter((t) => t.identifier === this.pinchId || t.identifier === this.lookTouchId);
+    return two.length === 2 ? Math.hypot(two[0].clientX - two[1].clientX, two[0].clientY - two[1].clientY) : 0;
   }
 
   /** Poll connected Xbox/PlayStation/standard gamepads and toggle driving vs foot touch layout. */
