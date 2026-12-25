@@ -100,6 +100,8 @@ export interface Fighter {
   home: number; // index of the police car they came from
   /** Metres a second, when they are on their way somewhere. */
   pace?: number;
+  /** How long they have been getting nowhere. */
+  jam?: number; thru?: number; wasX?: number; wasZ?: number;
   /** The punch they are throwing: seconds in, and whether it has arrived. */
   /** On the floor, but getting straight back up, in this mood. */
   soon?: 'fight' | 'flee';
@@ -909,7 +911,14 @@ export class CrimeWorld {
         const n = f.goal?.path[0];
         if (!n) { if (f.goal && !f.goal.there) { f.goal.there = true; f.goal.done(); } speed = 0; }
         else if (Math.hypot(n.x - f.x, n.z - f.z) < 0.6) f.goal!.path.shift();
-        else { want = Math.atan2(n.x - f.x, n.z - f.z); speed = f.pace ?? 1.7; }
+        else { // round a lamp post one way, then the other, and in the end straight past it
+          want = Math.atan2(n.x - f.x, n.z - f.z); speed = f.pace ?? 1.7;
+          const went = Math.hypot(f.x - (f.wasX ?? f.x), f.z - (f.wasZ ?? f.z)); f.wasX = f.x; f.wasZ = f.z;
+          f.jam = Math.max(0, (f.jam ?? 0) + (went < speed * dt * 0.45 ? dt : -dt * 0.35));
+          if (f.jam > 0.35) want += (Math.floor(f.jam / 1.1) % 2 ? -1 : 1) * (Math.floor(f.phase * 0.01) % 2 ? 1 : -1) * 1.25;
+          if (f.jam > 5) { f.jam = 1; f.thru = 2.4; }
+          if (f.thru && f.thru > 0) { f.thru -= dt; f.jam = Math.min(f.jam, 0.3); const k = Math.min(1, (speed * dt) / Math.max(0.01, Math.hypot(n.x - f.x, n.z - f.z))); f.x += (n.x - f.x) * k; f.z += (n.z - f.z) * k; want = Math.atan2(n.x - f.x, n.z - f.z); }
+        }
       }
       else if (f.mood === 'shadow') { // always the same distance behind you, always looking at something else
         const gap = 15;
@@ -1460,8 +1469,8 @@ export class CrimeWorld {
   /** They set off, at their own speed, and do not wait for you. */
   walk(f: Fighter, path: Pt[], done: () => void, pace = 1.7): void {
     const all: Pt[] = []; let a: Pt = f;
-    for (const b of path) { const leg = this.host.route?.(a.x, a.z, b.x, b.z) ?? []; all.push(...(leg.length ? leg : [b])); a = b; }
-    f.goal = { path: all, done, there: false, nag: 9 }; f.pace = pace; f.mood = 'walk'; f.t = 0;
+    for (const b of path) { const leg = Math.hypot(a.x - b.x, a.z - b.z) < 34 ? this.host.route?.(a.x, a.z, b.x, b.z) ?? [] : []; all.push(...(leg.length ? leg : [{ x: b.x, z: b.z }])); a = b; }
+    f.goal = { path: all, done, there: false, nag: 9 }; f.jam = f.thru = 0; f.pace = pace; f.mood = 'walk'; f.t = 0;
   }
 
   private mark(): void {

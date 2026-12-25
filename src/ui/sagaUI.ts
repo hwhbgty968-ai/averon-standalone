@@ -250,7 +250,7 @@ export class SagaUI {
       const tail: Step = { kind: 'tail', ...k, near: 7, far: 58, label: 'Follow the grey shoes', who: null };
       w.folk.drop('wick');
       g.run('wick4', WICK[4].title, [
-        { kind: 'goto', x: k.x - 18, z: k.z, label: `He said near ${c.name}`, onDone: () => { f = g.person(k, 18, 'walk', { jacket: '#3d4148', pants: '#2a2c31' }); tail.who = f; cr.walk(f, g.stroll(c, 2), () => { const at = f!; w.hunters.park(); cr.next(); cr.remove(at); }, 2.1); w.say('Wick, on the telephone', 'That one. No, do not LOOK. Well, look, but like a person.'); } },
+        { kind: 'goto', x: k.x - 18, z: k.z, label: `He said near ${c.name}`, onDone: () => { f = g.person(k, 18, 'walk', { jacket: '#3d4148', pants: '#2a2c31' }); tail.who = f; cr.walk(f, g.stroll(c), () => { const at = f!; w.hunters.park(); cr.next(); cr.remove(at); }, 2.1); w.say('Wick, on the telephone', 'That one. No, do not LOOK. Well, look, but like a person.'); } },
         tail,
         { kind: 'goto', ...home, label: `Tell Wick what you saw, ${LOCKUP.name}`, onStart: () => { this.st.under.seenBy('seen'); this.st.toast('A black car', 'The door opens from the inside. There is no number on it. Before it shuts, somebody in the back looks straight at you, and writes something down.', 'warning'); } },
       ], {}, () => this.finish('wick', 4, WICK[4].trust, WICK[4].done), lose);
@@ -369,7 +369,7 @@ export class SagaUI {
       const c = placeFor(['hotel', 'apartments', 'opera', 'houses'], p, 2, 150), door = { x: c.cx, z: c.z1 + 1.6 }, k = kerb(c);
       g.run('thorne2', THORNE[2].title, [
         { kind: 'goto', x: k.x + 26, z: k.z, label: `The door is at ${c.name}` },
-        { kind: 'watch', ...door, near: 8, far: 30, sec: 40, label: 'Look at the door', hint: 'Stand still, and keep looking', onStart: () => g.after(26, () => { const f = g.person({ x: door.x, z: door.z + 0.6 }, 12, 'walk', { jacket: '#4a4438', pants: '#2a2824', hat: '#2a2620' }); cr.walk(f, g.stroll(c, 1), () => { f.mood = 'stroll'; f.t = 0; }, 1.6); w.say('The door', 'A man comes out. There is an envelope in his hand, and it is blue.'); }) },
+        { kind: 'watch', ...door, near: 8, far: 30, sec: 40, label: 'Look at the door', hint: 'Stand still, and keep looking', onStart: () => g.after(26, () => { const f = g.person({ x: door.x, z: door.z + 0.6 }, 12, 'walk', { jacket: '#4a4438', pants: '#2a2824', hat: '#2a2620' }); cr.walk(f, g.stroll(c), () => { f.mood = 'stroll'; f.t = 0; }, 1.6); w.say('The door', 'A man comes out. There is an envelope in his hand, and it is blue.'); }) },
         { kind: 'goto', ...kb, label: `Tell Thorne, ${back.name}` },
       ], {}, () => { if (!t.notes.includes('blue')) t.notes.push('blue'); this.finish('thorne', 2, THORNE[2].trust, THORNE[2].done); }, lose);
     } else {
@@ -378,7 +378,7 @@ export class SagaUI {
       g.run('thorne3', THORNE[3].title, [
         { kind: 'goto', x: k.x - 18, z: k.z, label: `He leaves from ${c.name}`, onDone: () => {
           f = g.person(k, 12, 'walk', { jacket: '#4a4438', pants: '#2a2824', hat: '#2a2620' }); tail.who = f;
-          const path = g.stroll(c, 2), end = path[path.length - 1] ?? k; she = g.person({ x: end.x + 1.5, z: end.z }, 31, 'walk', { jacket: '#2f4a6a', pants: '#22262e' });
+          const path = g.stroll(c), end = path[path.length - 1] ?? k; she = g.person({ x: end.x + 1.5, z: end.z }, 31, 'walk', { jacket: '#2f4a6a', pants: '#22262e' });
           cr.walk(f, path, () => { const a = f!, b = she!; w.say('A woman in a blue coat', 'She takes the envelope, and signs for it on her knee. With her left hand.'); cr.next(); this.gigs.after(5, () => { a.mood = b.mood = 'stroll'; a.t = b.t = 0; }); }, 2.1);
         } }, tail,
         { kind: 'goto', ...kb, label: `Tell Thorne what you saw, ${back.name}` },

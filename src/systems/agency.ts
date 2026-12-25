@@ -82,7 +82,7 @@ export function tickAgency(a: AgencySave, wild: boolean, c: Cover = {}): AgencyE
   const was = band(a.eye);
   if (!a.hunt) a.eye = Math.max(0, a.eye - 0.03 * (c.press ? 1.6 : 1) * (a.eye >= HUNT_AT ? 0.3 : 1));
   a.doubt = Math.max(0, a.doubt - 0.006);
-  if (a.doubt >= 100 && !a.side) return 'doubt';
+  if (a.doubt >= 99 && !a.side) return 'doubt';
   if (a.eye >= HUNT_AT && !a.hunt && !a.rest.lull && wild) { a.hunt = 1; a.wave = 0; return 'hunt'; }
   return band(a.eye) < was && band(a.eye) < 2 ? 'quiet' : null;
 }

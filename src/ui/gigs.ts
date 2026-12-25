@@ -49,11 +49,13 @@ export class Gigs {
 
   /** The other person stands about where a person like that would stand. */
   person(at: Pt, idx: number, mood: 'walk' | 'held', wear?: Uniform): Fighter { const f = this.cr.spawn('civ', at.x, at.z, mood, 90, idx, wear); f.goal = { path: [], done: () => {}, there: true, nag: 9 }; return f; }
-  /** A walk of about this many metres along the pavements, from one block to the next. */
-  stroll(a: Cell, blocks: number): Pt[] {
-    const out: Pt[] = []; let c = a;
-    for (let i = 0; i < blocks; i++) { const n = pickCell([...DOORS, ...BUSY, 'tower', 'twin', 'lake', 'clock', 'opera', 'school', 'campus'], { x: c.cx, z: c.cz }, 80, 210); if (n === c) break; c = n; out.push({ x: c.cx + (i % 2 ? 6 : -6), z: kerb(c).z - 3.5 }); }
-    return out;
+  /** A walk of about a minute along the pavements, round the corner and on to the next block. Nobody cuts through a building. */
+  stroll(a: Cell): Pt[] {
+    const all = [...DOORS, ...BUSY, 'tower', 'twin', 'lake', 'clock', 'opera', 'school', 'campus'] as ArchId[], z = a.z1 + 1.9;
+    const b = pickCell(all, { x: a.cx, z: a.cz }, 85, 125), to = { x: b.cx + (b.cx < a.cx ? 6 : -6), z: b.z1 + 1.9 };
+    if (b === a) return [{ x: a.cx + 40, z }];
+    const side = b.cx > a.cx + 5 || (Math.abs(b.cx - a.cx) <= 5 && a.cx < 0) ? a.x1 + 1.9 : a.x0 - 1.9;
+    return Math.abs(to.z - z) < 4 ? [to] : [{ x: side, z }, { x: side, z: to.z }, to];
   }
 
   /** Six shapes of work, used by the houses below and by the office upstairs. */
@@ -68,11 +70,11 @@ export class Gigs {
       o.late = 'Too slow. They stopped waiting.';
     } else if (g.kind === 'watch') {
       const a = pickCell(DOORS, p, 140, 560), door = { x: a.cx, z: a.z1 + 1.6 }, k = kerb(a);
-      steps.push({ kind: 'goto', x: k.x + 26, z: k.z, label: `Find somewhere to stand, ${a.name}` }, { kind: 'watch', ...door, near: 8, far: 30, sec: 38, label: 'Watch the door', hint: 'Stand still, and keep looking', onStart: () => this.after(24, () => { const f = this.person({ x: door.x, z: door.z + 0.6 }, 22, 'walk', { jacket: '#3a4a5a', pants: '#24282e' }); cr.walk(f, this.stroll(a, 1), () => { f.mood = 'stroll'; f.t = 0; }, 1.6); w.say('The door', 'It opens, about a hand\'s width, and then the rest of the way.'); }) });
+      steps.push({ kind: 'goto', x: k.x + 26, z: k.z, label: `Find somewhere to stand, ${a.name}` }, { kind: 'watch', ...door, near: 8, far: 30, sec: 38, label: 'Watch the door', hint: 'Stand still, and keep looking', onStart: () => this.after(24, () => { const f = this.person({ x: door.x, z: door.z + 0.6 }, 22, 'walk', { jacket: '#3a4a5a', pants: '#24282e' }); cr.walk(f, this.stroll(a), () => { f.mood = 'stroll'; f.t = 0; }, 1.7); w.say('The door', 'It opens, about a hand\'s width, and then the rest of the way.'); }) });
     } else if (g.kind === 'tail') {
       const a = pickCell(BUSY, p, 120, 480), k = { x: a.cx + 7, z: kerb(a).z - 3.5 }; let f: Fighter | null = null;
       const t: Step = { kind: 'tail', ...k, near: 7, far: 55, label: `Follow ${g.who ?? 'them'}`, who: null };
-      steps.push({ kind: 'goto', x: k.x - 17, z: k.z, label: `Wait near ${a.name}`, onDone: () => { f = this.person(k, 24, 'walk', { jacket: '#4a3a5a', pants: '#24262c', hat: '#2a2430' }); t.who = f; cr.walk(f, this.stroll(a, 2), () => { const q = f!; cr.next(); q.mood = 'stroll'; q.t = 0; }, 2); } }, t);
+      steps.push({ kind: 'goto', x: k.x - 17, z: k.z, label: `Wait near ${a.name}`, onDone: () => { f = this.person(k, 24, 'walk', { jacket: '#4a3a5a', pants: '#24262c', hat: '#2a2430' }); t.who = f; cr.walk(f, this.stroll(a), () => { const q = f!; cr.next(); q.mood = 'stroll'; q.t = 0; }, 2); } }, t);
     } else if (g.kind === 'raid') {
       const a = pickCell(YARDS, p, 180, 640), k = kerb(a), at = { x: a.cx, z: a.z1 + 1.4 }, n = 4;
       steps.push({ kind: 'goto', x: k.x + 30, z: k.z, label: `Find them, ${a.name}`, onDone: () => { for (let i = 0; i < n; i++) { const f = cr.spawn('thug', at.x + (i - 1.5) * 3, at.z + (i % 2 ? 2 : 0.2), 'idle', 40); if (i % 2) cr.arm(f); } this.st.toast('There they are', 'Four of them. Two have guns.', 'warning'); } },
